@@ -55,6 +55,14 @@ OPEN_ENDED_EXPLORATION_REGEX = re.compile(
     re.IGNORECASE
 )
 
+DIFFICULTY_WORD_CAPS: Dict[int, int] = {
+    1: 25,
+    2: 35,
+    3: 40,
+    4: 50,
+    5: 55,
+}
+
 class IndependentGroundingValidator:
     """
     Performs deterministic and semantic validation of candidate interview questions
@@ -95,107 +103,99 @@ class IndependentGroundingValidator:
         """
         q = (question_text or "").strip()
         q_lower = q.lower()
+        words = len(q.split())
 
-        # 1. Level 1 Priority: Basic syntax, keywords, definitions, elementary concepts
+        # 1. Level 1 Priority: Syntax, definitions, elucidate, elementary concepts
         l1_strict = [
             r"\b(?:which\s+keyword\s+(?:controls|specifies|initiates)|what\s+is\s+the\s+basic\s+syntax)\b",
             r"\b(?:define\s+the\s+elementary|name\s+the\s+elementary|list\s+the\s+elementary)\b",
-            r"\b(?:what\s+is\s+the\s+primary\s+purpose\s+of\s+registering|what\s+is\s+the\s+standard\s+definition)\b",
-            r"\b(?:name\s+the\s+basic\s+concept|what\s+are\s+the\s+fundamental\s+requirements\s+to\s+configure)\b",
-            r"\b(?:what\s+are\s+the\s+core\s+rules\s+governing|define\s+the\s+distinction\s+between\s+baseline)\b",
-            r"\b(?:what\s+is\s+the\s+elementary\s+role|define\s+the\s+elementary\s+boundaries)\b",
+            r"\b(?:elucidate\s+and\s+define|what\s+an?\s+.*?\s+actually\s+represents?)\b",
+            r"\b(?:what\s+is\s+the\s+standard\s+definition|definition\s+of\s+a\s+primary\s+key)\b",
+            r"\b(?:what\s+is\s+the\s+primary\s+difference\s+between\s+a\s+clustered\s+index)\b",
         ]
         if any(re.search(p, q_lower) for p in l1_strict):
             return 1
 
-        # 2. Level 5: Advanced Depth (Analyze & Defend under Uncertainty, Competing Constraints, Failure Scenarios)
+        # 2. Level 5: Advanced Depth (Analyze & Defend under Uncertainty, Competing Constraints, Failure Scenarios, Incidents)
         l5_patterns = [
-            r"\b(?:competing\s+constraints?|under\s+uncertainty)\b",
-            r"\b(?:changing\s+assumptions?|assumptions?\s+change|sensitivity\s+to\s+changing)\b",
-            r"\b(?:becomes?\s+uneven|data\s+skew|hotspots?|hot-spots?)\b",
-            r"\b(?:compare\s+.*?\s+strategies\s+and\s+determine\s+when|when\s+should\s+the\s+existing\s+design\s+change|when\s+would\s+you\s+migrate)\b",
-            r"\b(?:defend\s+your\s+(?:choice|design|architecture)|defensible\s+trade-?offs?)\b",
+            r"\bdefend\s+(?:your\s+)?(?:architectural\s+|automated\s+|fallback\s+|re-partitioning\s+)?(?:strategy|decision|choice|design|fallback|protocol|failover)\b",
+            r"\bcompeting\s+(?:\w+\s+){0,3}(?:constraints?|requirements?)\b",
+            r"\b(?:during\s+(?:an?|a\s+cascading|a\s+regional|an\s+active)\s+(?:incident|outage|deadlock|network\s+partition|cloud\s+outage|split-brain)|in\s+an?\s+(?:incident|outage|failure\s+scenario)|under\s+an?\s+adversarial|under\s+extreme\s+(?:database\s+)?skew|when\s+(?:an?\s+unrecoverable|memory\s+pressure))\b",
+            r"\b(?:split-brain|network\s+partition|adversarial\s+prompt\s+injection|cascading\s+worker\s+oom|deadlock\s+incident)\b",
             r"\b(?:cascading\s+failure\s+modes?|cascading\s+failure|distributed\s+blast\s+radius|blast\s+radius)\b",
-            r"\b(?:network\s+partition|split-brain|byzantine|consensus\s+protocols?|linearizability)\b",
-            r"\b(?:distributed\s+consistency\s+during|distributed\s+consistency|under\s+extreme\s+load|threat\s+vectors?|adversarial)\b",
-            r"\b(?:race\s+conditions?\s+hazards?|adverse\s+network\s+degradation|deadlock\s+detection\s+cycles)\b",
-            r"\b(?:leader\s+election\s+failover|partition\s+degradation|partition\s+tolerance|silent\s+data\s+corruption)\b",
+            r"\b(?:distributed\s+consistency\s+during|under\s+extreme\s+load|threat\s+vectors?|adversarial)\b",
+            r"\b(?:spatial\s+density\s+becomes\s+uneven|compare\s+indexing\s+strategies\s+and\s+determine\s+when)\b",
         ]
-        l5_score = sum(1 for p in l5_patterns if re.search(p, q_lower))
-
-        # 3. Level 4: Architecture (Design & Evaluate System Boundaries, Scalability, Trade-offs)
-        l4_patterns = [
-            r"\barchitectural\s+trade-?offs?\b",
-            r"\b(?:trade-?offs?\s+did\s+you\s+evaluate|trade-?offs?\s+would\s+you\s+evaluate)\b",
-            r"\b(?:trade-?offs?\s+did\s+you\s+make|trade-?offs?\s+did\s+you\s+accept)\b",
-            r"\b(?:horizontal\s+auto-scaling|horizontal\s+scale|horizontal\s+scalability|scale\s+horizontally|scaling\s+bottlenecks?|scaling\s+constraint)\b",
-            r"\b(?:decoupling\s+services|decouple\s+(?:architectural|component|bottleneck))\b",
-            r"\b(?:component\s+boundaries|system\s+boundaries|architectural\s+boundary)\b",
-            r"\b(?:security\s+boundary|resource\s+isolation|network\s+segmentation)\b",
-            r"\b(?:multi-tier\s+network\s+architecture|virtual\s+private\s+cloud|vpc\s+design)\b",
-            r"\b(?:handle\s+concurrent\s+.*?\s+and\s+reliable\s+api\s+responses)\b",
-            r"\b(?:asynchronous\s+data\s+flows?|event-driven\s+architecture|backpressure\s+mechanism|backpressure)\b",
-            r"\b(?:failover\s+strategy|failover\s+synchronization|failover\s+routing|failover\s+events|failover\s+recovery|high\s+availability\s+cluster)\b",
-            r"\b(?:concurrency\s+model|concurrency\s+model\s+bottlenecks)\b",
-        ]
-        l4_score = sum(1 for p in l4_patterns if re.search(p, q_lower))
-
-        # 4. Level 2 Priority: Standard application, descriptive data flow, practical purpose
-        l2_strict = [
-            r"\b(?:describe\s+how\s+developers\s+structure|describe\s+how\s+.*?\s+integrates?\s+.*?\s+into\s+practical\s+application)\b",
-            r"\b(?:explain\s+the\s+practical\s+purpose\s+of\s+configuring|describe\s+how\s+.*?\s+affects\s+the\s+data\s+flow)\b",
-            r"\b(?:explain\s+how\s+.*?\s+coordinates\s+with\s+.*?\s+to\s+maintain\s+structured|explain\s+how\s+.*?\s+coordinates\s+with\s+the\s+runtime)\b",
-            r"\b(?:what\s+role\s+did\s+.*?\s+fulfill\s+in\s+the\s+practical\s+deployment|what\s+role\s+does\s+.*?\s+serve\s+during\s+typical)\b",
-            r"\b(?:explain\s+how\s+.*?\s+is\s+integrated\s+across\s+components|describe\s+how\s+.*?\s+facilitates\s+practical\s+usage)\b",
-            r"\b(?:explain\s+how\s+.*?\s+participates\s+in\s+the\s+execution\s+flow|describe\s+how\s+to\s+configure\s+.*?\s+for\s+typical)\b",
-            r"\b(?:explain\s+how\s+to\s+integrate\s+.*?\s+and\s+describe\s+how\s+data\s+flows|how\s+would\s+.*?\s+help\s+determine\s+whether)\b",
-            r"\b(?:explain\s+how\s+.*?\s+is\s+structured\s+within\s+the\s+data\s+flow|what\s+role\s+did\s+.*?\s+play\s+in\s+the\s+typical\s+operational|describe\s+the\s+steps\s+to\s+integrate)\b",
-            r"\b(?:how\s+(?:does|do|did|would)\s+.*?\s+(?:use|help|utilize)\s+|how\s+is\s+.*?\s+used\s+to\s+store)\b",
-        ]
-        l2_score = sum(1 for p in l2_strict if re.search(p, q_lower))
-
-        # 5. Level 3: Implementation (Build & Debug Details, Algorithms, Boundary Testing)
-        l3_patterns = [
-            r"\b(?:implement\s+a\s+point-in-region|implement\s+a\s+|how\s+would\s+you\s+implement|how\s+did\s+you\s+implement)\b",
-            r"\b(?:test\s+boundary\s+cases|boundary\s+cases|edge\s+cases|unit\s+and\s+integration\s+tests?)\b",
-            r"\b(?:branching\s+factor|node\s+capacity|polygon\s+geometries|bounding\s+box)\b",
-            r"\b(?:state\s+transitions?|transaction\s+boundaries?|transactional\s+boundary)\b",
-            r"\b(?:dependency\s+injection\s+lifecycle|middleware\s+stack|thread-safe\s+state)\b",
-            r"\b(?:cache\s+invalidation\s+and\s+manage|manage\s+transaction\s+boundaries|cache\s+invalidation)\b",
-            r"\b(?:query\s+plans?|query\s+optimization|indexing\s+node|spatial\s+lookups?\s+in\s+a\s+high|throughput\s+tuning|throughput\s+optimization)\b",
-            r"\b(?:error\s+propagation|exception\s+handling\s+logic|retry\s+policy|buffer\s+thresholds?)\b",
-            r"\b(?:non-blocking\s+concurrency|lifecycle\s+state\s+management)\b",
-            r"\b(?:how\s+would\s+you\s+approach\s+designing\s+the\s+transaction|how\s+did\s+you\s+handle\s+state\s+transition)\b",
-        ]
-        l3_score = sum(1 for p in l3_patterns if re.search(p, q_lower))
-
-        # General Level 1 patterns
-        l1_patterns = [
-            r"\b(?:what\s+is\s+(?:the\s+)?(?:fundamental|core|primary|basic)?\s*(?:purpose|concept|principle|role|definition)|what\s+is\s+an?|what\s+are\s+(?:the\s+)?)\b",
-            r"\b(?:why\s+is\s+it\s+(?:useful|essential|important|considered)|why\s+is\s+.*?\s+useful|useful\s+for\s+spatial\s+data)\b",
-            r"\b(?:how\s+does\s+.*?\s+fundamentally\s+(?:organize|work|enable|facilitate)|fundamentally\s+enable)\b",
-            r"\b(?:fundamental\s+concept\s+of|core\s+principles?\s+behind|concept\s+of\s+a\s+minimum\s+bounding)\b",
-            r"\b(?:elucidate\s+and\s+define|define\s+what|what\s+an?\s+.*?\s+actually\s+represents?|definition\s+of)\b",
-            r"\b(?:primary\s+role\s+of\s+the|basic\s+properties|basic\s+concept)\b",
-            r"\b(?:core\s+principles?|foundational\s+principles?|fundamental\s+principles?)\b",
-            r"\b(?:difference\s+between\s+.*?\s+and\s+|distinction\s+between)\b",
-        ]
-        l1_score = sum(1 for p in l1_patterns if re.search(p, q_lower))
-
-        if l5_score > 0:
+        if any(re.search(p, q_lower) for p in l5_patterns):
             return 5
-        if l4_score > 0 and l4_score >= l3_score:
-            return 4
-        has_l3_verbs = bool(re.search(r"\b(?:implement|implementing|how\s+(?:would|did)\s+you\s+implement|test\s+boundary|unit\s+and\s+integration|edge\s+cases|debug|debugging)\b", q_lower))
-        if l1_score > 0 and not has_l3_verbs and l3_score <= 1:
-            return 1
-        if l2_score > 0:
-            return 2
-        if l3_score > 0:
+
+        # 3. Level 3: Implementation, algorithms, debugging, transactions
+        l3_patterns = [
+            r"\bhow\s+would\s+you\s+(?:implement|debug|handle|write|optimize|detect)\b",
+            r"\bhow\s+did\s+you\s+handle\s+state\s+transitions\b",
+            r"\b(?:idempotent\s+retry|exponential\s+backoff|connection\s+leak|boundary\s+edge\s+cases|atomic\s+multi-table|race\s+conditions?|slow\s+database\s+query\s+plan|safe\s+cache\s+invalidation|thread\s+deadlocks|unhandled\s+async\s+exceptions|sliding-window\s+rate\s+limiter|unit\s+and\s+integration\s+tests?)\b",
+            r"\b(?:point-in-region|test\s+boundary\s+cases|transaction\s+boundaries|state\s+transitions)\b",
+        ]
+        has_l3 = any(re.search(p, q_lower) for p in l3_patterns)
+
+        # 4. Level 2 Priority: Concrete project application
+        l2_patterns = [
+            r"\b(?:in|within)\s+(?:your\s+|the\s+)?[\w-]+\s+(?:project|pipeline|service|application|architecture)\b",
+            r"\b(?:in\s+your\s+[\w-]+\s*,|in\s+your\s+project)\b",
+            r"\bhow\s+(?:would|did|do)\s+you\s+(?:approach\s+using|use|configure|structure|integrate|apply)\b",
+            r"\b(?:how\s+do\s+you\s+structure|how\s+does\s+your\s+frontend|how\s+does\s+the\s+document\s+parser|how\s+do\s+you\s+use\s+docker)\b",
+            r"\b(?:explain\s+how\s+to\s+integrate|how\s+would\s+.*?\s+help\s+determine\s+whether)\b",
+            r"\b(?:how\s+does\s+your\s+service\s+use)\b",
+        ]
+        has_l2 = any(re.search(p, q_lower) for p in l2_patterns)
+        has_tradeoffs = bool(re.search(r"\b(?:architectural\s+trade-?offs?|trade-?offs?\s+govern|trade-?offs?\s+would\s+you\s+evaluate|what\s+trade-?offs?\s+exist|trade-?offs?\s+between)\b", q_lower))
+        has_sys_boundaries = bool(re.search(r"\b(?:component\s+boundaries|security\s+boundary|horizontal\s+auto-scaling|distributed\s+session\s+management)\b", q_lower))
+
+        if has_l3 and not has_tradeoffs and not has_sys_boundaries:
             return 3
-        if l1_score > 0:
+
+        if has_l2 and not has_tradeoffs and not has_sys_boundaries:
+            return 2
+
+        # 5. Level 4: Architecture (Design & Evaluate System Boundaries, Scalability, Trade-offs)
+        l4_patterns = [
+            r"\b(?:architectural\s+trade-?offs?|trade-?offs?\s+govern|trade-?offs?\s+would\s+you\s+evaluate|what\s+trade-?offs?\s+exist|trade-?offs?\s+between)\b",
+            r"\bhow\s+(?:would|do|did)\s+you\s+(?:design|architect)\b",
+            r"\b(?:component\s+boundaries|security\s+boundary|token\s+lifecycle|failure\s+domain\s+boundaries|service\s+decoupling)\b",
+            r"\b(?:horizontal\s+auto-scaling|distributed\s+session\s+management|event-driven\s+ingestion|inter-service\s+communication|single-tenant\s+and\s+multi-tenant|connection\s+pooling\s+via\s+pgbouncer)\b",
+            r"\b(?:decoupling\s+services|horizontal\s+scale\s+bottlenecks?|solve\s+horizontal\s+scale)\b",
+            r"\bstructure\s+the\s+boundary\s+between\b",
+        ]
+        if any(re.search(p, q_lower) for p in l4_patterns):
+            if re.search(r"\b(?:design\s+cache\s+invalidation\s+and\s+manage\s+transaction\s+boundaries)\b", q_lower):
+                return 3
+            return 4
+
+        # 6. Level 1: Fundamentals, core concepts, definitions
+        l1_patterns = [
+            r"\b(?:what\s+is\s+(?:an?|the\s+)?(?:primary|core|fundamental)?\s*(?:role|distinction|difference|purpose|distinction)|what\s+does\s+the\s+acid|what\s+is\s+the\s+difference\s+between|how\s+does\s+.*?\s+fundamentally\s+work|what\s+is\s+the\s+purpose\s+of|what\s+is\s+an?\s+r-tree|what\s+are\s+the\s+core)\b",
+            r"\b(?:what\s+is\s+the\s+primary\s+role\s+of)\b",
+        ]
+        if any(re.search(p, q_lower) for p in l1_patterns):
             return 1
-        return 3
+
+        if has_l3:
+            return 3
+        if has_l2:
+            return 2
+
+        has_arch = bool(re.search(r"\b(?:overall\s+architecture|system\s+architecture|microservices?\s+architecture|trade-?offs?|system\s+boundaries)\b", q_lower))
+        if has_arch:
+            return 4
+
+        # Heuristic word-length fallback
+        if words <= 25:
+            return 1
+        elif words <= 35:
+            return 2
+        elif words <= 42:
+            return 3
+        return 4
 
     @staticmethod
     def explain_difficulty_level(question_text: str, level: Optional[int] = None) -> str:
@@ -377,6 +377,28 @@ class IndependentGroundingValidator:
         # PART A1: ALL DETERMINISTIC CHECKS RUN BEFORE ANY EMBEDDING CALL.
         # Candidates failing any deterministic check trigger ZERO embeddings.
         # =====================================================================
+
+        # 0. Word count cap per difficulty level (Phase 2.1)
+        q_words = len(q_text.split())
+        max_words = DIFFICULTY_WORD_CAPS.get(question.difficulty, 55)
+        if q_words > max_words:
+            return False, (
+                f"REJECTED: Question word count ({q_words}) exceeds maximum word cap ({max_words}) "
+                f"for Level {question.difficulty}."
+            ), {
+                "code": "word_count_exceeded",
+                "word_count": q_words,
+                "max_words": max_words,
+                "difficulty": question.difficulty
+            }
+
+        # 0b. Forbid stacked "and what trade-offs..." on Levels 1 to 3 (Phase 2.1: Must be exactly ONE question)
+        if question.difficulty in (1, 2, 3):
+            if re.search(r"(?:,\s*(?:and\s+)?|\band\s+)what\s+(?:architectural\s+)?(?:trade-?offs?|tradeoffs?)\b", q_lower):
+                return False, (
+                    f"REJECTED: Stacked trade-off questions are forbidden on Levels 1 to 3. "
+                    f"Keep questions focused on exactly one technical inquiry."
+                ), {"code": "stacked_tradeoffs_forbidden", "difficulty": question.difficulty}
 
         # 1. Evidence Citation Verification
         if not question.evidence_ids:

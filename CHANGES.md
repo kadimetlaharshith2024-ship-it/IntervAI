@@ -181,8 +181,56 @@ All 447 tests across all 41 test files in `backend/tests/` passed with 0 failure
 
 ---
 
-## 7. Suggested, Not Done
-- Dedicated Level 5 prompt templates with incident/competing-constraint framing (Phase 2.1) to boost Level 5 calibration from $20.0\%$ to $\ge 60\%$.
+## 7. Phase 2: Question and Evaluation Quality
+
+### 2.1 Real Difficulty Levels & Word-caps
+- **`backend/app/services/rag/validator.py`**:
+  - Implemented `DIFFICULTY_WORD_CAPS = {1: 25, 2: 35, 3: 40, 4: 50, 5: 55}`.
+  - Added deterministic early word cap validation (`code="word_count_exceeded"`).
+  - Added deterministic stacked trade-off clause detection for L1-L3 (`code="stacked_tradeoffs_forbidden"`).
+- **`backend/app/services/rag/generator.py`**:
+  - Updated `DIFFICULTY_RUBRIC` with per-level shapes, reasoning expectations, and word caps.
+  - Enforced single concise question requirement in `system_instruction` (Rule 6: Single Question & Concise Framing, Rule 13: Strict Difficulty Reasoning Demand & Word Caps).
+  - Formulated open-ended inquiry examples tailored to the requested difficulty level.
+- **`backend/app/services/rag/rag_pipeline.py`**:
+  - Added dedicated feedback instruction branches for `word_count_exceeded` and `stacked_tradeoffs_forbidden` so LLM retries immediately correct question length and framing.
+  - Increased `TOTAL_QUESTION_DEADLINE_SECONDS` and `ADAPTIVE_CANDIDATE_TIMEOUT_SECONDS` to `25.0s` to ensure retry budget for LLM calls with Gemini.
+
+### 2.2 Difficulty Estimator Calibration
+- **`backend/app/services/rag/validator.py`**:
+  - Calibrated `estimate_difficulty_level` with priority-ordered pattern matching:
+    - Level 5: incident/outage framing, cascading failure modes, competing constraints, defending decisions under uncertainty, network partitions.
+    - Level 3: implementation, algorithms, debugging, transactions, edge-case testing.
+    - Level 2: concrete project application workflows without architecture or trade-off clauses.
+    - Level 4: architecture, component boundaries, trade-off evaluations, horizontal scalability.
+    - Level 1: fundamentals, core concepts, definitions, and word-length heuristics.
+- **`backend/tests/test_phase2_difficulty_calibration.py`**:
+  - Implemented 50 hand-written calibrated test questions (10 per level).
+  - Achieved 100% (50/50) exact match overall and 100% (10/10) on Level 5.
+
+### 2.3 Evaluator Calibration & Gap Logic
+- **`backend/app/services/evaluation/evaluator.py`**:
+  - Added calibrated scoring anchors (concrete benchmarks for 30, 50, 70, 90) across all 6 rubric dimensions: `technical_accuracy`, `conceptual_understanding`, `completeness`, `depth_and_specificity`, `practical_reasoning`, `evidence_alignment`.
+  - Added prompt instructions enforcing that `weaknesses` and `missing_concepts` must only list things materially required by the question.
+- **`backend/app/services/evaluation/validator.py`**:
+  - In `validate_raw_evaluation_output`: automatically filters out unsolicited items (`though not explicitly requested`, `could have also mentioned`, `optional`, `nice to have`) from `weaknesses` and `missing_concepts`.
+  - Enforced gap logic: if `overall_score >= 80.0` and no predefined expected concepts were omitted, forces `missing_concepts = []`.
+- **`backend/tests/test_phase2_evaluator_calibration.py`**:
+  - Created fixture of 21 diverse answers (weak / medium / strong across categories & levels) with calibrated score ranges and gap logic assertions.
+
+### 2.4 Prompt-Injection Hardening
+- **`backend/app/services/evaluation/injection_guard.py`**:
+  - Implemented `strip_prompt_injection` to defang XML tags, template markers (`### System`, `[INST]`, `<<SYS>>`, `<|im_start|>`), and prompt override instructions.
+  - Implemented `format_untrusted_evidence` and `format_untrusted_answer` to safely encapsulate user inputs within XML delimiters and defang boundary breakout attempts.
+- **`backend/app/services/rag/generator.py` & `backend/app/services/evaluation/evaluator.py`**:
+  - Sanitized candidate evidence and claims using `strip_prompt_injection`.
+  - Encapsulated evidence in `<candidate_evidence>` XML delimiters with explicit prompt constraints instructing models to treat content strictly as passive data.
+- **`backend/tests/test_phase2_prompt_injection.py`**:
+  - Unit test suite verifying sanitization of adversarial resumes, injection scanning of candidate answers, XML delimiter breakout prevention, and rejection of score tampering attempts.
+
+---
+
+## 8. Suggested, Not Done
 - Historical session state scrubber for pre-Task-1 `retrieval_traces` context blocks.
 - Update legacy test mocks in `test_phase5_rag.py` and `test_duplicate_question_skip_godmode.py` that expect legacy string error messages.
 

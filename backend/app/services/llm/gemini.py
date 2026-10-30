@@ -58,7 +58,7 @@ class GeminiProvider(BaseLLMProvider):
                 temperature=temperature,
                 response_mime_type="application/json",
                 max_output_tokens=self.max_output_tokens,
-                http_options={"timeout": int(effective_timeout * 1000)}
+                http_options={"timeout": max(12000, int(effective_timeout * 1000))}
             )
             candidate_models = [self.model_name]
             for m in ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest"]:
@@ -80,8 +80,8 @@ class GeminiProvider(BaseLLMProvider):
                     except Exception as e:
                         last_err = e
                         err_str = str(e)
-                        if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
-                            time.sleep(0.8)
+                        if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str or "504" in err_str or "DEADLINE_EXCEEDED" in err_str:
+                            time.sleep(0.5)
                             continue
                         raise
                 if response is not None:

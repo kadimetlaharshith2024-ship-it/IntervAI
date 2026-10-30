@@ -426,7 +426,7 @@ class TestEndToEndPipelineIntegration:
                 session_id=session.id
             )
             resp = pipeline.generate_grounded_question(resume_a.id, req, db_session)
-            assert resp.validation_status == "ACCEPTED", f"Failed for level {requested_lvl}: {resp.message} | Attempts: {getattr(resp, 'attempts_log', None)}"
+            assert resp.validation_status == "ACCEPTED", f"Failed for level {requested_lvl}: {resp.message} | Rejected: {getattr(resp, 'rejected_candidates', None)}"
             assert resp.question.difficulty == requested_lvl
             assert resp.assessed_difficulty is not None
             # Assessed difficulty should be within 1 level of requested level (calibrated)

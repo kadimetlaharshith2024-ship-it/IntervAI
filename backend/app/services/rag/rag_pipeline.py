@@ -637,6 +637,22 @@ class RAGPipeline:
                         f"MANDATE FOR THIS RETRY:\n{guidance}\n"
                         f"Cite valid evidence IDs from the context in 'evidence_ids'."
                     )
+                elif val_details.get("code") == "word_count_exceeded":
+                    wc = val_details.get("word_count")
+                    max_allowed = val_details.get("max_allowed", 40)
+                    feedback_instruction = (
+                        f"CRITICAL RETRY CORRECTION (WORD COUNT EXCEEDED):\n"
+                        f"Your previous question contained {wc} words, which exceeded the strict word-cap of {max_allowed} words for Level {difficulty}.\n"
+                        f"MANDATE FOR THIS RETRY: Formulate exactly ONE concise question containing at most {max_allowed} words.\n"
+                        f"Cite valid evidence IDs from the context in 'evidence_ids'."
+                    )
+                elif val_details.get("code") == "stacked_tradeoffs_forbidden":
+                    feedback_instruction = (
+                        f"CRITICAL RETRY CORRECTION (STACKED CLAUSES FORBIDDEN):\n"
+                        f"Your previous question tacked on a secondary trade-off clause (e.g., 'and what trade-offs...'). Stacked trade-off inquiries are strictly forbidden for Level {difficulty}.\n"
+                        f"MANDATE FOR THIS RETRY: Formulate exactly ONE single direct question probing the core topic without secondary or tacked-on questions.\n"
+                        f"Cite valid evidence IDs from the context in 'evidence_ids'."
+                    )
                 else:
                     feedback_instruction = reason
 
