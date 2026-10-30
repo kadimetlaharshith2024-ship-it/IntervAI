@@ -109,3 +109,46 @@ All 447 tests across all 41 test files in `backend/tests/` passed with 0 failure
 - `tests/test_phase5_rag.py` (49 comprehensive RAG pipeline tests) -> **PASSED**
 - `tests/test_privacy_reprocessing_lifecycle.py` -> **PASSED**
 - `tests/test_phase7_*.py` (Knowledge state, adaptive selection, safety recovery) -> **PASSED**
+
+---
+
+## 5. Phase 0: Baseline & Diagnosis
+
+### 0.1 Upgraded Evaluation Suite (`scripts/eval_session_state.py`)
+- **CLI Options Added**:
+  - `--since <ISO ts>`: Filter records created at or after a specific timestamp.
+  - `--label <label>`: Label run metadata in reports and JSON outputs.
+  - `--output <path>`: Configurable output snapshot path (default: `scripts/baseline_phase0.json`).
+- **Telemetry & Metrics Added**:
+  - **Stage Latency Breakdown**: Computed mean, p50, p95, and max for `db_preload`, `retrieval`, `rerank`, `context_assembly`, `llm_call_1`, `llm_call_2`, `validation`, and `total`.
+  - **Attempts Distribution**: Tracks 1-attempt vs 2-attempt generation distribution.
+  - **Rejection & Error Breakdown**: Aggregates counts for `duplicate_question`, `difficulty_mismatch`, `evidence_missing_target`, and `budget_exhausted`.
+  - **Difficulty Match %**: Computes exact match rates per level ($L1 \to 94.7\%$, $L2 \to 82.1\%$, $L3 \to 91.7\%$, $L4 \to 90.2\%$, $L5 \to 20.0\%$, overall: $86.60\%$).
+  - **Question Length Statistics**: Calculates mean, median (p50), min, and max word counts across levels 1 through 5.
+  - **Strategy Distribution**: Full breakdown of questions by adaptive strategy.
+
+### 0.2 Independent Broad PII Audit
+- Independent scanner using deliberately broad patterns across every text and JSON column in all 12 database tables:
+  - 10+ digit runs / phone formats (ignoring JSON floats, timestamps, UUIDs).
+  - Unredacted email addresses and `@` mentions (distinguished from Java/code annotations like `@Transactional`).
+  - LinkedIn and GitHub profile URLs and handles.
+  - Automated masking for all printed samples (never prints full values).
+- Findings: Historical records (`interview_sessions.session_state` and `retrieval_traces.final_context`) created before Task 1 retain legacy unredacted samples; active model fields (`interview_questions`, `resume_claims`, `relationships`) are completely clean.
+
+### 0.3 Diagnosis of Session `fd02e99e`
+- Detailed findings documented in [`DIAGNOSIS.md`](./DIAGNOSIS.md).
+- Root Cause: **(b) validation rejection leaving no time for attempt 2** combined with **(a) slow Gemini calls at Level 5 with insufficient prompt diversity**.
+- Retrieval was sub-25ms (`db_preload`: 5.2ms, `retrieval`: 19.7ms); evidence was valid; LLM generated duplicate Hibernate questions triggering cosine similarity threshold ($\ge 0.82$).
+- Verified: User "Retry" clicks did **not** insert duplicate questions into `interview_questions` or skip turn numbers.
+
+### 0.4 Baseline Snapshot Saved
+- Generated and saved baseline metrics to [`scripts/baseline_phase0.json`](./scripts/baseline_phase0.json).
+
+---
+
+## 6. Suggested, Not Done
+- Proactive candidate rotation: When an LLM attempt is rejected for semantic duplication on a topic, immediately rotate to the next candidate target rather than retrying the same topic with the same prompt template.
+- Pre-validated backup question pool (Phase 1.2) to eliminate user-visible timeouts.
+- Dedicated Level 5 prompt templates with incident/competing-constraint framing (Phase 2.1) to boost Level 5 calibration from $20.0\%$ to $\ge 60\%$.
+- Historical session state scrubber for pre-Task-1 `retrieval_traces` context blocks.
+
