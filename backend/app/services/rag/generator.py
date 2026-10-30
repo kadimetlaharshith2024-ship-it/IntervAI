@@ -37,7 +37,8 @@ class QuestionGenerationService:
         trace_id: str = "",
         feedback_instruction: Optional[str] = None,
         previously_asked_questions: Optional[List[str]] = None,
-        past_session_hints: Optional[List[str]] = None
+        past_session_hints: Optional[List[str]] = None,
+        timeout: Optional[float] = None
     ) -> QuestionOutputSchema:
         try:
             provider = get_llm_provider(force_mock=self.force_mock, role="generation")
@@ -197,7 +198,8 @@ class QuestionGenerationService:
 
         llm_result = provider.generate_structured(
             prompt=user_prompt,
-            system_instruction=system_instruction
+            system_instruction=system_instruction,
+            timeout=timeout
         )
 
         data = llm_result.parsed_json

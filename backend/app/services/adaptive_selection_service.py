@@ -1,7 +1,7 @@
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any, Set, Tuple
 from uuid import UUID
@@ -41,7 +41,7 @@ class AdaptiveSelectionConfig:
     max_questions_per_topic: int = 3
     max_questions_per_project: int = 4
     default_max_session_questions: int = 10
-    prefetch_enabled: bool = False
+    prefetch_enabled: bool = True
 
     # Score thresholds on a 0-100 scale (Phase 7.4 Score-Based Adaptation)
     high_performance_threshold: float = 75.0
@@ -1140,6 +1140,20 @@ class AdaptiveSelectionEngine:
                 return bool(sm["adaptive_config"]["prefetch_enabled"])
         return bool(settings.PREFETCH_ENABLED)
 
+    def schedule_prefetch_after_evaluation(
+        self,
+        session: InterviewSession,
+        background_tasks: Optional[BackgroundTasks],
+        db: Session,
+        config: Optional[AdaptiveSelectionConfig] = None
+    ) -> None:
+        """Schedules next question pre-generation immediately after an answer is evaluated."""
+        if config is None:
+            config = AdaptiveSelectionConfig.from_session_metadata(
+                (session.session_state or {}).get("metadata")
+            )
+        self._maybe_schedule_prefetch(session, background_tasks, db, config)
+
     def _maybe_schedule_prefetch(
         self,
         session: InterviewSession,
@@ -1155,17 +1169,8 @@ class AdaptiveSelectionEngine:
             return
 
         expected_version = self._get_state_version(session, db)
-        next_sel = self.determine_next_question_target(session.id, db, config_override=config)
-        if next_sel.strategy not in self.BREADTH_STRATEGIES:
-            return
-
         if background_tasks is not None:
             background_tasks.add_task(background_prefetch_next_question, session.id, expected_version)
-        else:
-            try:
-                self.execute_prefetch(session.id, expected_version, db)
-            except Exception as e:
-                logger.warning(f"Direct prefetch failed for session {session.id}: {e}")
 
     def execute_prefetch(self, session_id: UUID, expected_state_version: str, db: Session) -> None:
         query = db.query(InterviewSession).filter(InterviewSession.id == session_id)
@@ -1180,84 +1185,102 @@ class AdaptiveSelectionEngine:
             logger.info("Prefetch aborted: session state mutated before generation.")
             return
 
-        config = AdaptiveSelectionConfig.from_session_metadata(
-            (session.session_state or {}).get("metadata")
-        )
-        next_sel = self.determine_next_question_target(session.id, db, config_override=config)
-        if next_sel.strategy not in self.BREADTH_STRATEGIES:
-            logger.info("Prefetch aborted: next strategy is not a breadth strategy.")
-            return
-
-        rag_req = QuestionGenerationRequest(
-            category=next_sel.category,
-            difficulty=next_sel.difficulty,
-            target_project=next_sel.target_project,
-            target_entity=next_sel.target_entity,
-            session_id=session.id,
-            parent_question_id=next_sel.parent_question_id,
-            target_claim_id=next_sel.target_claim_id,
-            target_relationship=next_sel.target_relationship,
-            follow_up_reason=next_sel.follow_up_reason
-        )
+        sess_state = dict(session.session_state or {})
+        sess_state["prefetch_in_flight"] = {
+            "started_at": time.time(),
+            "state_version": expected_state_version
+        }
+        session.session_state = sess_state
+        flag_modified(session, "session_state")
+        db.commit()
 
         try:
-            rag_resp = rag_pipeline.generate_grounded_question(
-                resume_id=session.resume_id,
-                req=rag_req,
-                db=db,
-                persist=False
+            config = AdaptiveSelectionConfig.from_session_metadata(
+                (session.session_state or {}).get("metadata")
             )
-        except TypeError:
-            rag_resp = rag_pipeline.generate_grounded_question(
-                resume_id=session.resume_id,
-                req=rag_req,
-                db=db
+            next_sel = self.determine_next_question_target(session.id, db, config_override=config)
+
+            rag_req = QuestionGenerationRequest(
+                category=next_sel.category,
+                difficulty=next_sel.difficulty,
+                target_project=next_sel.target_project,
+                target_entity=next_sel.target_entity,
+                session_id=session.id,
+                parent_question_id=next_sel.parent_question_id,
+                target_claim_id=next_sel.target_claim_id,
+                target_relationship=next_sel.target_relationship,
+                follow_up_reason=next_sel.follow_up_reason
             )
 
-        if rag_resp.validation_status == "ACCEPTED" and rag_resp.question:
-            # Check state version while excluding the newly generated prefetch question
-            q_cnt_after = db.query(InterviewQuestion).filter(
-                InterviewQuestion.session_id == session.id,
-                InterviewQuestion.id != rag_resp.question_id
-            ).count()
-            ans_cnt_after = db.query(InterviewAnswer).filter(InterviewAnswer.session_id == session.id).count()
-            eval_cnt_after = db.query(InterviewAnswer).filter(InterviewAnswer.session_id == session.id, InterviewAnswer.status == "EVALUATED").count()
-            current_version_after = f"q:{q_cnt_after}_ans:{ans_cnt_after}_eval:{eval_cnt_after}_diff:{session.current_difficulty}"
+            try:
+                rag_resp = rag_pipeline.generate_grounded_question(
+                    resume_id=session.resume_id,
+                    req=rag_req,
+                    db=db,
+                    persist=False
+                )
+            except TypeError:
+                rag_resp = rag_pipeline.generate_grounded_question(
+                    resume_id=session.resume_id,
+                    req=rag_req,
+                    db=db
+                )
 
-            if current_version_after != expected_state_version:
-                logger.info("Prefetch discarded: state mutated during question generation.")
-                if rag_resp.question_id:
-                    try:
-                        db.query(InterviewQuestion).filter(
-                            InterviewQuestion.id == rag_resp.question_id
-                        ).delete()
-                        db.commit()
-                    except Exception as clean_err:
-                        logger.debug(f"Failed to clean up discarded prefetch question {rag_resp.question_id}: {clean_err}")
-                return
+            if rag_resp.validation_status == "ACCEPTED" and rag_resp.question:
+                # Check state version while excluding the newly generated prefetch question
+                q_cnt_after = db.query(InterviewQuestion).filter(
+                    InterviewQuestion.session_id == session.id,
+                    InterviewQuestion.id != rag_resp.question_id
+                ).count()
+                ans_cnt_after = db.query(InterviewAnswer).filter(InterviewAnswer.session_id == session.id).count()
+                eval_cnt_after = db.query(InterviewAnswer).filter(InterviewAnswer.session_id == session.id, InterviewAnswer.status == "EVALUATED").count()
+                current_version_after = f"q:{q_cnt_after}_ans:{ans_cnt_after}_eval:{eval_cnt_after}_diff:{session.current_difficulty}"
 
-            sess_state = dict(session.session_state or {})
-            sess_state["prefetched_question"] = {
-                "question_id": str(rag_resp.question_id),
-                "question": rag_resp.question.model_dump(),
-                "selection": next_sel.model_dump(),
-                "knowledge_state_version": expected_state_version,
-                "difficulty": next_sel.difficulty,
-                "strategy": next_sel.strategy.value,
-                "created_at": datetime.utcnow().isoformat(),
-                "consumed": False
-            }
-            prefetch_meta = sess_state.setdefault("_prefetch_metrics", {
-                "prefetches_generated": 0,
-                "prefetches_consumed": 0,
-                "prefetches_discarded": 0,
-            })
-            prefetch_meta["prefetches_generated"] += 1
+                if current_version_after != expected_state_version:
+                    logger.info("Prefetch discarded: state mutated during question generation.")
+                    if rag_resp.question_id:
+                        try:
+                            db.query(InterviewQuestion).filter(
+                                InterviewQuestion.id == rag_resp.question_id
+                            ).delete()
+                            db.commit()
+                        except Exception as clean_err:
+                            logger.debug(f"Failed to clean up discarded prefetch question {rag_resp.question_id}: {clean_err}")
+                    return
 
-            session.session_state = sess_state
-            flag_modified(session, "session_state")
-            db.commit()
-            logger.info(f"Successfully prefetched question for session {session_id} (target='{next_sel.target_topic}').")
+                sess_state = dict(session.session_state or {})
+                sess_state["prefetched_question"] = {
+                    "question_id": str(rag_resp.question_id),
+                    "question": rag_resp.question.model_dump(),
+                    "selection": next_sel.model_dump(),
+                    "knowledge_state_version": expected_state_version,
+                    "difficulty": next_sel.difficulty,
+                    "strategy": next_sel.strategy.value,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "consumed": False
+                }
+                prefetch_meta = sess_state.setdefault("_prefetch_metrics", {
+                    "prefetches_generated": 0,
+                    "prefetches_consumed": 0,
+                    "prefetches_discarded": 0,
+                })
+                prefetch_meta["prefetches_generated"] += 1
+
+                session.session_state = sess_state
+                flag_modified(session, "session_state")
+                db.commit()
+                logger.info(f"Successfully prefetched question for session {session_id} (target='{next_sel.target_topic}').")
+        finally:
+            try:
+                s_curr = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+                if s_curr and s_curr.session_state and "prefetch_in_flight" in s_curr.session_state:
+                    st = dict(s_curr.session_state)
+                    st.pop("prefetch_in_flight", None)
+                    s_curr.session_state = st
+                    flag_modified(s_curr, "session_state")
+                    db.commit()
+            except Exception as cl_err:
+                logger.debug(f"Failed to clear prefetch_in_flight: {cl_err}")
 
     def select_and_generate_next_question(
         self,
@@ -1307,11 +1330,44 @@ class AdaptiveSelectionEngine:
         )
 
         # Check total question budget (excluding unconsumed prefetch)
-        existing_q_count = (
+        existing_questions = (
             db.query(InterviewQuestion)
             .filter(InterviewQuestion.session_id == session_id)
-            .count()
+            .order_by(InterviewQuestion.created_at.asc(), InterviewQuestion.id.asc())
+            .all()
         )
+        # Idempotency check: if the latest question has no answers, return it directly
+        if existing_questions:
+            last_q = existing_questions[-1]
+            last_ans = db.query(InterviewAnswer).filter(
+                InterviewAnswer.question_id == last_q.id,
+                InterviewAnswer.session_id == session.id
+            ).first()
+            if not last_ans:
+                logger.info(f"Returning active un-answered question {last_q.id} for session {session_id} (idempotent)")
+                val_details = last_q.validation_details if isinstance(last_q.validation_details, dict) else {}
+                return AdaptiveNextQuestionResponse(
+                    session_id=session.id,
+                    resume_id=session.resume_id,
+                    status="GENERATED",
+                    selection=None,
+                    question_id=last_q.id,
+                    question_text=last_q.question_text,
+                    category=last_q.category,
+                    difficulty=last_q.difficulty,
+                    target_project=last_q.target_project,
+                    target_entity=last_q.target_entity,
+                    evidence_text=last_q.evidence_text,
+                    grounding_score=last_q.grounding_score or 1.0,
+                    assessed_difficulty=last_q.assessed_difficulty or last_q.difficulty,
+                    difficulty_rationale=val_details.get("difficulty_rationale"),
+                    evidence_ids=last_q.evidence_ids or [],
+                    rubric_version=last_q.rubric_version or "v2.0-canonical-5level",
+                    grounding_status=val_details.get("grounding_status", "VERIFIED"),
+                    message="Active un-answered question returned."
+                )
+
+        existing_q_count = len(existing_questions)
         prefetched_peek = (session.session_state or {}).get("prefetched_question")
         if prefetched_peek and not prefetched_peek.get("consumed"):
             pf_id = prefetched_peek.get("question_id")
@@ -1332,6 +1388,18 @@ class AdaptiveSelectionEngine:
             )
 
         t_start = time.perf_counter()
+        TOTAL_DEADLINE_S = getattr(settings, "TOTAL_QUESTION_DEADLINE_SECONDS", 12.0)
+
+        # In-flight prefetch await loop (Item 1.1 & 1.5)
+        in_flight = (session.session_state or {}).get("prefetch_in_flight")
+        if in_flight:
+            wait_deadline = t_start + TOTAL_DEADLINE_S - 2.5
+            while (session.session_state or {}).get("prefetch_in_flight") and time.perf_counter() < wait_deadline:
+                time.sleep(0.1)
+                try:
+                    db.refresh(session)
+                except Exception:
+                    break
 
         # Check for cached prefetched question (Part C: A7)
         prefetched = (session.session_state or {}).get("prefetched_question")
@@ -1356,10 +1424,8 @@ class AdaptiveSelectionEngine:
                     config_override=config,
                     request_override=request_override
                 )
-                breadth_strat_values = {s.value for s in self.BREADTH_STRATEGIES}
                 if (
-                    current_selection.strategy.value in breadth_strat_values
-                    and current_selection.strategy.value == cached_strat
+                    current_selection.strategy.value == cached_strat
                     and current_selection.target_topic == prefetched.get("selection", {}).get("target_topic")
                 ):
                     is_valid_cache = True
@@ -1664,36 +1730,101 @@ class AdaptiveSelectionEngine:
 
         t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
-        # 3. Handle RAG validation failures gracefully without corrupting session
+        # 3. Handle RAG validation failures gracefully: Check backup pool first
         if not rag_resp or rag_resp.validation_status != "ACCEPTED" or not rag_resp.question:
-            elapsed_s = time.perf_counter() - t_start
-            is_timeout = (elapsed_s >= (TIMEOUT_S - MIN_LLM_BUDGET_S)) or (rag_resp and getattr(rag_resp, "error_code", "") in ("timeout", "provider_error"))
-            err_code = (
-                "timeout" if is_timeout else (
-                    rag_resp.error_code if rag_resp and rag_resp.error_code else "insufficient_evidence"
-                )
-            )
-            if is_timeout:
-                failure_msg = f"Question generation timed out after {round(elapsed_s, 1)}s. Question is still preparing, please retry."
-                resp_status = "EVIDENCE_UNAVAILABLE"
-            elif err_code == "redundancy_rejection":
-                failure_msg = "All candidate questions across attempted technical dimensions were rejected as semantic duplicates. Session state remains active. Please retry to explore alternative technical dimensions."
-                resp_status = "EVIDENCE_UNAVAILABLE"
-            else:
-                failure_msg = f"Could not generate grounded question for '{selection.target_topic if selection else 'target'}': {rag_resp.message if rag_resp else 'No candidate evidence'}"
-                resp_status = "EVIDENCE_UNAVAILABLE"
+            sess_state = dict(session.session_state or {})
+            pool = list(sess_state.get("backup_pool") or [])
+            curr_diff = session.current_difficulty or 3
 
+            # Match unconsumed backup within +/-1 difficulty
+            matching_backups = [
+                b for b in pool if not b.get("consumed")
+                and abs(b.get("difficulty", curr_diff) - curr_diff) <= 1
+            ]
+            if not matching_backups:
+                matching_backups = [b for b in pool if not b.get("consumed")]
+
+            if matching_backups:
+                backup_item = matching_backups[0]
+                backup_item["consumed"] = True
+                b_q = backup_item["question"]
+                b_qid = UUID(str(backup_item["question_id"]))
+
+                # Insert question into DB if not present
+                q_row = db.query(InterviewQuestion).filter(InterviewQuestion.id == b_qid).first()
+                if not q_row:
+                    q_row = InterviewQuestion(
+                        id=b_qid,
+                        resume_id=session.resume_id,
+                        session_id=session.id,
+                        question_text=b_q.get("question"),
+                        category=b_q.get("category", "Architecture"),
+                        difficulty=b_q.get("difficulty", curr_diff),
+                        targeted_claim="Evidence-Grounded Question",
+                        target_project=b_q.get("target_project"),
+                        target_entity=backup_item.get("topic") or b_q.get("target_entity"),
+                        evidence_ids=b_q.get("evidence_ids", []) or [],
+                        evidence_text=b_q.get("evidence_text"),
+                        rationale=b_q.get("rationale", "Served from pre-validated backup pool"),
+                        grounding_score=b_q.get("grounding_score", 1.0),
+                        relevance_score=b_q.get("relevance_score", 1.0),
+                        technical_quality_score=b_q.get("technical_quality_score", 1.0),
+                        assessed_difficulty=b_q.get("assessed_difficulty") or b_q.get("difficulty", curr_diff),
+                        rubric_version=b_q.get("rubric_version", "v2.0-canonical-5level")
+                    )
+                    db.add(q_row)
+
+                # Update knowledge state
+                k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
+                b_topic = backup_item.get("topic")
+                if b_topic and b_topic in k_state.get("topics", {}):
+                    t_item = k_state["topics"][b_topic]
+                    t_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
+                    t_item["questions_asked_count"] = t_item.get("questions_asked_count", 0) + 1
+                sess_state["knowledge_state"] = k_state
+                sess_state["backup_pool"] = pool
+                session.session_state = sess_state
+                flag_modified(session, "session_state")
+                session.total_questions = existing_q_count + 1
+                db.commit()
+                db.refresh(session)
+
+                # Trigger background refill of backup pool
+                if background_tasks is not None:
+                    background_tasks.add_task(background_refill_backup_pool, session.id)
+
+                return AdaptiveNextQuestionResponse(
+                    session_id=session.id,
+                    resume_id=session.resume_id,
+                    status="GENERATED",
+                    selection=selection,
+                    question_id=b_qid,
+                    question_text=b_q.get("question"),
+                    category=b_q.get("category", "Architecture"),
+                    difficulty=b_q.get("difficulty", curr_diff),
+                    target_project=b_q.get("target_project"),
+                    target_entity=b_topic or b_q.get("target_entity"),
+                    evidence_text=b_q.get("evidence_text"),
+                    grounding_score=b_q.get("grounding_score", 1.0),
+                    assessed_difficulty=b_q.get("assessed_difficulty") or b_q.get("difficulty", curr_diff),
+                    evidence_ids=b_q.get("evidence_ids", []) or [],
+                    rubric_version=b_q.get("rubric_version", "v2.0-canonical-5level"),
+                    grounding_status="VERIFIED",
+                    message="Served from pre-validated backup question pool."
+                )
+
+            # If backup pool is empty, return recoverable PREPARING status
             logger.warning(
-                f"RAG question generation was unable to generate question for session {session_id} (error_code={err_code}): {failure_msg}"
+                f"Question generation failed and backup pool is empty for session {session_id}."
             )
             return AdaptiveNextQuestionResponse(
                 session_id=session.id,
                 resume_id=session.resume_id,
-                status=resp_status,
-                error_code=err_code,
+                status="PREPARING",
+                error_code="still_preparing",
                 rubric_version="v2.0-canonical-5level",
                 selection=selection,
-                message=failure_msg
+                message="Still preparing your next question. Please retry in a moment."
             )
 
         # 4. Successfully generated: update knowledge state topic coverage and session difficulty
@@ -1766,6 +1897,91 @@ class AdaptiveSelectionEngine:
             raise HTTPException(status_code=500, detail=f"Database persistence failure during session update: {str(e)}")
 
 
+    def refill_backup_pool(
+        self,
+        session_id: UUID,
+        db: Session,
+        target_size: int = 3
+    ) -> None:
+        """
+        Maintains 2-3 pre-validated, evidence-backed breadth questions in the session backup pool.
+        - Different assessable topics
+        - Difficulty within +/-1 of current
+        - Not duplicates of asked questions
+        - Refilled in the background after each turn
+        """
+        session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+        if not session or session.status != "IN_PROGRESS":
+            return
+
+        sess_state = dict(session.session_state or {})
+        pool = list(sess_state.get("backup_pool") or [])
+        unconsumed_backups = [b for b in pool if not b.get("consumed")]
+        if len(unconsumed_backups) >= target_size:
+            return
+
+        needed = target_size - len(unconsumed_backups)
+        k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
+        asked_topics = {
+            t_name for t_name, t_data in k_state.get("topics", {}).items()
+            if t_data.get("questions_asked_count", 0) > 0
+        }
+        existing_pool_topics = {b.get("topic") for b in unconsumed_backups if b.get("topic")}
+
+        eligible_topics = [
+            t_name for t_name, t_data in k_state.get("topics", {}).items()
+            if t_data.get("is_assessable", True)
+            and t_name not in asked_topics
+            and t_name not in existing_pool_topics
+            and t_name not in JUNK_TOPIC_BLOCKLIST
+        ]
+
+        if not eligible_topics:
+            return
+
+        curr_diff = session.current_difficulty or 3
+        from uuid import uuid4
+        from datetime import timezone
+        for topic in eligible_topics[:needed]:
+            rag_req = QuestionGenerationRequest(
+                category="Architecture",
+                difficulty=curr_diff,
+                target_entity=topic,
+                session_id=session.id
+            )
+            try:
+                rag_resp = rag_pipeline.generate_grounded_question(
+                    resume_id=session.resume_id,
+                    req=rag_req,
+                    db=db,
+                    persist=False
+                )
+                if rag_resp.validation_status == "ACCEPTED" and rag_resp.question:
+                    pool.append({
+                        "question_id": str(rag_resp.question_id or uuid4()),
+                        "question": rag_resp.question.model_dump(),
+                        "selection": {
+                            "strategy": AdaptiveStrategyType.UNCOVERED_TOPIC.value,
+                            "target_topic": topic,
+                            "target_entity": topic,
+                            "category": rag_resp.question.category,
+                            "difficulty": rag_resp.question.difficulty,
+                            "rationale": "Pre-validated breadth backup question"
+                        },
+                        "difficulty": rag_resp.question.difficulty,
+                        "topic": topic,
+                        "consumed": False,
+                        "created_at": datetime.now(timezone.utc).isoformat()
+                    })
+            except Exception as b_err:
+                logger.debug(f"Failed to generate backup question for topic {topic}: {b_err}")
+
+        sess_state["backup_pool"] = pool
+        session.session_state = sess_state
+        flag_modified(session, "session_state")
+        db.commit()
+
+
 def background_prefetch_next_question(session_id: UUID, expected_state_version: str) -> None:
     """FastAPI BackgroundTask worker for prefetching the next breadth question."""
     from app.core.database import SessionLocal
@@ -1774,6 +1990,18 @@ def background_prefetch_next_question(session_id: UUID, expected_state_version: 
         adaptive_selection_engine.execute_prefetch(session_id, expected_state_version, db)
     except Exception as e:
         logger.warning(f"Background prefetch failed for session {session_id}: {e}")
+    finally:
+        db.close()
+
+
+def background_refill_backup_pool(session_id: UUID) -> None:
+    """FastAPI BackgroundTask worker for refilling session backup questions."""
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        adaptive_selection_engine.refill_backup_pool(session_id, db)
+    except Exception as e:
+        logger.warning(f"Background backup pool refill failed for session {session_id}: {e}")
     finally:
         db.close()
 

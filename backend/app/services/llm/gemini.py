@@ -1,7 +1,7 @@
 import time
 import json
 import re
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.services.llm.base import BaseLLMProvider, LLMGenerationResult
 
 class GeminiProvider(BaseLLMProvider):
@@ -44,9 +44,11 @@ class GeminiProvider(BaseLLMProvider):
         self,
         prompt: str,
         system_instruction: str,
-        temperature: float = 0.2
+        temperature: float = 0.2,
+        timeout: Optional[float] = None
     ) -> LLMGenerationResult:
         t0 = time.time()
+        effective_timeout = timeout if timeout is not None else self.timeout
 
         actual_model = self.model_name
         if self._sdk_type == "genai":
@@ -55,7 +57,8 @@ class GeminiProvider(BaseLLMProvider):
                 system_instruction=system_instruction,
                 temperature=temperature,
                 response_mime_type="application/json",
-                max_output_tokens=self.max_output_tokens
+                max_output_tokens=self.max_output_tokens,
+                http_options={"timeout": int(effective_timeout * 1000)}
             )
             candidate_models = [self.model_name]
             for m in ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest"]:

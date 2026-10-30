@@ -76,6 +76,7 @@ class AnswerEvaluatorService:
         candidate_answer: str,
         session_id: Optional[UUID] = None,
         provider_override: Optional[BaseLLMProvider] = None,
+        background_tasks: Optional[Any] = None,
     ) -> InterviewAnswer:
         """
         Main entrypoint for evaluating a candidate's answer.
@@ -215,6 +216,20 @@ class AnswerEvaluatorService:
                     )
                 except Exception as e:
                     logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
+
+                try:
+                    from app.services.adaptive_selection_service import adaptive_selection_service, background_refill_backup_pool
+                    sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
+                    if sess and sess.status == "IN_PROGRESS":
+                        adaptive_selection_service.schedule_prefetch_after_evaluation(
+                            session=sess,
+                            background_tasks=background_tasks,
+                            db=db
+                        )
+                        if background_tasks is not None:
+                            background_tasks.add_task(background_refill_backup_pool, sess.id)
+                except Exception as pf_e:
+                    logger.warning(f"Failed to trigger prefetch after evaluation for session {answer.session_id}: {pf_e}")
 
             logger.info(f"[EVALUATION STAGE TIMINGS] question_id={question_id} attempt={attempt_number} fast_path=True total_ms={total_eval_ms} stages={stage_timings}")
             return answer
@@ -463,6 +478,20 @@ class AnswerEvaluatorService:
                 )
             except Exception as e:
                 logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
+
+            try:
+                from app.services.adaptive_selection_service import adaptive_selection_service, background_refill_backup_pool
+                sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
+                if sess and sess.status == "IN_PROGRESS":
+                    adaptive_selection_service.schedule_prefetch_after_evaluation(
+                        session=sess,
+                        background_tasks=background_tasks,
+                        db=db
+                    )
+                    if background_tasks is not None:
+                        background_tasks.add_task(background_refill_backup_pool, sess.id)
+            except Exception as pf_e:
+                logger.warning(f"Failed to trigger prefetch after evaluation for session {answer.session_id}: {pf_e}")
         stage_timings["knowledge_state_update_ms"] = round((time.perf_counter() - t_ks_start) * 1000, 2)
 
         total_eval_ms = round((time.perf_counter() - t_eval_start) * 1000, 2)

@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     MAX_INTERNAL_RAG_ATTEMPTS: int = 2
 
     # Feature Flags (Part C)
-    PREFETCH_ENABLED: bool = False
+    PREFETCH_ENABLED: bool = True
 
     # LLM Settings
     LLM_PROVIDER: Literal["gemini", "openai", "mock"] = Field(

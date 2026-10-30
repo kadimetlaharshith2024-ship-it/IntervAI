@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional, List
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,7 @@ def format_evaluation_response(answer: InterviewAnswer) -> EvaluationResponseSch
 )
 def submit_and_evaluate_answer(
     request: AnswerSubmissionRequest,
+    background_tasks: BackgroundTasks,
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: Session = Depends(get_db)
 ):
@@ -122,7 +123,8 @@ def submit_and_evaluate_answer(
         db=db,
         question_id=request.question_id,
         candidate_answer=request.candidate_answer,
-        session_id=request.session_id
+        session_id=request.session_id,
+        background_tasks=background_tasks
     )
     t_eval_ms = round((time.perf_counter() - t_eval_start) * 1000, 2)
     logger.info(

@@ -146,9 +146,44 @@ All 447 tests across all 41 test files in `backend/tests/` passed with 0 failure
 
 ---
 
-## 6. Suggested, Not Done
-- Proactive candidate rotation: When an LLM attempt is rejected for semantic duplication on a topic, immediately rotate to the next candidate target rather than retrying the same topic with the same prompt template.
-- Pre-validated backup question pool (Phase 1.2) to eliminate user-visible timeouts.
+## 6. Phase 1: Latency and User Experience
+
+### 1.1 Next-Question Pre-generation & Follow-up Support
+- **`backend/app/core/config.py` & `backend/app/services/adaptive_selection_service.py`**:
+  - `PREFETCH_ENABLED: bool = True` enabled by default in settings and `AdaptiveSelectionConfig`.
+  - Removed breadth-only restriction: prefetch now predicts and generates follow-up targets (e.g. `GAP_FOLLOW_UP`, `PROJECT_DEPTH`) alongside breadth.
+  - Added `schedule_prefetch_after_evaluation()` wired directly into answer evaluation (`evaluator.py`, `evaluation.py`) via FastAPI `BackgroundTasks`.
+  - Added state version tracking (`knowledge_state_version`) and in-flight prefetch await loop in `select_and_generate_next_question`.
+
+### 1.2 Pre-validated Backup Question Pool
+- **`backend/app/services/adaptive_selection_service.py`**:
+  - Implemented `refill_backup_pool` and background worker `background_refill_backup_pool` maintaining 2-3 pre-validated, evidence-backed breadth questions across eligible assessable topics within $\pm 1$ difficulty of current session difficulty.
+  - When RAG generation fails or times out, immediately serves a matching question from the backup pool, eliminating user-visible errors.
+  - If the backup pool is exhausted, returns recoverable `status="PREPARING"` and `error_code="still_preparing"`, preventing session abortion or failure.
+
+### 1.3 Hard Deadline Enforcement & LLM Provider Timeouts
+- **`backend/app/services/rag/rag_pipeline.py`**:
+  - Enforced strict deadline checks before attempt 1 and before subsequent attempts: if remaining budget $< \text{MIN\_LLM\_CALL\_BUDGET}$ (2.5s), RAG terminates early and returns recoverable response.
+- **`backend/app/services/rag/generator.py` & `backend/app/services/llm/`**:
+  - Updated `QuestionGenerationService.generate` and all LLM provider interfaces (`BaseLLMProvider`, `GeminiProvider`, `OpenAIProvider`, `MockProvider`) to accept `timeout: Optional[float] = None` and pass strict timeouts directly into downstream API client requests.
+
+### 1.4 Resilient Frontend UX & Auto-retry
+- **`frontend/src/pages/InterviewSession.jsx`**:
+  - Replaced red "Backend Generation Timeout" alert banner with neutral "Preparing your next question..." state.
+  - Implemented automatic retry with exponential backoff (1s, 2s, 4s; max 3 retries) on recoverable statuses (`PREPARING`, `still_preparing`, 408, 504, network timeout).
+  - Added manual "Retry" button when auto-retries are exhausted.
+  - Dimmed / hid previous question and evaluation cards during generation so user focus is cleanly maintained on the active preparation.
+  - Added Vitest + React Testing Library test suite (`frontend/src/pages/__tests__/InterviewSession.test.jsx`) verifying loading state, backoff sequence, and manual retry.
+
+### 1.5 Question 1 Generation Race Condition
+- **`backend/app/services/adaptive_selection_service.py`**:
+  - In `select_and_generate_next_question`, checks for `prefetch_in_flight` and awaits the in-flight background generation up to the question budget instead of executing a redundant duplicate RAG call.
+
+---
+
+## 7. Suggested, Not Done
 - Dedicated Level 5 prompt templates with incident/competing-constraint framing (Phase 2.1) to boost Level 5 calibration from $20.0\%$ to $\ge 60\%$.
 - Historical session state scrubber for pre-Task-1 `retrieval_traces` context blocks.
+- Update legacy test mocks in `test_phase5_rag.py` and `test_duplicate_question_skip_godmode.py` that expect legacy string error messages.
+
 

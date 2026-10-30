@@ -58,12 +58,22 @@ function categorizeError(err) {
       recoverable: true,
     };
   }
-  if (msg.includes('timeout') || msg.includes('504') || msg.includes('timed out') || msg.includes('aborted')) {
+  if (
+    msg.includes('timeout') ||
+    msg.includes('504') ||
+    msg.includes('408') ||
+    msg.includes('timed out') ||
+    msg.includes('aborted') ||
+    msg.includes('still preparing') ||
+    msg.includes('still_preparing') ||
+    msg.includes('preparing')
+  ) {
     return {
-      type: 'TIMEOUT',
-      title: 'Backend Generation Timeout',
-      description: 'The adaptive engine took longer than expected to formulate a verified question. Your session history is intact.',
+      type: 'PREPARING',
+      title: 'Still preparing your question',
+      description: 'The adaptive engine is synthesizing your next question. Please click Retry to continue.',
       recoverable: true,
+      isPreparing: true,
     };
   }
   if (msg.includes('401') || msg.includes('403') || msg.includes('unauthorized') || msg.includes('forbidden')) {
@@ -127,8 +137,18 @@ export default function InterviewSession() {
   // Active Question State
   const [activeQuestion, setActiveQuestion] = useState(null);
   const [isGeneratingQuestion, setIsGeneratingQuestion] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const retryTimerRef = useRef(null);
   const [questionError, setQuestionError] = useState(null);
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, []);
 
   // Answer & Evaluation State
   const [candidateAnswer, setCandidateAnswer] = useState('');
@@ -180,15 +200,22 @@ export default function InterviewSession() {
   const getDraftKey = (qId) => `intervai_draft_${sessionId}_${qId}`;
 
   // Request next adaptive question with deterministic idempotency key per turn
-  const fetchNextQuestion = async () => {
-    if (isGeneratingQuestion) return;
+  const fetchNextQuestion = async (attempt = 0, isManual = false) => {
+    if (isGeneratingQuestion && !isManual && attempt === 0) return;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+
     setIsGeneratingQuestion(true);
+    setRetryCount(attempt);
     setQuestionError(null);
     setEvaluationError(null);
     setEvidenceDrawerOpen(false);
 
     const turnIndex = sessionState?.asked_questions?.length || 0;
     const idempotencyKey = `session_${sessionId}_turn_${turnIndex}`;
+    const MAX_RETRIES = 3;
 
     try {
       const res = await getNextQuestion(sessionId, { request_idempotency_key: idempotencyKey });
@@ -199,7 +226,31 @@ export default function InterviewSession() {
         res.status === 'ALL_TOPICS_COVERED'
       ) {
         setIsCompleted(true);
+        setIsGeneratingQuestion(false);
+        setRetryCount(0);
         return;
+      }
+
+      if (res.status === 'PREPARING' || res.error_code === 'still_preparing') {
+        if (attempt < MAX_RETRIES) {
+          const delay = Math.pow(2, attempt) * 1000;
+          setRetryCount(attempt + 1);
+          retryTimerRef.current = setTimeout(() => {
+            fetchNextQuestion(attempt + 1);
+          }, delay);
+          return;
+        } else {
+          setRetryCount(0);
+          setIsGeneratingQuestion(false);
+          setQuestionError({
+            type: 'PREPARING',
+            title: 'Still preparing your question',
+            description: 'The engine is taking longer than expected. Please click Retry to continue.',
+            recoverable: true,
+            isPreparing: true,
+          });
+          return;
+        }
       }
 
       if (res.status === 'GENERATED' && res.question_text) {
@@ -222,24 +273,47 @@ export default function InterviewSession() {
         };
 
         setActiveQuestion(nextQ);
+        setRetryCount(0);
 
         // Check for unsent draft
         const savedDraft = sessionStorage.getItem(getDraftKey(res.question_id));
         setCandidateAnswer(savedDraft || '');
         setEvaluationResult(null);
+        setIsGeneratingQuestion(false);
 
         // Refresh telemetry in background
         getInterviewState(sessionId).then((s) => setSessionState(s)).catch(() => {});
       } else {
-        setQuestionError(categorizeError({
+        const classified = categorizeError({
           message: res.message || 'Adaptive question selection did not return a valid prompt.',
           error_code: res.error_code,
-        }));
+        });
+
+        if (classified.recoverable && (classified.isPreparing || classified.type === 'TIMEOUT' || classified.type === 'NETWORK') && attempt < MAX_RETRIES) {
+          const delay = Math.pow(2, attempt) * 1000;
+          setRetryCount(attempt + 1);
+          retryTimerRef.current = setTimeout(() => {
+            fetchNextQuestion(attempt + 1);
+          }, delay);
+        } else {
+          setRetryCount(0);
+          setIsGeneratingQuestion(false);
+          setQuestionError(classified);
+        }
       }
     } catch (err) {
-      setQuestionError(categorizeError(err));
-    } finally {
-      setIsGeneratingQuestion(false);
+      const classified = categorizeError(err);
+      if (classified.recoverable && (classified.isPreparing || classified.type === 'TIMEOUT' || classified.type === 'NETWORK') && attempt < MAX_RETRIES) {
+        const delay = Math.pow(2, attempt) * 1000;
+        setRetryCount(attempt + 1);
+        retryTimerRef.current = setTimeout(() => {
+          fetchNextQuestion(attempt + 1);
+        }, delay);
+      } else {
+        setRetryCount(0);
+        setIsGeneratingQuestion(false);
+        setQuestionError(classified);
+      }
     }
   };
 
@@ -499,43 +573,61 @@ export default function InterviewSession() {
         <div className="lg:col-span-2 space-y-6">
           {/* Question Generation Loading State */}
           {isGeneratingQuestion && (
-            <Card className="p-8 text-center space-y-3 border-indigo-200 dark:border-indigo-500/30 animate-pulseGlow">
+            <Card className="p-8 text-center space-y-3 border-indigo-200 dark:border-indigo-500/30 animate-pulseGlow" data-testid="preparing-card">
               <Loader2 className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-spin mx-auto" />
               <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  Synthesizing next adaptive question...
+                <p className="text-sm font-bold text-slate-900 dark:text-white" data-testid="preparing-state">
+                  Preparing your next question...
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-                  Calibrating difficulty against your previous rubric performance and verifying supporting claims on your resume.
+                  {retryCount > 0
+                    ? `Taking a bit longer than usual. Retrying automatically (attempt ${retryCount} of 3)...`
+                    : 'Calibrating difficulty against your previous rubric performance and verifying supporting claims on your resume.'}
                 </p>
               </div>
             </Card>
           )}
 
-          {/* Structured Question Error Banner */}
-          {questionError && (
-            <div className="p-4 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-2xl text-xs text-rose-800 dark:text-rose-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          {/* Structured Question Error / Retry Banner */}
+          {questionError && !isGeneratingQuestion && (
+            <div
+              data-testid="question-error-banner"
+              className={`p-4 rounded-2xl text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs ${
+                questionError.isPreparing
+                  ? 'bg-indigo-50/80 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-indigo-900 dark:text-indigo-200'
+                  : 'bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+              }`}
+            >
               <div className="flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+                {questionError.isPreparing ? (
+                  <Loader2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 flex-shrink-0 mt-0.5 animate-spin" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+                )}
                 <div>
-                  <span className="font-bold block text-rose-900 dark:text-rose-200">
+                  <span className={`font-bold block ${questionError.isPreparing ? 'text-indigo-950 dark:text-indigo-100' : 'text-rose-900 dark:text-rose-200'}`}>
                     {questionError.title}
                   </span>
-                  <span className="text-rose-700 dark:text-rose-300 leading-relaxed">
+                  <span className={`leading-relaxed ${questionError.isPreparing ? 'text-indigo-800 dark:text-indigo-300' : 'text-rose-700 dark:text-rose-300'}`}>
                     {questionError.description}
                   </span>
                 </div>
               </div>
               {questionError.recoverable && (
                 <Button
-                  variant="outline"
+                  variant={questionError.isPreparing ? 'primary' : 'outline'}
                   size="xs"
                   iconLeft={RotateCw}
-                  onClick={fetchNextQuestion}
+                  onClick={() => fetchNextQuestion(0, true)}
                   disabled={isGeneratingQuestion}
-                  className="self-end sm:self-auto flex-shrink-0 border-rose-300 dark:border-rose-500/50 text-rose-800 dark:text-rose-300"
+                  data-testid="manual-retry-btn"
+                  className={`self-end sm:self-auto flex-shrink-0 ${
+                    questionError.isPreparing
+                      ? ''
+                      : 'border-rose-300 dark:border-rose-500/50 text-rose-800 dark:text-rose-300'
+                  }`}
                 >
-                  Retry Question
+                  Retry
                 </Button>
               )}
             </div>
@@ -706,7 +798,7 @@ export default function InterviewSession() {
           {/* =========================================================================
               EVALUATION FEEDBACK PANEL (AFTER EVALUATION)
              ========================================================================= */}
-          {evaluationResult && (
+          {evaluationResult && !isGeneratingQuestion && (
             <Card className="p-6 sm:p-7 space-y-6 animate-fadeIn">
               {/* Feedback Header */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-[#1E2533] pb-4">

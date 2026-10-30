@@ -268,13 +268,20 @@ class RAGPipeline:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             elapsed_s = time.perf_counter() - t_global_start
             remaining_s = deadline_seconds - elapsed_s
-            # Enforce bounded per-target latency: abort if remaining budget < one LLM call
+            # Enforce bounded per-target latency: abort if remaining budget < MIN_LLM_CALL_BUDGET
+            if remaining_s < min_llm_budget:
+                logger.warning(
+                    f"Aborting RAG attempt {attempt}: remaining budget {remaining_s:.2f}s is less than MIN_LLM_CALL_BUDGET {min_llm_budget:.2f}s."
+                )
+                last_failure_reason = f"Generation deadline budget exhausted ({remaining_s:.2f}s remaining < {min_llm_budget:.2f}s required)."
+                break
             if attempt > 1:
                 estimated_needed = max(min_llm_budget, last_llm_duration_s)
                 if remaining_s < estimated_needed:
                     logger.warning(
                         f"Aborting RAG attempt {attempt}: remaining budget {remaining_s:.2f}s is less than needed budget {estimated_needed:.2f}s."
                     )
+                    last_failure_reason = f"Generation deadline budget exhausted ({remaining_s:.2f}s remaining < {estimated_needed:.2f}s needed)."
                     break
 
             stage_timings: Dict[str, float] = {}
@@ -439,6 +446,8 @@ class RAGPipeline:
             stage_timings["context_assembly_ms"] = round(t_ctx, 2)
 
             t_llm_start = time.perf_counter()
+            remaining_call_budget = max(0.5, deadline_seconds - (t_llm_start - t_global_start) - 0.2)
+            call_timeout = min(getattr(settings, "LLM_TIMEOUT_SECONDS", 30.0), remaining_call_budget)
             try:
                 candidate_q = question_generator.generate(
                     final_context,
@@ -449,7 +458,8 @@ class RAGPipeline:
                     trace_id=trace_id,
                     feedback_instruction=feedback_instruction,
                     previously_asked_questions=prev_asked_texts + req_excluded + [a["question"] for a in attempts_log if a.get("question") and a.get("scores", {}).get("code") == "semantic_duplicate"],
-                    past_session_hints=past_session_hints
+                    past_session_hints=past_session_hints,
+                    timeout=call_timeout
                 )
                 t_llm = (time.perf_counter() - t_llm_start) * 1000
                 total_llm_ms += t_llm
@@ -767,7 +777,9 @@ class RAGPipeline:
 
             err_code = "insufficient_evidence"
             reason_str = str(last_failure_reason or "").lower()
-            if "difficulty" in reason_str:
+            if "deadline" in reason_str or "budget" in reason_str:
+                err_code = "generation_timeout"
+            elif "difficulty" in reason_str:
                 err_code = "difficulty_mismatch"
             elif "duplicate" in reason_str or "redundant" in reason_str or any(a.get("scores", {}).get("code") == "semantic_duplicate" for a in attempts_log):
                 err_code = "redundancy_rejection"
@@ -776,6 +788,8 @@ class RAGPipeline:
             elif "provider" in reason_str or "timeout" in reason_str:
                 err_code = "provider_error"
 
+            val_status = "REJECTED" if err_code != "insufficient_evidence" else "INSUFFICIENT_EVIDENCE"
+
             all_rejected_texts = list(req_excluded) + [a["question"] for a in attempts_log if a.get("question") and a.get("status") != "ACCEPTED"]
 
             return QuestionGenerationResponse(
@@ -783,7 +797,7 @@ class RAGPipeline:
                 request_id=request_id,
                 trace_id=trace_id,
                 question=None,
-                validation_status="INSUFFICIENT_EVIDENCE",
+                validation_status=val_status,
                 error_code=err_code,
                 message=f"Could not generate a valid question for category '{category}'. Reason: {last_failure_reason}",
                 attempts_count=len(attempts_log),
