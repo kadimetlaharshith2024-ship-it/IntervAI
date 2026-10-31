@@ -292,3 +292,83 @@ async def process_and_store_resume(
     db.refresh(new_resume)
 
     return new_resume, detected
+
+def delete_resume(resume_id: UUID, db: Session) -> bool:
+    """
+    Deletes a resume and performs cascading cleanup of all associated records:
+    - Interview answers
+    - Interview questions (with self-referencing parent links disconnected first)
+    - Interview sessions
+    - RAG retrieval traces
+    - RAG claims
+    - RAG chunks
+    - Knowledge graph relationships
+    - Resume-skill join entries
+    - The resume record itself
+    - In-memory retrieval and validator caches
+    """
+    import logging
+    from sqlalchemy import or_
+    from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
+    from app.models.rag import ResumeChunk, ResumeClaim, RetrievalTrace
+    from app.models.relationship import Relationship
+    from app.models.skill import ResumeSkill
+
+    svc_logger = logging.getLogger(__name__)
+
+    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    if not resume:
+        return False
+
+    # 1. Collect question and session IDs for child answer cleanup
+    session_ids = [
+        s.id for s in db.query(InterviewSession.id).filter(InterviewSession.resume_id == resume_id).all()
+    ]
+    question_ids = [
+        q.id for q in db.query(InterviewQuestion.id).filter(InterviewQuestion.resume_id == resume_id).all()
+    ]
+
+    # 2. Delete InterviewAnswers
+    if question_ids or session_ids:
+        conditions = []
+        if question_ids:
+            conditions.append(InterviewAnswer.question_id.in_(question_ids))
+        if session_ids:
+            conditions.append(InterviewAnswer.session_id.in_(session_ids))
+        db.query(InterviewAnswer).filter(or_(*conditions)).delete(synchronize_session=False)
+
+    # 3. Disconnect self-referential parent_question_id links and delete questions
+    if question_ids:
+        db.query(InterviewQuestion).filter(InterviewQuestion.resume_id == resume_id).update(
+            {InterviewQuestion.parent_question_id: None},
+            synchronize_session=False
+        )
+        db.query(InterviewQuestion).filter(InterviewQuestion.resume_id == resume_id).delete(synchronize_session=False)
+
+    # 4. Delete InterviewSessions
+    if session_ids:
+        db.query(InterviewSession).filter(InterviewSession.resume_id == resume_id).delete(synchronize_session=False)
+
+    # 5. Delete RAG traces, claims, chunks
+    db.query(RetrievalTrace).filter(RetrievalTrace.resume_id == resume_id).delete(synchronize_session=False)
+    db.query(ResumeClaim).filter(ResumeClaim.resume_id == resume_id).delete(synchronize_session=False)
+    db.query(ResumeChunk).filter(ResumeChunk.resume_id == resume_id).delete(synchronize_session=False)
+
+    # 6. Delete graph relationships and skill links
+    db.query(Relationship).filter(Relationship.resume_id == resume_id).delete(synchronize_session=False)
+    db.query(ResumeSkill).filter(ResumeSkill.resume_id == resume_id).delete(synchronize_session=False)
+
+    # 7. Delete the resume itself
+    db.delete(resume)
+    db.commit()
+
+    # 8. Invalidate in-memory caches
+    try:
+        from app.services.rag.retrievers import resume_retrieval_cache
+        from app.services.rag.validator import grounding_validator
+        resume_retrieval_cache.invalidate(resume_id)
+        grounding_validator.clear_cache_for_resume(resume_id)
+    except Exception as exc:
+        svc_logger.warning("Cache invalidation error during resume %s deletion: %s", resume_id, exc)
+
+    return True

@@ -18,3 +18,7 @@ class ResumeResponse(ResumeBase):
 
     class Config:
         from_attributes = True
+
+class ResumeDeleteResponse(BaseModel):
+    status: str
+    message: str

@@ -128,3 +128,12 @@ export async function getClaims(resumeId) {
   });
   return response.data;
 }
+
+/**
+ * Permanently deletes a resume and its associated interview telemetry.
+ * DELETE /api/v1/resumes/{resume_id}
+ */
+export async function deleteResume(resumeId) {
+  const response = await apiClient.delete(`/resumes/${resumeId}`);
+  return response.data;
+}
