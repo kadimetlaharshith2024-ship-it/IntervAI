@@ -109,6 +109,14 @@ class InterviewSessionService:
         except Exception as e:
             logger.warning(f"Failed to pre-generate Question 1 for session {session.id}: {e}")
 
+        # Phase 1.6: Pre-populate backup pool at session creation
+        try:
+            from app.services.adaptive_selection_service import adaptive_selection_service
+            adaptive_selection_service.ensure_backup_pool_populated(session, db, target_size=3)
+            db.refresh(session)
+        except Exception as e:
+            logger.warning(f"Failed to populate backup pool for session {session.id}: {e}")
+
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
         return session
 

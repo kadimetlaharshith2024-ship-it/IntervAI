@@ -446,10 +446,13 @@ class RAGPipeline:
             stage_timings["context_assembly_ms"] = round(t_ctx, 2)
 
             t_llm_start = time.perf_counter()
-            remaining_call_budget = max(0.5, deadline_seconds - (t_llm_start - t_global_start) - 0.2)
-            call_timeout = min(getattr(settings, "LLM_TIMEOUT_SECONDS", 30.0), remaining_call_budget)
+            # Phase 1.6: Fixed LLM request timeout (never below 10.0s to satisfy SDK contract)
+            call_timeout = max(10.0, float(getattr(settings, "LLM_REQUEST_TIMEOUT", 20.0)))
+            candidate_q = None
+            val_details = {}
+
             try:
-                candidate_q = question_generator.generate(
+                candidates = question_generator.generate_candidates(
                     final_context,
                     category=category,
                     difficulty=difficulty,
@@ -459,7 +462,8 @@ class RAGPipeline:
                     feedback_instruction=feedback_instruction,
                     previously_asked_questions=prev_asked_texts + req_excluded + [a["question"] for a in attempts_log if a.get("question") and a.get("scores", {}).get("code") == "semantic_duplicate"],
                     past_session_hints=past_session_hints,
-                    timeout=call_timeout
+                    timeout=call_timeout,
+                    count=3
                 )
                 t_llm = (time.perf_counter() - t_llm_start) * 1000
                 total_llm_ms += t_llm
@@ -500,38 +504,63 @@ class RAGPipeline:
                 feedback_instruction = f"Provider failure: {str(e)}. Simplify and return valid JSON."
                 continue
 
+            # Phase 1.6 Requirement 3: Validate candidates in order, take the first valid one
             t_val_start = time.perf_counter()
-            is_valid, reason, val_details = grounding_validator.validate(
-                question=candidate_q,
-                allowed_projects=allowed_projects,
-                allowed_entities=allowed_entities,
-                resolved_evidence_items=resolved_evidence_items,
-                existing_questions=existing_questions,
-                available_claims=claims_map,
-                available_relationships=rels_map,
-                db=db,
-                extra_excluded_texts=req_excluded
-            )
-            t_val = (time.perf_counter() - t_val_start) * 1000
-            total_val_ms += t_val
-            stage_timings["validation_ms"] = round(t_val, 2)
+            for cand_idx, cand in enumerate(candidates, 1):
+                t_cand_val_start = time.perf_counter()
+                is_valid, reason, v_details = grounding_validator.validate(
+                    question=cand,
+                    allowed_projects=allowed_projects,
+                    allowed_entities=allowed_entities,
+                    resolved_evidence_items=resolved_evidence_items,
+                    existing_questions=existing_questions,
+                    available_claims=claims_map,
+                    available_relationships=rels_map,
+                    db=db,
+                    extra_excluded_texts=req_excluded
+                )
+                t_cand_val = (time.perf_counter() - t_cand_val_start) * 1000
+                total_val_ms += t_cand_val
 
-            attempts_log.append({
-                "attempt": attempt,
-                "question": candidate_q.question,
-                "target_project": candidate_q.target_project,
-                "target_entity": candidate_q.target_entity,
-                "evidence_ids": candidate_q.evidence_ids,
-                "evidence_text": candidate_q.evidence_text[:200] + "..." if len(candidate_q.evidence_text) > 200 else candidate_q.evidence_text,
-                "status": "ACCEPTED" if is_valid else "REJECTED",
-                "reason": reason,
-                "scores": val_details,
-                "stage_latencies_ms": stage_timings
-            })
+                if is_valid:
+                    candidate_q = cand
+                    val_details = v_details
+                    stage_timings["validation_ms"] = round(t_cand_val, 2)
+                    attempts_log.append({
+                        "attempt": attempt,
+                        "candidate_index": cand_idx,
+                        "question": cand.question,
+                        "target_project": cand.target_project,
+                        "target_entity": cand.target_entity,
+                        "evidence_ids": cand.evidence_ids,
+                        "evidence_text": cand.evidence_text[:200] + "..." if len(cand.evidence_text) > 200 else cand.evidence_text,
+                        "status": "ACCEPTED",
+                        "reason": reason,
+                        "scores": v_details,
+                        "stage_latencies_ms": stage_timings
+                    })
+                    break
+                else:
+                    stage_timings["validation_ms"] = round(t_cand_val, 2)
+                    attempts_log.append({
+                        "attempt": attempt,
+                        "candidate_index": cand_idx,
+                        "question": cand.question,
+                        "target_project": cand.target_project,
+                        "target_entity": cand.target_entity,
+                        "evidence_ids": cand.evidence_ids,
+                        "evidence_text": cand.evidence_text[:200] + "..." if len(cand.evidence_text) > 200 else cand.evidence_text,
+                        "status": "REJECTED",
+                        "reason": reason,
+                        "scores": v_details,
+                        "stage_latencies_ms": stage_timings
+                    })
+                    last_failure_reason = reason
+                    val_details = v_details
 
-            if is_valid:
+            if candidate_q is not None:
                 accepted_question = candidate_q
-                if "val_details" in locals() and val_details:
+                if val_details:
                     if val_details.get("assessed_difficulty"):
                         accepted_question.assessed_difficulty = val_details["assessed_difficulty"]
                     if val_details.get("difficulty_rationale"):
@@ -804,7 +833,7 @@ class RAGPipeline:
             elif "provider" in reason_str or "timeout" in reason_str:
                 err_code = "provider_error"
 
-            val_status = "REJECTED" if err_code != "insufficient_evidence" else "INSUFFICIENT_EVIDENCE"
+            val_status = "REJECTED" if err_code in ("generation_timeout", "invalid_project_reference", "invalid_claim_reference", "invalid_relationship_reference") else "INSUFFICIENT_EVIDENCE"
 
             all_rejected_texts = list(req_excluded) + [a["question"] for a in attempts_log if a.get("question") and a.get("status") != "ACCEPTED"]
 

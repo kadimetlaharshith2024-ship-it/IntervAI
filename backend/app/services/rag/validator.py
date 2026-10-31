@@ -620,3 +620,4 @@ class IndependentGroundingValidator:
         return True, "PASSED", details
 
 grounding_validator = IndependentGroundingValidator()
+QuestionValidator = IndependentGroundingValidator

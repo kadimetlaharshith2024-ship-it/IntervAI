@@ -46,7 +46,9 @@ class AdaptiveQuestionSelectionRequest(BaseModel):
 class AdaptiveNextQuestionResponse(BaseModel):
     session_id: UUID
     resume_id: UUID
-    status: str = Field(default="GENERATED", description="'GENERATED', 'SESSION_ENDED', 'BUDGET_EXHAUSTED', 'EVIDENCE_UNAVAILABLE', 'ALL_TOPICS_COVERED'")
+    status: str = Field(default="GENERATED", description="'GENERATED', 'PREPARING', 'SESSION_ENDED', 'BUDGET_EXHAUSTED', 'EVIDENCE_UNAVAILABLE', 'ALL_TOPICS_COVERED'")
+    job_id: Optional[str] = Field(default=None, description="Generation job ID for tracking in-flight progress")
+    elapsed_seconds: Optional[float] = Field(default=None, description="Elapsed seconds since generation job started")
     selection: Optional[NextQuestionSelectionResult] = None
     question_id: Optional[UUID] = None
     question_text: Optional[str] = None

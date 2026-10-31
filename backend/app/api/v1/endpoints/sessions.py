@@ -1,6 +1,8 @@
+import asyncio
+import time
 from uuid import UUID
 from typing import Optional, Dict, List
-from fastapi import APIRouter, Depends, status, BackgroundTasks
+from fastapi import APIRouter, Depends, status, BackgroundTasks, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -416,7 +418,7 @@ def reconcile_session_knowledge_state(
     response_model=AdaptiveNextQuestionResponse,
     dependencies=[Depends(rate_limit(settings.RATE_LIMIT_NEXT_QUESTION_PER_MIN, 60))]
 )
-def select_and_generate_next_question(
+async def select_and_generate_next_question(
     session_id: UUID,
     background_tasks: BackgroundTasks,
     request: Optional[AdaptiveQuestionSelectionRequest] = None,
@@ -424,15 +426,90 @@ def select_and_generate_next_question(
     db: Session = Depends(get_db)
 ):
     """
-    Selects and generates the next adaptive interview question (Phase 7.3).
+    Selects and generates the next adaptive interview question (Phase 1.6 Job-Based Single Flight).
+    - Coordinates via GenerationJobManager: exactly 1 generation job per (session_id, state_version).
+    - Waits up to HTTP_WAIT_SECONDS (15s).
+    - If ready, returns the GENERATED question response.
+    - If still preparing, returns PREPARING with job_id so client polls /generation-job/{job_id}.
+    - Retries and polling attach to the SAME in-flight job without duplicate LLM calls.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    return session_service.select_and_generate_next_question(
+
+    session = await asyncio.to_thread(session_service.get_session, session_id=session_id, db=db)
+    if not session or session.status != "IN_PROGRESS":
+        return await asyncio.to_thread(
+            session_service.select_and_generate_next_question,
+            session_id=session_id,
+            db=db,
+            request_override=request,
+            background_tasks=background_tasks
+        )
+
+    from app.services.adaptive_selection_service import adaptive_selection_engine
+    from app.services.generation_job_manager import generation_job_manager
+
+    # Ensure backup pool is populated if missing/empty (lazy fill for older sessions)
+    await asyncio.to_thread(adaptive_selection_engine.ensure_backup_pool_populated, session, db)
+
+    state_version = await asyncio.to_thread(adaptive_selection_engine._get_state_version, session, db)
+
+    def _worker_sync(sess_id: UUID, s_ver: str):
+        from app.core.database import SessionLocal
+        worker_db = SessionLocal()
+        try:
+            return session_service.select_and_generate_next_question(
+                session_id=sess_id,
+                db=worker_db,
+                request_override=request,
+                background_tasks=background_tasks
+            )
+        finally:
+            worker_db.close()
+
+    async def _async_worker(sess_id: UUID, s_ver: str):
+        return await asyncio.to_thread(_worker_sync, sess_id, s_ver)
+
+    job, created = await generation_job_manager.get_or_create_job(
         session_id=session_id,
-        db=db,
-        request_override=request,
-        background_tasks=background_tasks
+        state_version=state_version,
+        worker_fn=_async_worker
     )
+
+    wait_time = float(getattr(settings, "HTTP_WAIT_SECONDS", 15.0))
+    result = await generation_job_manager.wait_for_job(job.job_id, timeout_seconds=wait_time)
+
+    if result is not None:
+        if isinstance(result, dict):
+            return AdaptiveNextQuestionResponse.model_validate(result)
+        return result
+
+    elapsed = round(time.time() - job.created_at, 1)
+    return AdaptiveNextQuestionResponse(
+        session_id=session_id,
+        resume_id=session.resume_id,
+        status="PREPARING",
+        job_id=job.job_id,
+        elapsed_seconds=elapsed,
+        message="Next interview question is currently generating. Please poll /generation-job."
+    )
+
+
+@router.get("/{session_id}/generation-job/{job_id}")
+async def get_generation_job_status(
+    session_id: UUID,
+    job_id: str,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """
+    Dedicated status endpoint for polling in-flight generation jobs (Phase 1.6 Requirement 2).
+    """
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    from app.services.generation_job_manager import generation_job_manager
+    status = generation_job_manager.get_job_status(job_id)
+    if not status or status.get("status") == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    return status
 
 
 @router.get("/{session_id}/next-question/preview", response_model=NextQuestionSelectionResult)

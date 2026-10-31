@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, field_validator
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "IntervAI"
@@ -34,8 +34,11 @@ class Settings(BaseSettings):
     ADAPTIVE_MAX_CANDIDATE_RETRIES: int = 2
     ADAPTIVE_CANDIDATE_TIMEOUT_SECONDS: float = 25.0
 
-    # Latency Budget & Retry Limits (Task 5)
-    TOTAL_QUESTION_DEADLINE_SECONDS: float = 25.0
+    # Latency Budget & Retry Limits (Phase 1.6 Job Architecture)
+    TOTAL_QUESTION_DEADLINE_SECONDS: float = 45.0
+    GENERATION_JOB_TIMEOUT_SECONDS: float = 45.0
+    HTTP_WAIT_SECONDS: float = 15.0
+    LLM_REQUEST_TIMEOUT: float = 20.0
     MIN_LLM_CALL_BUDGET: float = 2.5
     MAX_CANDIDATE_ATTEMPTS: int = 2
     MAX_INTERNAL_RAG_ATTEMPTS: int = 2
@@ -44,14 +47,14 @@ class Settings(BaseSettings):
     PREFETCH_ENABLED: bool = True
 
     # LLM Settings
-    LLM_PROVIDER: Literal["gemini", "openai", "mock"] = Field(
+    LLM_PROVIDER: Literal["gemini", "openai", "mock", "fake", "fake_contract"] = Field(
         default="gemini",
-        description="Active LLM provider. 'mock' is restricted to automated test suites."
+        description="Active LLM provider. 'mock' and 'fake' are restricted to automated test suites."
     )
     LLM_MODEL_NAME: str = "gemini-3.1-flash-lite"
     LLM_API_KEY: str = Field(default="", description="API key for the selected provider")
     LLM_TEMPERATURE: float = 0.2
-    LLM_TIMEOUT_SECONDS: float = 30.0
+    LLM_TIMEOUT_SECONDS: float = 20.0
     LLM_MAX_OUTPUT_TOKENS: int = 2048
     LLM_MAX_RETRIES: int = 3
 
@@ -103,6 +106,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_RESUME_UPLOAD_PER_MIN: int = 15
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="allow")
+
+    @field_validator("LLM_REQUEST_TIMEOUT")
+    @classmethod
+    def validate_llm_request_timeout(cls, v: float) -> float:
+        if v < 10.0:
+            raise ValueError(
+                f"LLM_REQUEST_TIMEOUT must be at least 10.0s to satisfy Google GenAI SDK contract, got {v}s"
+            )
+        return v
 
     def validate_startup_configuration(self) -> None:
         """

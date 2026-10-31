@@ -24,6 +24,7 @@ import {
 import {
   getInterviewState,
   getNextQuestion,
+  getGenerationJobStatus,
   submitAnswer,
   endInterview
 } from '../api/interview';
@@ -142,10 +143,47 @@ export default function InterviewSession() {
   const [questionError, setQuestionError] = useState(null);
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
 
+  // Phase 1.6: Single-Flight Job Polling and Elapsed Seconds
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [activeJobId, setActiveJobId] = useState(null);
+  const [isJobPolling, setIsJobPolling] = useState(false);
+  const elapsedTimerRef = useRef(null);
+  const jobPollingRef = useRef(null);
+
+  const isPreparingState = isGeneratingQuestion || isJobPolling || Boolean(questionError?.isPreparing);
+
+  useEffect(() => {
+    if (isPreparingState) {
+      if (!elapsedTimerRef.current) {
+        elapsedTimerRef.current = setInterval(() => {
+          setElapsedSeconds((prev) => prev + 1);
+        }, 1000);
+      }
+    } else {
+      if (elapsedTimerRef.current) {
+        clearInterval(elapsedTimerRef.current);
+        elapsedTimerRef.current = null;
+      }
+      setElapsedSeconds(0);
+    }
+    return () => {
+      if (elapsedTimerRef.current) {
+        clearInterval(elapsedTimerRef.current);
+        elapsedTimerRef.current = null;
+      }
+    };
+  }, [isPreparingState]);
+
   useEffect(() => {
     return () => {
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
+      }
+      if (jobPollingRef.current) {
+        clearInterval(jobPollingRef.current);
+      }
+      if (elapsedTimerRef.current) {
+        clearInterval(elapsedTimerRef.current);
       }
     };
   }, []);
@@ -199,9 +237,101 @@ export default function InterviewSession() {
 
   const getDraftKey = (qId) => `intervai_draft_${sessionId}_${qId}`;
 
+  const handleQuestionLoaded = (res) => {
+    const nextQ = {
+      question_id: res.question_id,
+      id: res.question_id,
+      question_text: res.question_text,
+      category: res.category || res.selection?.category || 'Technical',
+      difficulty: res.difficulty || res.selection?.difficulty || 3,
+      assessed_difficulty: res.assessed_difficulty || res.difficulty || 3,
+      difficulty_rationale: res.difficulty_rationale,
+      target_project: res.target_project || res.selection?.target_project,
+      target_entity: res.target_entity || res.selection?.target_entity || res.selection?.target_topic,
+      evidence_ids: res.evidence_ids || [],
+      evidence_text: res.evidence_text,
+      grounding_status: res.grounding_status || 'VERIFIED',
+      selection: res.selection,
+      is_follow_up: res.selection?.is_follow_up || false,
+      follow_up_reason: res.selection?.follow_up_reason,
+    };
+
+    setActiveQuestion(nextQ);
+    setRetryCount(0);
+    setQuestionError(null);
+    setIsGeneratingQuestion(false);
+    setIsJobPolling(false);
+    setActiveJobId(null);
+
+    // Check for unsent draft
+    const savedDraft = sessionStorage.getItem(getDraftKey(res.question_id));
+    setCandidateAnswer(savedDraft || '');
+    setEvaluationResult(null);
+
+    // Refresh telemetry in background
+    getInterviewState(sessionId).then((s) => setSessionState(s)).catch(() => {});
+  };
+
+  const startJobPolling = (jobId) => {
+    if (jobPollingRef.current) {
+      clearInterval(jobPollingRef.current);
+    }
+    setIsJobPolling(true);
+    let pollCount = 0;
+    const MAX_POLLS = 30;
+
+    jobPollingRef.current = setInterval(async () => {
+      pollCount++;
+      try {
+        const jobStatus = await getGenerationJobStatus(sessionId, jobId);
+        if (jobStatus && jobStatus.elapsed_seconds !== undefined) {
+          setElapsedSeconds(Math.round(jobStatus.elapsed_seconds));
+        }
+        if (jobStatus && jobStatus.status === 'COMPLETED' && jobStatus.question) {
+          clearInterval(jobPollingRef.current);
+          jobPollingRef.current = null;
+          handleQuestionLoaded(jobStatus.question);
+          return;
+        }
+        if (jobStatus && jobStatus.status === 'FAILED') {
+          clearInterval(jobPollingRef.current);
+          jobPollingRef.current = null;
+          setIsJobPolling(false);
+          setActiveJobId(null);
+          setIsGeneratingQuestion(false);
+          setQuestionError({
+            type: 'FAILED',
+            title: 'Question generation error',
+            description: jobStatus.error || 'Failed to generate question. Please click Retry.',
+            recoverable: true,
+            isPreparing: false,
+          });
+          return;
+        }
+      } catch (pollErr) {
+        // Network blip, continue polling
+      }
+
+      if (pollCount >= MAX_POLLS) {
+        clearInterval(jobPollingRef.current);
+        jobPollingRef.current = null;
+        setIsJobPolling(false);
+        setActiveJobId(null);
+        setIsGeneratingQuestion(false);
+        setQuestionError({
+          type: 'PREPARING',
+          title: 'Still preparing your question',
+          description: 'The engine is taking longer than expected. Please click Retry to continue.',
+          recoverable: true,
+          isPreparing: true,
+        });
+      }
+    }, 1500);
+  };
+
   // Request next adaptive question with deterministic idempotency key per turn
   const fetchNextQuestion = async (attempt = 0, isManual = false) => {
-    if (isGeneratingQuestion && !isManual && attempt === 0) return;
+    if ((isGeneratingQuestion || isJobPolling) && !isManual && attempt === 0) return;
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -227,11 +357,21 @@ export default function InterviewSession() {
       ) {
         setIsCompleted(true);
         setIsGeneratingQuestion(false);
+        setIsJobPolling(false);
         setRetryCount(0);
         return;
       }
 
       if (res.status === 'PREPARING' || res.error_code === 'still_preparing') {
+        if (res.job_id) {
+          setActiveJobId(res.job_id);
+          if (res.elapsed_seconds !== undefined) {
+            setElapsedSeconds(Math.round(res.elapsed_seconds));
+          }
+          startJobPolling(res.job_id);
+          return;
+        }
+
         if (attempt < MAX_RETRIES) {
           const delay = Math.pow(2, attempt) * 1000;
           setRetryCount(attempt + 1);
@@ -242,6 +382,7 @@ export default function InterviewSession() {
         } else {
           setRetryCount(0);
           setIsGeneratingQuestion(false);
+          setIsJobPolling(false);
           setQuestionError({
             type: 'PREPARING',
             title: 'Still preparing your question',
@@ -254,35 +395,8 @@ export default function InterviewSession() {
       }
 
       if (res.status === 'GENERATED' && res.question_text) {
-        const nextQ = {
-          question_id: res.question_id,
-          id: res.question_id,
-          question_text: res.question_text,
-          category: res.category || res.selection?.category || 'Technical',
-          difficulty: res.difficulty || res.selection?.difficulty || 3,
-          assessed_difficulty: res.assessed_difficulty || res.difficulty || 3,
-          difficulty_rationale: res.difficulty_rationale,
-          target_project: res.target_project || res.selection?.target_project,
-          target_entity: res.target_entity || res.selection?.target_entity || res.selection?.target_topic,
-          evidence_ids: res.evidence_ids || [],
-          evidence_text: res.evidence_text,
-          grounding_status: res.grounding_status || 'VERIFIED',
-          selection: res.selection,
-          is_follow_up: res.selection?.is_follow_up || false,
-          follow_up_reason: res.selection?.follow_up_reason,
-        };
-
-        setActiveQuestion(nextQ);
-        setRetryCount(0);
-
-        // Check for unsent draft
-        const savedDraft = sessionStorage.getItem(getDraftKey(res.question_id));
-        setCandidateAnswer(savedDraft || '');
-        setEvaluationResult(null);
-        setIsGeneratingQuestion(false);
-
-        // Refresh telemetry in background
-        getInterviewState(sessionId).then((s) => setSessionState(s)).catch(() => {});
+        handleQuestionLoaded(res);
+        return;
       } else {
         const classified = categorizeError({
           message: res.message || 'Adaptive question selection did not return a valid prompt.',
@@ -572,12 +686,12 @@ export default function InterviewSession() {
         {/* Left Column (2 Cols): Question & Answer Editor */}
         <div className="lg:col-span-2 space-y-6">
           {/* Question Generation Loading State */}
-          {isGeneratingQuestion && (
+          {(isGeneratingQuestion || isJobPolling) && (
             <Card className="p-8 text-center space-y-3 border-indigo-200 dark:border-indigo-500/30 animate-pulseGlow" data-testid="preparing-card">
               <Loader2 className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-spin mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-900 dark:text-white" data-testid="preparing-state">
-                  Preparing your next question...
+                  Preparing your next question... <span data-testid="elapsed-seconds" className="text-xs font-mono font-normal text-indigo-600 dark:text-indigo-400">({elapsedSeconds}s)</span>
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
                   {retryCount > 0
@@ -589,7 +703,7 @@ export default function InterviewSession() {
           )}
 
           {/* Structured Question Error / Retry Banner */}
-          {questionError && !isGeneratingQuestion && (
+          {questionError && !(isGeneratingQuestion || isJobPolling) && (
             <div
               data-testid="question-error-banner"
               className={`p-4 rounded-2xl text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs ${
@@ -606,7 +720,7 @@ export default function InterviewSession() {
                 )}
                 <div>
                   <span className={`font-bold block ${questionError.isPreparing ? 'text-indigo-950 dark:text-indigo-100' : 'text-rose-900 dark:text-rose-200'}`}>
-                    {questionError.title}
+                    {questionError.title} {questionError.isPreparing && <span data-testid="elapsed-seconds" className="text-xs font-mono font-normal">({elapsedSeconds}s)</span>}
                   </span>
                   <span className={`leading-relaxed ${questionError.isPreparing ? 'text-indigo-800 dark:text-indigo-300' : 'text-rose-700 dark:text-rose-300'}`}>
                     {questionError.description}
@@ -619,7 +733,7 @@ export default function InterviewSession() {
                   size="xs"
                   iconLeft={RotateCw}
                   onClick={() => fetchNextQuestion(0, true)}
-                  disabled={isGeneratingQuestion}
+                  disabled={isGeneratingQuestion || isJobPolling}
                   data-testid="manual-retry-btn"
                   className={`self-end sm:self-auto flex-shrink-0 ${
                     questionError.isPreparing
@@ -634,7 +748,7 @@ export default function InterviewSession() {
           )}
 
           {/* Active Question Container */}
-          {activeQuestion && !isGeneratingQuestion && (
+          {activeQuestion && !isPreparingState && (
             <Card className="p-6 sm:p-7 space-y-4">
               {/* Question Metadata Tags */}
               <div className="flex flex-wrap items-center gap-2">
@@ -729,7 +843,7 @@ export default function InterviewSession() {
           {/* =========================================================================
               ANSWER EDITOR (SHOWN WHILE ANSWERING)
              ========================================================================= */}
-          {activeQuestion && !evaluationResult && !isGeneratingQuestion && (
+          {activeQuestion && !evaluationResult && !isPreparingState && (
             <Card className="p-6 sm:p-7 space-y-4">
               <form onSubmit={handleSubmitAnswer} className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -798,7 +912,7 @@ export default function InterviewSession() {
           {/* =========================================================================
               EVALUATION FEEDBACK PANEL (AFTER EVALUATION)
              ========================================================================= */}
-          {evaluationResult && !isGeneratingQuestion && (
+          {evaluationResult && !isPreparingState && (
             <Card className="p-6 sm:p-7 space-y-6 animate-fadeIn">
               {/* Feedback Header */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-[#1E2533] pb-4">

@@ -118,3 +118,13 @@ export async function getSessionKnowledgeGaps(sessionId) {
   const response = await apiClient.get(`/sessions/${sessionId}/knowledge-state/gaps`);
   return response.data;
 }
+
+/**
+ * Polls the status of an in-flight question generation job.
+ * GET /api/v1/sessions/{session_id}/generation-job/{job_id}
+ */
+export async function getGenerationJobStatus(sessionId, jobId) {
+  const response = await apiClient.get(`/sessions/${sessionId}/generation-job/${jobId}`);
+  return response.data;
+}
+

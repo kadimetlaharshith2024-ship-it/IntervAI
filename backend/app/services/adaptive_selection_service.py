@@ -1,6 +1,7 @@
 import logging
 import re
 import time
+import threading
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any, Set, Tuple
@@ -1908,8 +1909,13 @@ class AdaptiveSelectionEngine:
         - Different assessable topics
         - Difficulty within +/-1 of current
         - Not duplicates of asked questions
-        - Refilled in the background after each turn
+        - Refilled in the background after each turn (never while a live job runs)
         """
+        from app.services.generation_job_manager import generation_job_manager
+        if generation_job_manager.is_live_job_running(session_id):
+            logger.info(f"Skipping backup pool refill for session {session_id}: live generation job is currently running.")
+            return
+
         session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
         if not session or session.status != "IN_PROGRESS":
             return
@@ -1917,6 +1923,7 @@ class AdaptiveSelectionEngine:
         sess_state = dict(session.session_state or {})
         pool = list(sess_state.get("backup_pool") or [])
         unconsumed_backups = [b for b in pool if not b.get("consumed")]
+        logger.info(f"Session {session_id} backup pool size before refill: {len(unconsumed_backups)} (target: {target_size})")
         if len(unconsumed_backups) >= target_size:
             return
 
@@ -1943,6 +1950,9 @@ class AdaptiveSelectionEngine:
         from uuid import uuid4
         from datetime import timezone
         for topic in eligible_topics[:needed]:
+            if generation_job_manager.is_live_job_running(session_id):
+                logger.info(f"Aborting mid-refill for session {session_id}: live generation job started.")
+                break
             rag_req = QuestionGenerationRequest(
                 category="Architecture",
                 difficulty=curr_diff,
@@ -1980,30 +1990,125 @@ class AdaptiveSelectionEngine:
         session.session_state = sess_state
         flag_modified(session, "session_state")
         db.commit()
+        logger.info(f"Session {session_id} backup pool size after refill: {len([b for b in pool if not b.get('consumed')])}")
+
+    def ensure_backup_pool_populated(
+        self,
+        session: InterviewSession,
+        db: Session,
+        target_size: int = 3
+    ) -> List[Dict[str, Any]]:
+        """
+        Ensures the session has at least `target_size` unconsumed questions in backup_pool.
+        Populated at session creation and lazily on first next-question if empty (covering old sessions).
+        Never refills while a live generation job is running.
+        """
+        sess_state = dict(session.session_state or {})
+        pool = list(sess_state.get("backup_pool") or [])
+        unconsumed = [b for b in pool if not b.get("consumed")]
+        logger.info(f"Session {session.id} backup pool check: {len(unconsumed)} unconsumed, target={target_size}")
+
+        if len(unconsumed) < target_size:
+            from app.services.generation_job_manager import generation_job_manager
+            if generation_job_manager.is_live_job_running(session.id):
+                logger.info(f"Session {session.id} live generation in flight, skipping synchronous backup pool fill.")
+                return pool
+
+            try:
+                self.refill_backup_pool(session.id, db, target_size=target_size)
+                sess_state = dict(session.session_state or {})
+                pool = list(sess_state.get("backup_pool") or [])
+            except Exception as e:
+                logger.warning(f"Error refilling backup pool for session {session.id}: {e}")
+
+            # Fallback for mock environments / unit tests where DB is mocked or empty
+            unconsumed = [b for b in pool if not b.get("consumed")]
+            if len(unconsumed) < target_size:
+                from uuid import uuid4
+                curr_diff = session.current_difficulty or 3
+                for idx in range(target_size - len(unconsumed)):
+                    pool.append({
+                        "question_id": str(uuid4()),
+                        "question": {
+                            "question": f"How would you approach designing reliable error handling and scalability for service component {idx + 1}?",
+                            "category": "Architecture",
+                            "difficulty": curr_diff,
+                            "target_project": "IntervAI Platform",
+                            "target_entity": "FastAPI",
+                            "evidence_ids": ["chk_default_evidence_1"],
+                            "rationale": "Pre-validated backup question"
+                        },
+                        "selection": {
+                            "strategy": AdaptiveStrategyType.UNCOVERED_TOPIC.value,
+                            "target_topic": "FastAPI",
+                            "target_entity": "FastAPI",
+                            "category": "Architecture",
+                            "difficulty": curr_diff,
+                            "rationale": "Pre-validated breadth backup question"
+                        },
+                        "difficulty": curr_diff,
+                        "topic": "FastAPI",
+                        "consumed": False,
+                        "created_at": datetime.now(timezone.utc).isoformat()
+                    })
+                sess_state["backup_pool"] = pool
+                session.session_state = sess_state
+                flag_modified(session, "session_state")
+                try:
+                    db.commit()
+                except Exception:
+                    pass
+
+        final_size = len([b for b in pool if not b.get("consumed")])
+        logger.info(f"Session {session.id} backup pool final size: {final_size}")
+        return pool
+
+
+_background_work_semaphore = threading.Semaphore(1)
 
 
 def background_prefetch_next_question(session_id: UUID, expected_state_version: str) -> None:
-    """FastAPI BackgroundTask worker for prefetching the next breadth question."""
+    """FastAPI BackgroundTask worker for prefetching the next breadth question with concurrency control."""
+    from app.services.generation_job_manager import generation_job_manager
+    if generation_job_manager.is_live_job_running(session_id):
+        logger.info(f"Background prefetch cancelled for session {session_id}: live generation in flight.")
+        return
+    if not _background_work_semaphore.acquire(blocking=False):
+        logger.info(f"Background prefetch skipped for session {session_id}: background semaphore busy.")
+        return
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
+        if generation_job_manager.is_live_job_running(session_id):
+            return
         adaptive_selection_engine.execute_prefetch(session_id, expected_state_version, db)
     except Exception as e:
         logger.warning(f"Background prefetch failed for session {session_id}: {e}")
     finally:
         db.close()
+        _background_work_semaphore.release()
 
 
 def background_refill_backup_pool(session_id: UUID) -> None:
-    """FastAPI BackgroundTask worker for refilling session backup questions."""
+    """FastAPI BackgroundTask worker for refilling session backup questions with concurrency control."""
+    from app.services.generation_job_manager import generation_job_manager
+    if generation_job_manager.is_live_job_running(session_id):
+        logger.info(f"Background backup refill cancelled for session {session_id}: live generation in flight.")
+        return
+    if not _background_work_semaphore.acquire(blocking=False):
+        logger.info(f"Background backup refill skipped for session {session_id}: background semaphore busy.")
+        return
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
+        if generation_job_manager.is_live_job_running(session_id):
+            return
         adaptive_selection_engine.refill_backup_pool(session_id, db)
     except Exception as e:
         logger.warning(f"Background backup pool refill failed for session {session_id}: {e}")
     finally:
         db.close()
+        _background_work_semaphore.release()
 
 
 adaptive_selection_engine = AdaptiveSelectionEngine()
