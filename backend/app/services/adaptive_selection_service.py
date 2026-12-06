@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any, Set, Tuple
-from uuid import UUID
+from uuid import UUID, uuid4
 from fastapi import HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -15,6 +15,7 @@ from app.core.canonicalizer import canonicalize_entity
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim, ResumeChunk
+from app.models.project import Project
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
@@ -40,9 +41,13 @@ class AdaptiveSelectionConfig:
     """Configurable parameters governing depth vs breadth balancing, score thresholds, and limits."""
     max_consecutive_followups: int = 2
     max_questions_per_topic: int = 3
-    max_questions_per_project: int = 4
-    default_max_session_questions: int = 10
+    max_questions_per_project: int = 3
+    default_max_session_questions: int = 6  # Fixed 6-question session: 3 skills + 3 projects
     prefetch_enabled: bool = True
+
+    # Fixed 6-question structure: Q1-Q3 = Skills-based, Q4-Q6 = Project-based
+    skills_questions_count: int = 3
+    project_questions_count: int = 3
 
     # Score thresholds on a 0-100 scale (Phase 7.4 Score-Based Adaptation)
     high_performance_threshold: float = 75.0
@@ -525,6 +530,37 @@ class AdaptiveSelectionEngine:
                 consecutive_followup_count=consecutive_followup_count + 1,
                 follow_up_reason=f"Targeted clarification on partial answer for '{t_ent}'.",
             )
+        
+        # =========================================================================
+        # FIXED 6-QUESTION STRUCTURE: Determine phase (Skills Q1-3 vs Projects Q4-6)
+        # =========================================================================
+        skills_questions_count = config.skills_questions_count
+        project_questions_count = config.project_questions_count
+        total_questions_asked = len(questions)
+        
+        def is_skills_phase() -> bool:
+            """Returns True if we're in the first 3 questions (skills-based)."""
+            return total_questions_asked < skills_questions_count
+        
+        def is_projects_phase() -> bool:
+            """Returns True if we're in questions 4-6 (project-based)."""
+            return total_questions_asked >= skills_questions_count
+        
+        # Track if we're in a follow-up chain that started in a different phase
+        # Follow-ups should continue in the same phase as their parent
+        if last_question and last_question.parent_question_id:
+            # This is a follow-up, check parent's phase
+            parent_q = q_map.get(last_question.parent_question_id)
+            if parent_q:
+                parent_index = next((i for i, q in enumerate(questions) if q.id == parent_q.id), -1)
+                if parent_index >= 0:
+                    # Follow-up inherits parent's phase
+                    if parent_index < skills_questions_count:
+                        # Parent was in skills phase, but we may have moved to projects phase
+                        # Allow follow-up to complete even if we're technically in projects phase
+                        pass  # Follow-ups are handled by allow_followup logic
+
+        # =========================================================================
 
         # RULE 1: EVIDENCE-BACKED CONTRADICTION CLARIFICATION (Phase 7.5 - Priority 2)
         # When candidate's latest evaluated answer produced confirmed factual contradiction
@@ -804,6 +840,12 @@ class AdaptiveSelectionEngine:
                     continue
                 if t_name.lower() in JUNK_TOPIC_BLOCKLIST:
                     continue
+                
+                # Phase filtering: skills phase = skills topics (no project evidence), projects phase = project topics
+                has_proj, proj = has_project_evidence(t_name)
+                if is_projects_phase() and not has_proj:
+                    continue  # Skip skills-only topics in projects phase
+                
                 asked_count = t_val.get("questions_asked_count", 0)
                 eval_count = t_val.get("answers_evaluated_count", 0)
                 cov_status = t_val.get("coverage_status")
@@ -815,6 +857,25 @@ class AdaptiveSelectionEngine:
                     can_name, _ = canonicalize_entity(t_name)
                     norm_name = can_name or t_name
                     if questions_per_topic.get(norm_name, 0) == 0:
+                        # Check if question bank has available questions for this skill/difficulty
+                        # Only apply in skills phase
+                        if is_skills_phase():
+                            from app.services.question_bank_service import question_bank_service
+                            try:
+                                qb_selection = question_bank_service.select_questions_for_candidate(
+                                    db,
+                                    QuestionBankSelectionRequest(
+                                        candidate_skills=[norm_name],
+                                        difficulty=target_difficulty,
+                                        count=1,
+                                        candidate_id=None
+                                    )
+                                )
+                                if not qb_selection.questions:
+                                    continue  # No questions in bank for this skill/difficulty
+                            except Exception:
+                                # If question bank unavailable or error, skip this topic
+                                continue
                         uncovered_topics.append((t_name, t_val))
 
             if uncovered_topics and excluded_topics:
@@ -837,8 +898,12 @@ class AdaptiveSelectionEngine:
                     priority = 3
 
                 has_proj, proj = has_project_evidence(name)
-                # Skills-list-only topics (no project/experience evidence) sort LAST!
-                evidence_priority = 0 if has_proj else 1
+                # Skills-list-only topics (no project/experience evidence) sort LAST in skills phase!
+                # In projects phase, prioritize project topics
+                if is_skills_phase():
+                    evidence_priority = 1 if not has_proj else 0  # skills-list-only = 1 (last), project-backed = 0 (first)
+                else:
+                    evidence_priority = 0 if has_proj else 1
 
                 at_capacity = 1 if (proj and questions_per_project.get(proj, 0) >= config.max_questions_per_project) else 0
                 return (evidence_priority, at_capacity, priority, name.lower())
@@ -857,21 +922,28 @@ class AdaptiveSelectionEngine:
                     f"Selecting as a conceptual question for interview breadth coverage."
                 )
             else:
-                chosen_cat = "Architecture"
-                if performance_signal == "STRONG":
-                    chosen_cat = "Architecture" if target_difficulty >= 4 else "Implementation"
-                elif performance_signal in ["WEAK", "REFUSAL"]:
-                    chosen_cat = "Fundamentals" if target_difficulty <= 2 else "Implementation"
-                elif performance_signal == "MODERATE":
-                    chosen_cat = "Implementation" if target_difficulty <= 3 else "Trade-Offs"
-                elif "language" in chosen_type.lower():
-                    chosen_cat = "Fundamentals" if target_difficulty <= 2 else "Implementation"
-                elif "database" in chosen_type.lower():
-                    chosen_cat = "Architecture" if target_difficulty >= 3 else "Fundamentals"
-                rationale_text = (
-                    f"Topic '{chosen_topic_name}' ({chosen_type}) extracted from candidate's resume has not yet been assessed. "
-                    f"{adaptation_rationale} Selecting for interview breadth coverage."
-                )
+                if is_skills_phase():
+                    chosen_cat = "Fundamentals"
+                    rationale_text = (
+                        f"Topic '{chosen_topic_name}' ({chosen_type}) is part of candidate's project experience but being assessed "
+                        f"as a conceptual skill question in the skills phase (Q1-4)."
+                    )
+                else:
+                    chosen_cat = "Architecture"
+                    if performance_signal == "STRONG":
+                        chosen_cat = "Architecture" if target_difficulty >= 4 else "Implementation"
+                    elif performance_signal in ["WEAK", "REFUSAL"]:
+                        chosen_cat = "Fundamentals" if target_difficulty <= 2 else "Implementation"
+                    elif performance_signal == "MODERATE":
+                        chosen_cat = "Implementation" if target_difficulty <= 3 else "Trade-Offs"
+                    elif "language" in chosen_type.lower():
+                        chosen_cat = "Fundamentals" if target_difficulty <= 2 else "Implementation"
+                    elif "database" in chosen_type.lower():
+                        chosen_cat = "Architecture" if target_difficulty >= 3 else "Fundamentals"
+                    rationale_text = (
+                        f"Topic '{chosen_topic_name}' ({chosen_type}) extracted from candidate's resume has not yet been assessed. "
+                        f"{adaptation_rationale} Selecting for interview breadth coverage."
+                    )
 
             if request_override and request_override.preferred_category:
                 chosen_cat = request_override.preferred_category
@@ -892,6 +964,9 @@ class AdaptiveSelectionEngine:
             )
 
         def _get_claim_result() -> Optional[NextQuestionSelectionResult]:
+            # Claims verification ONLY in projects phase (Q4-6)
+            if is_skills_phase():
+                return None
             if not claims_list:
                 return None
             asked_claim_ids = {
@@ -946,6 +1021,9 @@ class AdaptiveSelectionEngine:
             )
 
         def _get_relationship_result() -> Optional[NextQuestionSelectionResult]:
+            # Relationship verification ONLY in projects phase (Q4-6)
+            if is_skills_phase():
+                return None
             untested_rels = [
                 r for r in relationships_list
                 if not r.get("is_tested")
@@ -983,6 +1061,9 @@ class AdaptiveSelectionEngine:
             )
 
         def _get_project_depth_result() -> Optional[NextQuestionSelectionResult]:
+            # Project depth only in projects phase (Q5-8)
+            if is_skills_phase():
+                return None
             for proj_name, proj_data in sorted(projects_map.items()):
                 if is_excluded(proj_name):
                     continue
@@ -1045,44 +1126,62 @@ class AdaptiveSelectionEngine:
         # prefer claim verification or project depth over uncovered topics (B1).
         is_budget_tight = (remaining_budget <= total_quota_deficit)
         if is_budget_tight:
-            if claim_deficit > 0:
+            if is_skills_phase() and claim_deficit > 0:
                 claim_res = _get_claim_result()
                 if claim_res:
                     return claim_res
-            if project_deficit > 0:
+            if is_projects_phase() and project_deficit > 0:
                 proj_res = _get_project_depth_result()
                 if proj_res:
                     return proj_res
 
-        # 3. Standard non-follow-up priority order
-        uncovered_res = _get_uncovered_topic_result()
-        if uncovered_res:
-            return uncovered_res
+        # 3. Standard non-follow-up priority order (PHASE-AWARE)
+        if is_skills_phase():
+            # Skills phase (Q1-4): prioritize skills topics, then claims, then relationships
+            uncovered_res = _get_uncovered_topic_result()
+            if uncovered_res:
+                return uncovered_res
 
-        claim_res = _get_claim_result()
-        if claim_res:
-            return claim_res
+            claim_res = _get_claim_result()
+            if claim_res:
+                return claim_res
 
-        rel_res = _get_relationship_result()
-        if rel_res:
-            return rel_res
+            rel_res = _get_relationship_result()
+            if rel_res:
+                return rel_res
+        else:
+            # Projects phase (Q5-8): prioritize project depth, then project-backed uncovered topics
+            proj_res = _get_project_depth_result()
+            if proj_res:
+                return proj_res
 
-        proj_res = _get_project_depth_result()
-        if proj_res:
-            return proj_res
+            uncovered_res = _get_uncovered_topic_result()
+            if uncovered_res:
+                return uncovered_res
 
         # RULE 8: FALLBACK COVERAGE EXPANSION (All Topics Initially Visited)
         # If all topics have been visited and no active gaps exist, rotate to deepest topic with unasked category
+        # Phase-aware: skills phase = skills topics, projects phase = project topics
+        fallback_topics_map = topics_map
+        if is_projects_phase():
+            # In projects phase, only consider project-backed topics for fallback
+            fallback_topics_map = {k: v for k, v in topics_map.items() if has_project_evidence(k)[0]}
+        
         sorted_topics = sorted(
-            topics_map.items(),
+            fallback_topics_map.items(),
             key=lambda x: x[1].get("confidence", 0.0)
         )
         eligible_fallback_topics = [
             item for item in sorted_topics if not is_excluded(item[0])
         ]
         fallback_topic = eligible_fallback_topics[0][0] if eligible_fallback_topics else (sorted_topics[0][0] if sorted_topics else "Architecture")
-
-        categories_pool = ["Failure-Mode", "Security", "Performance", "Architecture", "Implementation", "Trade-Offs"]
+        
+        # Phase-aware category selection
+        if is_skills_phase():
+            categories_pool = ["Fundamentals", "Implementation", "Architecture", "Security", "Performance"]
+        else:
+            categories_pool = ["Failure-Mode", "Security", "Performance", "Architecture", "Implementation", "Trade-Offs"]
+        
         used_cats = {cat for (top, cat) in asked_topic_categories if top == fallback_topic}
         avail_cats = [c for c in categories_pool if c not in used_cats and not is_excluded(c)]
         if not avail_cats:
@@ -1092,11 +1191,18 @@ class AdaptiveSelectionEngine:
         if request_override and request_override.preferred_category:
             fallback_cat = request_override.preferred_category
 
+        # Determine target_project for fallback
+        fallback_project = None
+        if is_projects_phase():
+            has_proj, proj = has_project_evidence(fallback_topic)
+            if has_proj:
+                fallback_project = proj
+
         return NextQuestionSelectionResult(
             strategy=AdaptiveStrategyType.COVERAGE_EXPANSION,
             target_topic=fallback_topic,
             target_entity=fallback_topic,
-            target_project=None,
+            target_project=fallback_project,
             target_claim_id=None,
             target_relationship=None,
             category=fallback_cat,
@@ -1172,6 +1278,53 @@ class AdaptiveSelectionEngine:
         expected_version = self._get_state_version(session, db)
         if background_tasks is not None:
             background_tasks.add_task(background_prefetch_next_question, session.id, expected_version)
+
+    def _maybe_trigger_progressive_project_generation(
+        self,
+        session: InterviewSession,
+        background_tasks: Optional[BackgroundTasks],
+        db: Session,
+        questions_served_count: int
+    ) -> None:
+        """
+        Trigger progressive project question generation after a skills question is served.
+        - After Q1 (questions_served_count=1): trigger Q4 (project_question_index=0)
+        - After Q2 (questions_served_count=2): trigger Q5 (project_question_index=1)
+        - After Q3 (questions_served_count=3): trigger Q6 (project_question_index=2)
+        
+        Note: questions_served_count should only count skills-phase questions for this trigger.
+        """
+        skills_questions_count = 3
+        project_questions_count = 3
+        
+        # Only trigger for skills phase questions (Q1, Q2, Q3)
+        # questions_served_count should be the number of skills questions already served
+        if questions_served_count > skills_questions_count or questions_served_count == 0:
+            return
+        
+        project_question_index = questions_served_count - 1  # 0 for Q4, 1 for Q5, 2 for Q6
+        
+        # Check if this project question was already generated or is in flight
+        sess_state = session.session_state or {}
+        project_prefetch_key = f"project_prefetch_q{questions_served_count + 3}"  # Q4, Q5, Q6
+        in_flight_key = "project_prefetch_in_flight"
+        
+        if project_prefetch_key in sess_state:
+            logger.debug(f"Project question {project_question_index + 4} already generated for session {session.id}")
+            return
+        if sess_state.get(in_flight_key, {}).get("project_question_index") == (questions_served_count - 1):
+            logger.debug(f"Project question {project_question_index + 4} already in flight for session {session.id}")
+            return
+        
+        if background_tasks is not None:
+            expected_version = self._get_state_version(session, db)
+            background_tasks.add_task(
+                background_generate_project_question, 
+                session.id, 
+                expected_version, 
+                project_question_index
+            )
+            logger.info(f"Triggered progressive generation of project question Q{questions_served_count + 3} for session {session.id}")
 
     def execute_prefetch(self, session_id: UUID, expected_state_version: str, db: Session) -> None:
         query = db.query(InterviewSession).filter(InterviewSession.id == session_id)
@@ -1389,7 +1542,7 @@ class AdaptiveSelectionEngine:
             )
 
         t_start = time.perf_counter()
-        TOTAL_DEADLINE_S = getattr(settings, "TOTAL_QUESTION_DEADLINE_SECONDS", 12.0)
+        TOTAL_DEADLINE_S = getattr(settings, "TOTAL_QUESTION_DEADLINE_SECONDS", 60.0)
 
         # In-flight prefetch await loop (Item 1.1 & 1.5)
         in_flight = (session.session_state or {}).get("prefetch_in_flight")
@@ -1561,6 +1714,157 @@ class AdaptiveSelectionEngine:
                     logger.error(f"Persistence error while discarding stale prefetch for session {session_id}: {c_err}", exc_info=True)
                     raise HTTPException(status_code=500, detail=f"Database persistence failure during prefetch discard: {str(c_err)}")
 
+        # ============================================================
+        # CHECK FOR PRE-GENERATED PROJECT QUESTIONS (Q4, Q5, Q6)
+        # ============================================================
+        skills_questions_count = config.skills_questions_count
+        if existing_q_count >= skills_questions_count:
+            project_question_index = existing_q_count - skills_questions_count  # 0 for Q4, 1 for Q5, 2 for Q6
+            project_prefetch_key = f"project_prefetch_q{existing_q_count + 1}"  # Q4, Q5, Q6
+            
+            project_prefetch = (session.session_state or {}).get(project_prefetch_key)
+            if project_prefetch:
+                logger.info(f"Consuming pre-generated project question {project_question_index + 4} for session {session_id}")
+                
+                # Validate state version
+                current_version = self._get_state_version(session, db)
+                cached_version = project_prefetch.get("state_version")
+                cached_diff = project_prefetch.get("difficulty")
+                
+                is_valid_cache = False
+                current_selection = None
+                if (
+                    current_version == cached_version
+                    and session.current_difficulty == cached_diff
+                    and session.status == "IN_PROGRESS"
+                ):
+                    current_selection = self.determine_next_question_target(
+                        session_id=session.id,
+                        db=db,
+                        config_override=config,
+                        request_override=request_override
+                    )
+                    if (
+                        current_selection.target_project == project_prefetch.get("target_project")
+                        and current_selection.category == project_prefetch.get("category")
+                    ):
+                        is_valid_cache = True
+
+                if is_valid_cache and current_selection is not None:
+                    # Consume pre-generated project question
+                    sess_state = dict(session.session_state or {})
+                    consumed_data = sess_state.pop(project_prefetch_key)
+                    
+                    k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
+                    if current_selection.target_topic and current_selection.target_topic in k_state.get("topics", {}):
+                        topic_item = k_state["topics"][current_selection.target_topic]
+                        topic_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
+                        topic_item["questions_asked_count"] = topic_item.get("questions_asked_count", 0) + 1
+
+                    if current_selection.target_project and current_selection.target_project in k_state.get("projects", {}):
+                        proj_item = k_state["projects"][current_selection.target_project]
+                        proj_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
+
+                    sess_state["knowledge_state"] = k_state
+                    session.session_state = sess_state
+                    flag_modified(session, "session_state")
+                    session.total_questions = existing_q_count + 1
+
+                    # Insert question into DB
+                    q_id = UUID(str(consumed_data["question_id"]))
+                    cached_q = consumed_data["question"]
+                    existing_q_row = db.query(InterviewQuestion).filter(InterviewQuestion.id == q_id).first()
+                    if not existing_q_row:
+                        new_q = InterviewQuestion(
+                            id=q_id,
+                            resume_id=session.resume_id,
+                            session_id=session.id,
+                            parent_question_id=current_selection.parent_question_id,
+                            question_text=cached_q.get("question"),
+                            category=cached_q.get("category", current_selection.category),
+                            difficulty=cached_q.get("difficulty", current_selection.difficulty),
+                            targeted_claim=cached_q.get("target_claim_id") or "Evidence-Grounded Question",
+                            target_project=cached_q.get("target_project", current_selection.target_project),
+                            target_entity=cached_q.get("target_entity", current_selection.target_entity),
+                            target_claim_id=cached_q.get("target_claim_id"),
+                            target_relationship=cached_q.get("target_relationship"),
+                            evidence_ids=cached_q.get("evidence_ids", []) or [],
+                            evidence_text=cached_q.get("evidence_text"),
+                            rationale=cached_q.get("rationale") or current_selection.rationale,
+                            grounding_score=cached_q.get("grounding_score", 1.0),
+                            relevance_score=cached_q.get("relevance_score", 1.0),
+                            technical_quality_score=cached_q.get("technical_quality_score", 1.0),
+                            assessed_difficulty=cached_q.get("assessed_difficulty") or cached_q.get("difficulty", current_selection.difficulty),
+                            rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level")
+                        )
+                        db.add(new_q)
+
+                    try:
+                        db.commit()
+                        db.refresh(session)
+                    except Exception as c_err:
+                        db.rollback()
+                        logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
+                        raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
+
+                    t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
+                    resp = AdaptiveNextQuestionResponse(
+                        session_id=session.id,
+                        resume_id=session.resume_id,
+                        status="GENERATED",
+                        selection=current_selection,
+                        question_id=q_id,
+                        question_text=cached_q.get("question"),
+                        category=cached_q.get("category", current_selection.category),
+                        difficulty=cached_q.get("difficulty", current_selection.difficulty),
+                        target_project=cached_q.get("target_project", current_selection.target_project),
+                        target_entity=cached_q.get("target_entity", current_selection.target_entity),
+                        evidence_text=cached_q.get("evidence_text"),
+                        grounding_score=cached_q.get("grounding_score", 1.0),
+                        assessed_difficulty=cached_q.get("assessed_difficulty") or cached_q.get("difficulty", current_selection.difficulty),
+                        difficulty_rationale=cached_q.get("difficulty_rationale"),
+                        evidence_ids=cached_q.get("evidence_ids", []) or [],
+                        rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level"),
+                        grounding_status=cached_q.get("grounding_status", "VERIFIED"),
+                        message=f"Project phase question Q{project_question_index + 4} served from progressive generation cache.",
+                        latencies_ms={"total_ms": t_elapsed_ms, "rag_ms": 0.0, "project_prefetch_hit": 1.0}
+                    )
+                    if req_key:
+                        idem_cache = session.session_state.setdefault("_idempotency_cache", {})
+                        idem_cache[req_key] = resp.model_dump(mode="json")
+                        flag_modified(session, "session_state")
+                        try:
+                            db.commit()
+                        except Exception as c_err:
+                            db.rollback()
+                            logger.error(f"Persistence error while saving idempotency cache for session {session_id}: {c_err}", exc_info=True)
+                            raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
+
+                    # Schedule next prefetch in background if enabled
+                    try:
+                        self._maybe_schedule_prefetch(session, background_tasks, db, config)
+                    except Exception as pf_err:
+                        logger.debug(f"Failed to schedule prefetch for session {session.id}: {pf_err}")
+                    return resp
+                else:
+                    logger.info(f"Discarding stale or mismatched project prefetched question for session {session_id}.")
+                    sess_state = dict(session.session_state or {})
+                    discarded_data = sess_state.pop(project_prefetch_key, None)
+                    # Clean up unserved discarded question from DB
+                    if discarded_data and discarded_data.get("question_id"):
+                        try:
+                            db.query(InterviewQuestion).filter(
+                                InterviewQuestion.id == UUID(str(discarded_data["question_id"]))
+                            ).delete()
+                        except Exception as del_err:
+                            logger.debug(f"Could not delete discarded project prefetch question from DB: {del_err}")
+                    try:
+                        db.commit()
+                    except Exception as c_err:
+                        db.rollback()
+                        logger.error(f"Persistence error while discarding stale project prefetch for session {session_id}: {c_err}", exc_info=True)
+                        raise HTTPException(status_code=500, detail=f"Database persistence failure during project prefetch discard: {str(c_err)}")
+
         # 1 & 2. Determine next question selection target and execute RAG generation
         # Bounded by configurable retry limit and candidate latency budget
         excluded_targets: Set[str] = set()
@@ -1592,7 +1896,114 @@ class AdaptiveSelectionEngine:
                 excluded_topics=excluded_targets
             )
 
-            # TASK 3 Evidence gate before any LLM call:
+            # ============================================================
+            # PHASE 1-3: SKILLS PHASE - Use Question Bank (Centralized)
+            # ============================================================
+            skills_questions_count = config.skills_questions_count
+            is_skills_phase = existing_q_count < skills_questions_count
+            
+            if is_skills_phase and selection.target_entity:
+                # Use Question Bank for Skills phase questions
+                from app.services.question_bank_service import question_bank_service
+                from app.schemas.question_bank import QuestionBankSelectionRequest
+                
+                # Get skill name from target_entity (already canonicalized)
+                skill_name = selection.target_entity
+                
+                try:
+                    qb_selection = question_bank_service.select_questions_for_candidate(
+                        db,
+                        QuestionBankSelectionRequest(
+                            candidate_skills=[skill_name],
+                            difficulty=selection.difficulty,
+                            count=1,
+                            candidate_id=None,  # Will be set when session starts
+                            exclude_question_ids=None
+                        )
+                    )
+                    
+                    if qb_selection.questions:
+                        qb_question = qb_selection.questions[0]
+                        
+                        # Create InterviewQuestion from Question Bank question
+                        q_id = uuid4()
+                        interview_question = InterviewQuestion(
+                            id=q_id,
+                            resume_id=session.resume_id,
+                            session_id=session.id,
+                            parent_question_id=selection.parent_question_id,
+                            question_text=qb_question.question,
+                            category=qb_question.topic,  # Use topic as category for skills questions
+                            difficulty=qb_question.difficulty_level,
+                            targeted_claim="Conceptual Technical Question",
+                            target_project=None,  # Skills phase - no project
+                            target_entity=qb_question.skill,
+                            target_claim_id=None,
+                            target_relationship=None,
+                            evidence_ids=[],
+                            evidence_text=f"Question Bank: {qb_question.question_id}",
+                            rationale=f"Selected from centralized question bank for skill: {qb_question.skill}, topic: {qb_question.topic}",
+                            grounding_score=1.0,
+                            relevance_score=1.0,
+                            technical_quality_score=1.0,
+                            assessed_difficulty=qb_question.difficulty_level,
+                            rubric_version="v2.0-canonical-5level",
+                            validation_details={
+                                "source": "question_bank",
+                                "question_bank_id": str(qb_question.id),
+                                "question_bank_question_id": qb_question.question_id,
+                                "difficulty_rationale": f"Question Bank L{qb_question.difficulty_level}"
+                            }
+                        )
+                        db.add(interview_question)
+                        
+                        # Update knowledge state
+                        k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
+                        if skill_name in k_state.get("topics", {}):
+                            topic_item = k_state["topics"][skill_name]
+                            topic_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
+                            topic_item["questions_asked_count"] = topic_item.get("questions_asked_count", 0) + 1
+                        session.session_state = dict(session.session_state or {})
+                        session.session_state["knowledge_state"] = k_state
+                        flag_modified(session, "session_state")
+                        session.total_questions = existing_q_count + 1
+                        db.commit()
+                        db.refresh(session)
+                        
+                        # Schedule next prefetch in background if enabled
+                        try:
+                            self._maybe_schedule_prefetch(session, background_tasks, db, config)
+                        except Exception as pf_err:
+                            logger.debug(f"Failed to schedule prefetch for session {session.id}: {pf_err}")
+                        
+                        return AdaptiveNextQuestionResponse(
+                            session_id=session.id,
+                            resume_id=session.resume_id,
+                            status="GENERATED",
+                            selection=selection,
+                            question_id=q_id,
+                            question_text=qb_question.question,
+                            category=qb_question.topic,
+                            difficulty=qb_question.difficulty_level,
+                            target_project=None,
+                            target_entity=qb_question.skill,
+                            evidence_text=f"Question Bank: {qb_question.question_id}",
+                            grounding_score=1.0,
+                            assessed_difficulty=qb_question.difficulty_level,
+                            difficulty_rationale=f"Question Bank L{qb_question.difficulty_level}",
+                            evidence_ids=[],
+                            rubric_version="v2.0-canonical-5level",
+                            grounding_status="VERIFIED",
+                            message="Skills phase question served from centralized question bank.",
+                            latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "question_bank": 1.0}
+                        )
+                except Exception as qb_err:
+                    logger.warning(f"Question bank selection failed, falling back to RAG: {qb_err}")
+                    # Fall through to RAG generation
+            
+            # ============================================================
+            # PHASE 4-6: PROJECTS PHASE - Use RAG Generation
+            # ============================================================
             # If candidate target has target_project, verify >= 1 chunk/relationship/claim from projects/experience exists
             if selection.target_project:
                 PROJECT_EXP_SECTIONS = {
@@ -1790,10 +2201,6 @@ class AdaptiveSelectionEngine:
                 db.commit()
                 db.refresh(session)
 
-                # Trigger background refill of backup pool
-                if background_tasks is not None:
-                    background_tasks.add_task(background_refill_backup_pool, session.id)
-
                 return AdaptiveNextQuestionResponse(
                     session_id=session.id,
                     resume_id=session.resume_id,
@@ -1891,6 +2298,18 @@ class AdaptiveSelectionEngine:
                 self._maybe_schedule_prefetch(session, background_tasks, db, config)
             except Exception as pf_err:
                 logger.debug(f"Failed to schedule prefetch for session {session.id}: {pf_err}")
+
+            # Trigger progressive project question generation after skills phase questions
+            try:
+                # Count skills questions including the one just generated
+                skills_q_count = sum(1 for q in existing_questions if q.question_type == "skills")
+                # Add 1 if the newly generated question is a skills question
+                if selection and selection.target_project is None:
+                    skills_q_count += 1
+                self._maybe_trigger_progressive_project_generation(session, background_tasks, db, skills_q_count)
+            except Exception as pg_err:
+                logger.debug(f"Failed to trigger progressive project generation for session {session.id}: {pg_err}")
+
             return resp
         except Exception as e:
             db.rollback()
@@ -2089,26 +2508,163 @@ def background_prefetch_next_question(session_id: UUID, expected_state_version: 
         _background_work_semaphore.release()
 
 
-def background_refill_backup_pool(session_id: UUID) -> None:
-    """FastAPI BackgroundTask worker for refilling session backup questions with concurrency control."""
+def background_generate_project_question(session_id: UUID, expected_state_version: str, project_question_index: int) -> None:
+    """
+    FastAPI BackgroundTask worker for generating a specific project question progressively.
+    project_question_index: 0 for Q4, 1 for Q5, 2 for Q6
+    """
     from app.services.generation_job_manager import generation_job_manager
     if generation_job_manager.is_live_job_running(session_id):
-        logger.info(f"Background backup refill cancelled for session {session_id}: live generation in flight.")
+        logger.info(f"Background project question {project_question_index} cancelled for session {session_id}: live generation in flight.")
         return
     if not _background_work_semaphore.acquire(blocking=False):
-        logger.info(f"Background backup refill skipped for session {session_id}: background semaphore busy.")
+        logger.info(f"Background project question {project_question_index} skipped for session {session_id}: background semaphore busy.")
         return
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
         if generation_job_manager.is_live_job_running(session_id):
             return
-        adaptive_selection_engine.refill_backup_pool(session_id, db)
+        
+        # Execute the project question generation
+        _execute_project_question_generation(session_id, expected_state_version, project_question_index, db)
     except Exception as e:
-        logger.warning(f"Background backup pool refill failed for session {session_id}: {e}")
+        logger.warning(f"Background project question {project_question_index} failed for session {session_id}: {e}")
     finally:
         db.close()
         _background_work_semaphore.release()
+
+
+def _execute_project_question_generation(
+    session_id: UUID, 
+    expected_state_version: str, 
+    project_question_index: int, 
+    db: Session
+) -> None:
+    """
+    Internal function to execute project question generation.
+    project_question_index: 0 for Q4, 1 for Q5, 2 for Q6
+    """
+    from app.services.adaptive_selection_service import adaptive_selection_engine
+    from app.services.rag.rag_pipeline import rag_pipeline
+    from app.schemas.rag import QuestionGenerationRequest
+    from app.models.interview import InterviewSession, InterviewQuestion
+    from app.services.knowledge_state_service import knowledge_state_service, TopicCoverageStatus
+    from sqlalchemy.orm.attributes import flag_modified
+    from uuid import uuid4
+    import time
+    
+    query = db.query(InterviewSession).filter(InterviewSession.id == session_id)
+    if db.bind and getattr(db.bind.dialect, "name", "") == "postgresql":
+        query = query.with_for_update()
+    session = query.first()
+    if not session or session.status != "IN_PROGRESS":
+        return
+
+    current_version = adaptive_selection_engine._get_state_version(session, db)
+    if current_version != expected_state_version:
+        logger.info(f"Project question {project_question_index} aborted: session state mutated before generation.")
+        return
+
+    sess_state = dict(session.session_state or {})
+    sess_state["project_prefetch_in_flight"] = {
+        "started_at": time.time(),
+        "state_version": expected_state_version,
+        "project_question_index": project_question_index
+    }
+    session.session_state = sess_state
+    flag_modified(session, "session_state")
+    db.commit()
+
+    try:
+        config = AdaptiveSelectionConfig.from_session_metadata(
+            (session.session_state or {}).get("metadata")
+        )
+        
+        # Determine the target for this specific project question
+        # We need to use the adaptive selection logic but force it to pick a project question
+        next_sel = adaptive_selection_engine.determine_next_question_target(
+            session_id=session.id,
+            db=db,
+            config_override=config
+        )
+        
+        # Ensure we have a project target
+        if not next_sel.target_project:
+            logger.warning(f"No project target available for project question {project_question_index}, skipping")
+            return
+        
+        rag_req = QuestionGenerationRequest(
+            category=next_sel.category,
+            difficulty=next_sel.difficulty,
+            target_project=next_sel.target_project,
+            target_entity=next_sel.target_entity,
+            session_id=session.id,
+            parent_question_id=next_sel.parent_question_id,
+            target_claim_id=next_sel.target_claim_id,
+            target_relationship=next_sel.target_relationship,
+            follow_up_reason=next_sel.follow_up_reason
+        )
+
+        try:
+            rag_resp = rag_pipeline.generate_grounded_question(
+                resume_id=session.resume_id,
+                req=rag_req,
+                db=db,
+                persist=False
+            )
+        except TypeError:
+            rag_resp = rag_pipeline.generate_grounded_question(
+                resume_id=session.resume_id,
+                req=rag_req,
+                db=db
+            )
+
+        if rag_resp.validation_status == "ACCEPTED" and rag_resp.question:
+            # Verify state version hasn't changed
+            current_version = adaptive_selection_engine._get_state_version(session, db)
+            if current_version != expected_state_version:
+                logger.info(f"Project question {project_question_index} discarded: session state mutated during generation.")
+                return
+
+            # Store the generated project question in session state for later retrieval
+            sess_state = dict(session.session_state or {})
+            project_prefetch_key = f"project_prefetch_q{project_question_index + 4}"  # Q4, Q5, Q6
+            sess_state[project_prefetch_key] = {
+                "question_id": str(uuid4()),
+                "question": rag_resp.question.question,
+                "category": rag_resp.question.category,
+                "difficulty": rag_resp.question.difficulty,
+                "target_project": rag_resp.question.target_project,
+                "target_entity": rag_resp.question.target_entity,
+                "evidence_ids": rag_resp.question.evidence_ids,
+                "evidence_text": rag_resp.question.evidence_text,
+                "grounding_score": rag_resp.question.grounding_score,
+                "rationale": rag_resp.question.rationale,
+                "assessed_difficulty": rag_resp.question.assessed_difficulty,
+                "rubric_version": rag_resp.question.rubric_version,
+                "grounding_status": "VERIFIED",
+                "project_question_index": project_question_index,
+                "generated_at": time.time(),
+            }
+            
+            # Clear the in-flight marker
+            sess_state.pop("project_prefetch_in_flight", None)
+            session.session_state = sess_state
+            flag_modified(session, "session_state")
+            db.commit()
+            
+            logger.info(f"Project question {project_question_index + 4} (Q{project_question_index + 4}) generated and cached for session {session_id}")
+            
+    except Exception as e:
+        logger.error(f"Error generating project question {project_question_index} for session {session_id}: {e}")
+        # Clear in-flight marker on error
+        sess_state = dict(session.session_state or {})
+        sess_state.pop("project_prefetch_in_flight", None)
+        session.session_state = sess_state
+        flag_modified(session, "session_state")
+        db.commit()
+        raise
 
 
 adaptive_selection_engine = AdaptiveSelectionEngine()

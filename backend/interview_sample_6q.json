@@ -1,0 +1,84 @@
+{
+  "resume_id": "d7234491-1f89-4808-93db-9eec2c155934",
+  "session_id": "27953907-c14f-4d57-a9e9-18ce270d5f80",
+  "questions": [
+    {
+      "position": 1,
+      "phase": "Skills",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": null,
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    },
+    {
+      "position": 2,
+      "phase": "Skills",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": null,
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    },
+    {
+      "position": 3,
+      "phase": "Skills",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": null,
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    },
+    {
+      "position": 4,
+      "phase": "Projects",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": "TalentBridge Platform",
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    },
+    {
+      "position": 5,
+      "phase": "Projects",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": "TalentBridge Platform",
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    },
+    {
+      "position": 6,
+      "phase": "Projects",
+      "question": "FAILED TO GENERATE",
+      "category": "Fundamentals",
+      "difficulty": 3,
+      "target_entity": "CSS",
+      "target_project": "TalentBridge Platform",
+      "strategy": "AdaptiveStrategyType.UNCOVERED_TOPIC",
+      "evidence_ids": [],
+      "evidence_text": "",
+      "rationale": "Topic 'CSS' (Language) is part of candidate's project experience but being assessed as a conceptual skill question in the skills phase (Q1-4)."
+    }
+  ]
+}

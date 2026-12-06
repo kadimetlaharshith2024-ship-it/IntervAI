@@ -635,6 +635,20 @@ export default function InterviewSession() {
   const currentDifficulty = activeQuestion?.difficulty || sessionState?.current_difficulty || 3;
   const difficultyInfo = CANONICAL_DIFFICULTIES[currentDifficulty] || CANONICAL_DIFFICULTIES[3];
 
+  // 3+3 Structure: Q1-3 Skills, Q4-6 Projects
+  const TOTAL_QUESTIONS = 6;
+  const SKILLS_QUESTIONS = 3;
+  const PROJECTS_QUESTIONS = 3;
+  const isSkillsPhase = currentQuestionNumber <= SKILLS_QUESTIONS;
+  const phaseProgress = isSkillsPhase
+    ? `${currentQuestionNumber} / ${SKILLS_QUESTIONS}`
+    : `${currentQuestionNumber - SKILLS_QUESTIONS} / ${PROJECTS_QUESTIONS}`;
+  const phaseLabel = isSkillsPhase ? 'Technical Skills' : 'Projects';
+  const phaseLabelFull = isSkillsPhase ? 'Technical Skills — Questions 1–3' : 'Projects — Questions 4–6';
+
+  // Get project identifier for active question
+  const activeProjectIdentifier = activeQuestion?.project_identifier;
+
   return (
     <div className="space-y-6 animate-fadeIn max-w-6xl mx-auto pb-16">
       {/* =========================================================================
@@ -646,9 +660,9 @@ export default function InterviewSession() {
             <BrainCircuit className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="text-xs font-extrabold text-slate-900 dark:text-white uppercase tracking-wider">
-                Turn #{currentQuestionNumber}
+                Question {currentQuestionNumber} of {TOTAL_QUESTIONS}
               </span>
               <Badge variant="emerald" size="sm" dot>
                 LIVE SESSION
@@ -659,6 +673,14 @@ export default function InterviewSession() {
               <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-[#181D2A] text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-[#262D3D]">
                 {completedCount} Evaluated
               </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                {phaseLabelFull}
+              </span>
+              <Badge variant={isSkillsPhase ? 'indigo' : 'amber'} size="sm">
+                {phaseProgress}
+              </Badge>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-sans">
               Resume-Grounded Adaptive Cockpit • Session <span className="font-mono text-slate-700 dark:text-slate-300 font-semibold">{sessionId.slice(0, 8)}...</span>
@@ -768,7 +790,7 @@ export default function InterviewSession() {
 
                 {activeQuestion.target_project && (
                   <Badge variant="indigo" size="md">
-                    Project: {activeQuestion.target_project}
+                    Project: {activeQuestion.project_identifier ? `${activeQuestion.project_identifier} — ` : ''}{activeQuestion.target_project}
                   </Badge>
                 )}
 
@@ -1048,16 +1070,29 @@ export default function InterviewSession() {
                   Ready for the next round? The adaptive engine adjusts difficulty based on your verified performance.
                 </span>
 
-                <Button
-                  variant="primary"
-                  size="md"
-                  iconRight={ArrowRight}
-                  onClick={fetchNextQuestion}
-                  disabled={isGeneratingQuestion}
-                  isLoading={isGeneratingQuestion}
-                >
-                  Next Adaptive Question
-                </Button>
+                {currentQuestionNumber < TOTAL_QUESTIONS ? (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    iconRight={ArrowRight}
+                    onClick={fetchNextQuestion}
+                    disabled={isGeneratingQuestion}
+                    isLoading={isGeneratingQuestion}
+                  >
+                    Next Adaptive Question
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    iconRight={ShieldCheck}
+                    onClick={() => setShowEndModal(true)}
+                    disabled={isGeneratingQuestion}
+                    isLoading={isGeneratingQuestion}
+                  >
+                    Finish Interview
+                  </Button>
+                )}
               </div>
             </Card>
           )}
@@ -1103,6 +1138,56 @@ export default function InterviewSession() {
                   </span>
                 </div>
               )}
+            </div>
+          </Card>
+
+          {/* 4+4 Interview Structure Progress */}
+          <Card className="p-4 space-y-3">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2 border-b border-slate-100 dark:border-[#1E2533] pb-2.5">
+              <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Interview Structure</span>
+            </h3>
+            <div className="space-y-2">
+              {/* Skills Phase */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">
+                    Technical Skills (Q1–3)
+                  </span>
+                  <span className={`font-bold font-mono ${isSkillsPhase ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                    {Math.min(currentQuestionNumber, SKILLS_QUESTIONS)} / {SKILLS_QUESTIONS}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-slate-200 dark:bg-[#202738] rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(currentQuestionNumber, SKILLS_QUESTIONS) / SKILLS_QUESTIONS * 100}%`,
+                      backgroundColor: isSkillsPhase ? 'rgb(99 102 241)' : 'rgb(148 163 184)'
+                    }}
+                  />
+                </div>
+              </div>
+              {/* Projects Phase */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">
+                    Projects (Q4–6)
+                  </span>
+                  <span className={`font-bold font-mono ${!isSkillsPhase ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                    {currentQuestionNumber > SKILLS_QUESTIONS ? Math.min(currentQuestionNumber - SKILLS_QUESTIONS, PROJECTS_QUESTIONS) : 0} / {PROJECTS_QUESTIONS}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-slate-200 dark:bg-[#202738] rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${currentQuestionNumber > SKILLS_QUESTIONS ? Math.min(currentQuestionNumber - SKILLS_QUESTIONS, PROJECTS_QUESTIONS) / PROJECTS_QUESTIONS * 100 : 0}%`,
+                      backgroundColor: !isSkillsPhase ? 'rgb(245 158 11)' : 'rgb(148 163 184)'
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           </Card>
 

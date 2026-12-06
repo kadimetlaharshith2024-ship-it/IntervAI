@@ -30,6 +30,16 @@ class SessionQuestionAssociateRequest(BaseModel):
     question_id: UUID = Field(..., description="ID of the interview question to associate with this session")
 
 
+class SessionQuestionPlanItem(BaseModel):
+    """Pre-planned question in the 6-question interview structure."""
+    position: int = Field(..., ge=1, le=6, description="Question position (1-6)")
+    question_type: str = Field(..., description="'skills' for Q1-3, 'project' for Q4-6")
+    target_project: Optional[str] = Field(None, description="Project name for project-based questions")
+    target_entity: Optional[str] = Field(None, description="Target technology/entity")
+    category: str = Field(..., description="Question category")
+    difficulty: int = Field(default=3, ge=1, le=5)
+
+
 class SessionResponse(BaseModel):
     id: UUID
     resume_id: UUID
@@ -37,11 +47,13 @@ class SessionResponse(BaseModel):
     current_difficulty: int = Field(default=3, ge=1, le=5, description="Current difficulty level")
     overall_score: Optional[float] = None
     completed_questions: int = 0
-    total_questions: int = 0
+    total_questions: int = 6
     category_scores: Dict[str, float] = Field(default_factory=dict)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     session_state: Optional[Dict[str, Any]] = Field(default_factory=dict)
+    # Pre-planned 6-question structure
+    question_plan: Optional[List[SessionQuestionPlanItem]] = Field(default=None, description="Fixed 6-question plan: Q1-3 skills, Q4-6 projects")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -63,6 +75,8 @@ class SessionQuestionItem(BaseModel):
     grounding_status: Optional[str] = "PASSED"
     evidence_ids: List[str] = Field(default_factory=list)
     created_at: Optional[datetime] = None
+    # Project identifier for project-based questions (P1, P2, P3, etc.)
+    project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -103,6 +117,8 @@ class AskedQuestionState(BaseModel):
     grounding_status: Optional[str] = "PASSED"
     evidence_ids: List[str] = Field(default_factory=list)
     asked_at: Optional[datetime] = None
+    # Project identifier for project-based questions (P1, P2, P3, etc.)
+    project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
 
     model_config = ConfigDict(from_attributes=True)
 

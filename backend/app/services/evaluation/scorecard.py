@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
-from fastapi import HTTPException
+from app.core.config import settings
 from sqlalchemy.orm import Session
 
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
@@ -116,6 +116,16 @@ class ScorecardAggregatorService:
             session.status = "COMPLETED"
             if not session.completed_at:
                 session.completed_at = datetime.now(timezone.utc)
+            
+            # 8. Calculate next interview difficulty recommendation (Interview-Level Adaptation)
+            # Only for completed interviews, not abandoned ones
+            next_difficulty = self._calculate_next_difficulty(session)
+            session.next_difficulty = next_difficulty
+            session.difficulty_progression_reason = self._get_progression_reason(
+                session.overall_score, 
+                session.current_difficulty, 
+                next_difficulty
+            )
         elif session.status == "ENDED":
             # Preserve explicit ENDED state and timestamp
             if not session.completed_at:
@@ -124,10 +134,43 @@ class ScorecardAggregatorService:
             session.status = "IN_PROGRESS"
             session.completed_at = None
 
-        # 8. Commit and refresh
+        # 9. Commit and refresh
         db.commit()
         db.refresh(session)
         return session
+
+    def _calculate_next_difficulty(self, session: InterviewSession) -> int:
+        """
+        Calculate recommended difficulty for the next interview based on overall score.
+        Rules:
+        - Score >= 80: promote difficulty (+1, max 5)
+        - Score <= 40: demote difficulty (-1, min 1)
+        - Score 40-80: maintain current difficulty
+        """
+        if session.overall_score is None:
+            return session.current_difficulty
+        
+        current = session.current_difficulty
+        score = session.overall_score
+        
+        if score >= settings.INTERVIEW_DIFFICULTY_PROMOTE_THRESHOLD:
+            return min(current + 1, settings.INTERVIEW_MAX_DIFFICULTY)
+        elif score <= settings.INTERVIEW_DIFFICULTY_DEMOTE_THRESHOLD:
+            return max(current - 1, settings.INTERVIEW_MIN_DIFFICULTY)
+        else:
+            return current
+
+    def _get_progression_reason(self, score: Optional[float], current_diff: int, next_diff: int) -> str:
+        """Generate human-readable reason for difficulty progression."""
+        if score is None:
+            return "No score available; maintaining current difficulty."
+        
+        if next_diff > current_diff:
+            return f"Strong performance (score: {score:.1f}). Promoting difficulty from {current_diff} to {next_diff}."
+        elif next_diff < current_diff:
+            return f"Below-threshold performance (score: {score:.1f}). Demoting difficulty from {current_diff} to {next_diff}."
+        else:
+            return f"Performance within expected range (score: {score:.1f}). Maintaining difficulty {current_diff}."
 
     def format_scorecard_response(
         self,

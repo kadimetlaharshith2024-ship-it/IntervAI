@@ -517,7 +517,8 @@ class RAGPipeline:
                     available_claims=claims_map,
                     available_relationships=rels_map,
                     db=db,
-                    extra_excluded_texts=req_excluded
+                    extra_excluded_texts=req_excluded,
+                    phase="projects" if current_project else "skills"
                 )
                 t_cand_val = (time.perf_counter() - t_cand_val_start) * 1000
                 total_val_ms += t_cand_val

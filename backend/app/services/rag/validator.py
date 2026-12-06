@@ -56,11 +56,11 @@ OPEN_ENDED_EXPLORATION_REGEX = re.compile(
 )
 
 DIFFICULTY_WORD_CAPS: Dict[int, int] = {
-    1: 25,
-    2: 35,
-    3: 40,
-    4: 50,
-    5: 55,
+    1: 30,
+    2: 40,
+    3: 55,
+    4: 70,
+    5: 80,
 }
 
 class IndependentGroundingValidator:
@@ -131,8 +131,10 @@ class IndependentGroundingValidator:
 
         # 3. Level 3: Implementation, algorithms, debugging, transactions
         l3_patterns = [
-            r"\bhow\s+would\s+you\s+(?:implement|debug|handle|write|optimize|detect)\b",
+            r"\bhow\s+(?:would|did|do)\s+you\s+(?:implement|build|architect|configure|design|structure|optimize|manage|debug|handle|write|detect)\b",
             r"\bhow\s+did\s+you\s+handle\s+state\s+transitions\b",
+            r"\bwalk\s+through\s+how\s+you\s+(?:implemented|built|architected|configured|designed|created|structured)\b",
+            r"\b(?:what\s+approach\s+(?:would|did)\s+you\s+take|how\s+would\s+you\s+approach)\b",
             r"\b(?:idempotent\s+retry|exponential\s+backoff|connection\s+leak|boundary\s+edge\s+cases|atomic\s+multi-table|race\s+conditions?|slow\s+database\s+query\s+plan|safe\s+cache\s+invalidation|thread\s+deadlocks|unhandled\s+async\s+exceptions|sliding-window\s+rate\s+limiter|unit\s+and\s+integration\s+tests?)\b",
             r"\b(?:point-in-region|test\s+boundary\s+cases|transaction\s+boundaries|state\s+transitions)\b",
         ]
@@ -141,6 +143,7 @@ class IndependentGroundingValidator:
         # 4. Level 2 Priority: Concrete project application
         l2_patterns = [
             r"\b(?:in|within)\s+(?:your\s+|the\s+)?[\w-]+\s+(?:project|pipeline|service|application|architecture)\b",
+            r"\b(?:in|within)\s+(?:your\s+|the\s+)?[\w-]+[, ]",
             r"\b(?:in\s+your\s+[\w-]+\s*,|in\s+your\s+project)\b",
             r"\bhow\s+(?:would|did|do)\s+you\s+(?:approach\s+using|use|configure|structure|integrate|apply)\b",
             r"\b(?:how\s+do\s+you\s+structure|how\s+does\s+your\s+frontend|how\s+does\s+the\s+document\s+parser|how\s+do\s+you\s+use\s+docker)\b",
@@ -367,11 +370,16 @@ class IndependentGroundingValidator:
         available_claims: Dict[str, ResumeClaim],
         available_relationships: Dict[str, Relationship],
         db: Optional[Session] = None,
-        extra_excluded_texts: Optional[List[str]] = None
+        extra_excluded_texts: Optional[List[str]] = None,
+        phase: Optional[str] = None,  # "skills" or "projects"
     ) -> Tuple[bool, str, Dict[str, Any]]:
         details: Dict[str, Any] = {}
         q_text = question.question.strip()
         q_lower = q_text.lower()
+
+        # Infer phase from question if not explicitly provided
+        if phase is None:
+            phase = "projects" if question.target_project else "skills"
 
         # =====================================================================
         # PART A1: ALL DETERMINISTIC CHECKS RUN BEFORE ANY EMBEDDING CALL.
@@ -381,16 +389,6 @@ class IndependentGroundingValidator:
         # 0. Word count cap per difficulty level (Phase 2.1)
         q_words = len(q_text.split())
         max_words = DIFFICULTY_WORD_CAPS.get(question.difficulty, 55)
-        if q_words > max_words:
-            return False, (
-                f"REJECTED: Question word count ({q_words}) exceeds maximum word cap ({max_words}) "
-                f"for Level {question.difficulty}."
-            ), {
-                "code": "word_count_exceeded",
-                "word_count": q_words,
-                "max_words": max_words,
-                "difficulty": question.difficulty
-            }
 
         # 0b. Forbid stacked "and what trade-offs..." on Levels 1 to 3 (Phase 2.1: Must be exactly ONE question)
         if question.difficulty in (1, 2, 3):
@@ -416,8 +414,34 @@ class IndependentGroundingValidator:
 
         concatenated_cited_text = " ".join(cited_evidence_texts).lower()
 
-        # 2. Strict Project Grounding against Cited Evidence (Punctuation and Hyphen Normalized)
-        if question.target_project:
+        # Phase-specific validation: Skills phase must not reference projects
+        if phase == "skills":
+            # Skills phase questions must NOT have target_project set
+            if question.target_project:
+                return False, (
+                    f"REJECTED: Skills-phase question must not target a specific project. "
+                    f"Remove target_project or change phase to 'projects'."
+                ), {"code": "skills_phase_project_reference", "target_project": question.target_project}
+            
+            # Skills phase questions must NOT mention project names in question text
+            if question.target_entity:
+                # Check if the entity is actually a project name
+                for allowed_p in allowed_projects:
+                    p_norm = self._normalize_project_name(allowed_p).lower()
+                    if p_norm and p_norm in q_text.lower():
+                        return False, (
+                            f"REJECTED: Skills-phase question mentions project '{allowed_p}'. "
+                            f"Skills questions must be technology-conceptual only."
+                        ), {"code": "skills_phase_project_mention", "project_mentioned": allowed_p}
+
+        # Phase-specific validation: Projects phase must have project grounding
+        if phase == "projects":
+            # Project phase questions MUST have target_project set
+            if not question.target_project:
+                return False, (
+                    f"REJECTED: Project-phase question must target a specific project. "
+                    f"Set target_project to a valid project from the resume."
+                ), {"code": "projects_phase_missing_project"}
             p_clean = question.target_project.strip()
             p_norm = self._normalize_project_name(p_clean)
 

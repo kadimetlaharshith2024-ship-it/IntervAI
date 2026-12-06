@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     ADAPTIVE_MAX_CANDIDATE_RETRIES: int = 2
     ADAPTIVE_CANDIDATE_TIMEOUT_SECONDS: float = 25.0
 
+    # Interview-Level Difficulty Progression (Phase G)
+    # Difficulty progression thresholds for next interview recommendation
+    INTERVIEW_DIFFICULTY_PROMOTE_THRESHOLD: float = 80.0    # Score >= 80: promote difficulty
+    INTERVIEW_DIFFICULTY_DEMOTE_THRESHOLD: float = 40.0     # Score <= 40: demote difficulty
+    INTERVIEW_DIFFICULTY_MAINTAIN_RANGE: tuple = (40.0, 80.0)  # Maintain current difficulty
+    INTERVIEW_MAX_DIFFICULTY: int = 5
+    INTERVIEW_MIN_DIFFICULTY: int = 1
+
     # Latency Budget & Retry Limits (Phase 1.6 Job Architecture)
     TOTAL_QUESTION_DEADLINE_SECONDS: float = 45.0
     GENERATION_JOB_TIMEOUT_SECONDS: float = 45.0
@@ -104,6 +112,18 @@ class Settings(BaseSettings):
     RATE_LIMIT_NEXT_QUESTION_PER_MIN: int = 20
     RATE_LIMIT_EVALUATION_PER_MIN: int = 25
     RATE_LIMIT_RESUME_UPLOAD_PER_MIN: int = 15
+
+    # Section Assessment Configuration (Phase 1)
+    # Only these sections are assessable for interview question generation
+    ASSESSABLE_SECTIONS: list[str] = ["skills", "projects"]
+    # Non-assessable sections (stored for context only, never used for questions)
+    NON_ASSESSABLE_SECTIONS: list[str] = [
+        "education", "certifications", "achievements", "languages", 
+        "leadership", "summary", "experience", "publications", 
+        "patents", "header", "contact"
+    ]
+    # Feature flag: include experience section (default false)
+    INCLUDE_EXPERIENCE: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="allow")
 

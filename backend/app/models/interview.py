@@ -20,6 +20,9 @@ class InterviewSession(Base):
     session_state = Column(JSON, nullable=True, default=dict)
     started_at = Column(DateTime(timezone=True), server_default=func.now())
     completed_at = Column(DateTime(timezone=True), nullable=True)
+    # Interview-level difficulty progression (Phase G)
+    next_difficulty = Column(Integer, nullable=True)
+    difficulty_progression_reason = Column(Text, nullable=True)
 
     user = relationship("User", back_populates="interview_sessions")
     resume = relationship("Resume", back_populates="interview_sessions")
@@ -46,6 +49,7 @@ class InterviewQuestion(Base):
     difficulty = Column(Integer, nullable=False, default=3)  # 1 to 5
     category = Column(String(100), nullable=False, default="Architecture")
     targeted_claim = Column(Text, nullable=True, default="")
+    question_type = Column(String(20), nullable=False, default="skills")  # 'skills' or 'project'
 
     # Phase 5 RAG Provenance & Grounding Fields
     target_project = Column(String(150), nullable=True)

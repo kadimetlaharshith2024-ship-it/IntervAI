@@ -109,7 +109,7 @@ def test_create_session_service_success(db_session: Session, resume_fixture: Res
     assert session.resume_id == resume_fixture.id
     assert session.status == "IN_PROGRESS"
     assert session.completed_questions == 0
-    assert session.total_questions == 0
+    assert session.total_questions == 6  # Fixed 6-question structure (3 skills + 3 projects)
     assert session.overall_score is None
     assert session.category_scores == {}
     assert session.started_at is not None
@@ -124,7 +124,7 @@ def test_create_session_api_endpoint(client: TestClient, resume_fixture: Resume)
     assert data["resume_id"] == str(resume_fixture.id)
     assert data["status"] == "IN_PROGRESS"
     assert data["completed_questions"] == 0
-    assert data["total_questions"] == 0
+    assert data["total_questions"] == 6  # Fixed 6-question structure
     assert "id" in data
 
     # Resume-scoped convenience POST /api/v1/resumes/{resume_id}/sessions

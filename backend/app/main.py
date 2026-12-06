@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.api.v1.endpoints import auth, resumes, skills, relationships, rag, evaluation, sessions
+from app.api.v1.endpoints import auth, resumes, skills, relationships, rag, evaluation, sessions, question_bank
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -48,6 +48,7 @@ app.include_router(relationships.router, prefix=f"{settings.API_V1_STR}/relation
 app.include_router(rag.router, prefix=f"{settings.API_V1_STR}/rag", tags=["RAG & Question Generation"])
 app.include_router(evaluation.router, prefix=f"{settings.API_V1_STR}/evaluation", tags=["Answer Evaluation"])
 app.include_router(sessions.router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
+app.include_router(question_bank.router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
 
 @app.get("/api/health")
 def health_check():

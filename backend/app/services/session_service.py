@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.resume import Resume
+from app.models.project import Project
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim
@@ -15,6 +16,7 @@ from app.schemas.session import (
     KnowledgeGapItem,
     InterviewProgressState,
     InterviewStateResponse,
+    SessionQuestionPlanItem,
 )
 from app.services.evaluation.scorecard import scorecard_aggregator
 
@@ -97,6 +99,19 @@ class InterviewSessionService:
         except Exception as e:
             logger.warning(f"Failed to pre-initialize knowledge state for session {session.id}: {e}")
 
+        # Generate and store the fixed 6-question plan
+        try:
+            question_plan = self._generate_question_plan(resume_id, db, initial_difficulty)
+            # Store in session_state for retrieval
+            session_state = dict(session.session_state or {})
+            session_state["question_plan"] = [item.model_dump() for item in question_plan]
+            session.session_state = session_state
+            flag_modified(session, "session_state")
+            # Also store total_questions as 6
+            session.total_questions = 6
+        except Exception as e:
+            logger.warning(f"Failed to generate question plan for session {session.id}: {e}")
+
         db.commit()
         db.refresh(session)
 
@@ -119,6 +134,190 @@ class InterviewSessionService:
 
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
         return session
+
+    def _generate_question_plan(
+        self,
+        resume_id: UUID,
+        db: Session,
+        initial_difficulty: int = 3
+    ) -> List[SessionQuestionPlanItem]:
+        """
+        Generates a fixed 6-question plan for the interview session:
+        - Q1-Q3: Skills-based questions (from Question Bank - centralized curated questions)
+        - Q4-Q6: Project-based questions (from Projects section - LLM generated)
+        
+        The plan is generated based on the resume's extracted skills and projects.
+        """
+        from app.core.canonicalizer import canonicalize_entity
+        from app.models.skill import ResumeSkill, Skill
+        from app.services.question_bank_service import question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from uuid import UUID
+        
+        plan: List[SessionQuestionPlanItem] = []
+        
+        # 1. Get skills from resume
+        resume_skills = (
+            db.query(ResumeSkill, Skill)
+            .join(Skill, ResumeSkill.skill_id == Skill.id)
+            .filter(ResumeSkill.resume_id == resume_id)
+            .all()
+        )
+        
+        # Extract skill names for question bank selection
+        skill_names = [s.name for rs, s in resume_skills]
+        
+        # 2. Get projects from resume
+        projects = db.query(Project).filter(Project.resume_id == resume_id).order_by(Project.project_identifier).all()
+        
+        # 3. Generate Q1-Q3: Skills-based questions from Question Bank
+        if skill_names:
+            try:
+                selection_result = question_bank_service.select_questions_for_candidate(
+                    db,
+                    QuestionBankSelectionRequest(
+                        candidate_skills=skill_names,
+                        difficulty=initial_difficulty,
+                        count=3,
+                        candidate_id=None  # Will be set when session starts
+                    )
+                )
+                
+                for i, q in enumerate(selection_result.questions, 1):
+                    plan.append(SessionQuestionPlanItem(
+                        position=i,
+                        question_type="skills",
+                        target_entity=q.skill,
+                        category=q.topic,
+                        difficulty=q.difficulty_level,
+                        # Store question bank question ID for later retrieval
+                        target_project=f"QB:{q.id}"
+                    ))
+                skills_question_count = len(selection_result.questions)
+            except Exception as e:
+                logger.warning(f"Failed to select questions from question bank: {e}")
+                skills_question_count = 0
+        else:
+            skills_question_count = 0
+        
+        # Fallback if question bank doesn't have enough questions
+        if skills_question_count < 3:
+            # Categorize skills for better question distribution
+            skills_by_category: Dict[str, List[str]] = {}
+            for rs, s in resume_skills:
+                cat = s.category or "General"
+                if cat not in skills_by_category:
+                    skills_by_category[cat] = []
+                skills_by_category[cat].append(s.name)
+            
+            # Priority order for skills categories
+            category_priority = [
+                "Programming Language",
+                "Framework",
+                "Database",
+                "DevOps",
+                "Cloud",
+                "AI/ML",
+                "Tool",
+                "Architecture",
+                "Software",
+                "General",
+            ]
+            
+            sorted_categories = sorted(
+                skills_by_category.keys(),
+                key=lambda c: category_priority.index(c) if c in category_priority else 999
+            )
+            
+            fb_idx = 0
+            fallback_categories = ["Fundamentals", "Implementation", "Architecture", "Security", "Performance"]
+            while skills_question_count < 3:
+                skills_question_count += 1
+                position = skills_question_count
+                # Use a skill from resume if available, otherwise generic
+                target_entity = None
+                for cat in sorted_categories:
+                    if skills_by_category[cat]:
+                        target_entity = skills_by_category[cat].pop(0)
+                        break
+                
+                plan.append(SessionQuestionPlanItem(
+                    position=position,
+                    question_type="skills",
+                    target_entity=target_entity,
+                    category=fallback_categories[fb_idx % len(fallback_categories)],
+                    difficulty=initial_difficulty
+                ))
+                fb_idx += 1
+        
+        # 4. Generate Q4-Q6: Project-based questions
+        project_question_count = 0
+        for proj in projects:
+            if project_question_count >= 3:
+                break
+            # Each project can contribute 1-2 questions
+            questions_from_this_project = min(2, 3 - project_question_count)
+            areas = proj.structured_summary or ""
+            # Determine focus areas from project
+            if "API" in areas.upper() or "REST" in areas.upper() or "GRAPHQL" in areas.upper():
+                focus_areas = ["Architecture", "Implementation", "Security", "Performance"]
+            elif "DATABASE" in areas.upper() or "POSTGRES" in areas.upper() or "SQL" in areas.upper():
+                focus_areas = ["Architecture", "Implementation", "Performance", "Trade-Offs"]
+            elif "REACT" in areas.upper() or "FRONTEND" in areas.upper() or "UI" in areas.upper():
+                focus_areas = ["Architecture", "Implementation", "Security", "Performance"]
+            else:
+                focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
+            
+            for i in range(questions_from_this_project):
+                project_question_count += 1
+                position = 3 + project_question_count
+                category = focus_areas[i % len(focus_areas)]
+                
+                plan.append(SessionQuestionPlanItem(
+                    position=position,
+                    question_type="project",
+                    target_project=proj.name,
+                    target_entity=proj.technologies[0] if proj.technologies else None,
+                    category=category,
+                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                ))
+        
+        # If not enough projects, fill with remaining projects or general project questions
+        if project_question_count < 3 and projects:
+            # Cycle through available projects
+            proj_idx = 0
+            while project_question_count < 3:
+                proj = projects[proj_idx % len(projects)]
+                project_question_count += 1
+                position = 3 + project_question_count
+                focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
+                category = focus_areas[(project_question_count - 1) % len(focus_areas)]
+                
+                plan.append(SessionQuestionPlanItem(
+                    position=position,
+                    question_type="project",
+                    target_project=proj.name,
+                    target_entity=proj.technologies[0] if proj.technologies else None,
+                    category=category,
+                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                ))
+                proj_idx += 1
+        elif project_question_count < 3:
+            # No projects available - fill with generic project questions
+            focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
+            for i in range(3 - project_question_count):
+                project_question_count += 1
+                position = 3 + project_question_count
+                plan.append(SessionQuestionPlanItem(
+                    position=position,
+                    question_type="project",
+                    target_project="Candidate Experience",
+                    target_entity=None,
+                    category=focus_areas[i % len(focus_areas)],
+                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                ))
+        
+        return plan
 
     def start_interview(
         self,
@@ -486,6 +685,8 @@ class InterviewSessionService:
                     is_follow_up=bool(q.parent_question_id),
                     parent_question_id=q.parent_question_id,
                     asked_at=q.created_at,
+                    # Project identifier for project-based questions
+                    project_identifier=self._get_project_identifier(q.target_project, db, session.resume_id) if q.target_project else None,
                 )
             )
 
@@ -533,6 +734,9 @@ class InterviewSessionService:
         db.commit()
         db.refresh(session)
 
+        # Include question plan from session_state
+        question_plan = state_dict.get("question_plan", [])
+
         return InterviewStateResponse(
             session_id=session.id,
             resume_id=session.resume_id,
@@ -551,6 +755,16 @@ class InterviewSessionService:
             knowledge_state=state_dict.get("knowledge_state"),
             session_metadata=state_dict.get("metadata", {}),
         )
+
+    def _get_project_identifier(self, project_name: str, db: Session, resume_id: UUID) -> Optional[str]:
+        """Get the P1/P2/P3 identifier for a project by name."""
+        if not project_name:
+            return None
+        project = db.query(Project).filter(
+            Project.resume_id == resume_id,
+            Project.name == project_name
+        ).first()
+        return project.project_identifier if project else None
 
     def sync_session_state(self, session: InterviewSession, db: Session) -> None:
         """

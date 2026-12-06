@@ -1,0 +1,92 @@
+{
+  "timestamp": "2026-12-06T11:10:25.774843+00:00",
+  "llm_provider": "gemini",
+  "model": "gemini-3.1-flash-lite",
+  "note": "MOCK PROVIDER - Real provider timings will differ significantly. LLM calls, tokens, validation retries NOT measured.",
+  "results": [
+    {
+      "resume_id": "resume_01_standard",
+      "name": "Standard Single-Column",
+      "timings": {
+        "parse_ms": 74.65820002835244,
+        "section_detect_ms": 10.977700003422797,
+        "store_ms": 196.22739998158067,
+        "entity_ms": 110.4605000000447,
+        "relations_ms": 161.3375999731943,
+        "chunking_ms": 5.190000054426491,
+        "session_create_ms": 39756.61270006094,
+        "total_stages_ms": 40315.46410010196
+      },
+      "stats": {
+        "chars": 1277,
+        "sections": [
+          "header",
+          "summary",
+          "skills",
+          "projects",
+          "education",
+          "certifications"
+        ],
+        "entities": 22,
+        "relationships": 17,
+        "chunks": 7,
+        "plan_questions": 6
+      }
+    },
+    {
+      "resume_id": "resume_02_two_column",
+      "name": "Two-Column with Skill Bars",
+      "timings": {
+        "parse_ms": 54.40460005775094,
+        "section_detect_ms": 1.4361999928951263,
+        "store_ms": 193.90780001413077,
+        "entity_ms": 26.666400022804737,
+        "relations_ms": 62.24570004269481,
+        "chunking_ms": 3.3426000736653805,
+        "session_create_ms": 52835.446499986574,
+        "total_stages_ms": 53177.449800190516
+      },
+      "stats": {
+        "chars": 1432,
+        "sections": [
+          "header",
+          "skills",
+          "projects",
+          "education",
+          "achievements"
+        ],
+        "entities": 6,
+        "relationships": 18,
+        "chunks": 7,
+        "plan_questions": 6
+      }
+    },
+    {
+      "resume_id": "resume_03_minimal",
+      "name": "Minimal / Inline Headings",
+      "timings": {
+        "parse_ms": 20.913399988785386,
+        "section_detect_ms": 0.5685000214725733,
+        "store_ms": 31.93429997190833,
+        "entity_ms": 3.723700065165758,
+        "relations_ms": 44.66440004762262,
+        "chunking_ms": 1.7009000293910503,
+        "session_create_ms": 90680.9439000208,
+        "total_stages_ms": 90784.44910014514
+      },
+      "stats": {
+        "chars": 752,
+        "sections": [
+          "header",
+          "summary",
+          "projects",
+          "education"
+        ],
+        "entities": 0,
+        "relationships": 8,
+        "chunks": 2,
+        "plan_questions": 6
+      }
+    }
+  ]
+}

@@ -1,15 +1,18 @@
 from app.core.database import Base
 from app.models.user import User
 from app.models.resume import Resume
+from app.models.project import Project
 from app.models.skill import Skill, ResumeSkill
 from app.models.relationship import Relationship
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.rag import ResumeChunk, ResumeClaim, RetrievalTrace
+from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory
 
 __all__ = [
     "Base",
     "User",
     "Resume",
+    "Project",
     "Skill",
     "ResumeSkill",
     "Relationship",
@@ -19,4 +22,7 @@ __all__ = [
     "ResumeChunk",
     "ResumeClaim",
     "RetrievalTrace",
+    "QuestionBankQuestion",
+    "QuestionBankImportLog",
+    "CandidateQuestionHistory",
 ]

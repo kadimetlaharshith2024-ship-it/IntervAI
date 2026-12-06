@@ -4,6 +4,7 @@ from typing import List, Optional
 from app.services.resume_service import segment_resume_sections
 from app.core.canonicalizer import strip_formatting_artifacts, clean_project_title
 from app.services.privacy_guard import privacy_guard
+from app.core.config import settings
 
 TECH_STACK_PREFIXES = [
     r"(?i)^tech(?:nology)?\s*stack\s*:",
@@ -36,7 +37,14 @@ class ChunkingService:
         chunks: List[ChunkItem] = []
         global_idx = 0
 
+        # Use config-driven assessable sections
+        assessable_sections = set(settings.ASSESSABLE_SECTIONS)
+
         for sec_name, sec_text in segmented.items():
+            # Skip non-assessable sections
+            if sec_name not in assessable_sections:
+                continue
+
             # Drop header and contact blocks entirely from chunk extraction
             if sec_name.lower() in ("header", "contact") or sec_name.lower().startswith("_combined_"):
                 continue
@@ -86,21 +94,14 @@ class ChunkingService:
                     chunks.append(ChunkItem(cid, sec_title, current_project, block_content, 0, len(block_content)))
                     global_idx += 1
 
-            elif sec_name == "experience":
-                # Experience section represents employment history, NOT projects.
-                # Project attribute must remain None so employers are not classified as candidate projects.
+            elif sec_name == "skills":
+                # Skills section: chunk each category line or bullet group
                 lines = [l.strip() for l in sec_text.split("\n") if l.strip()]
                 current_block_lines: List[str] = []
 
-                for i, line in enumerate(lines):
-                    is_bullet = bool(re.match(r"^[\s●•*–]\s*|^\s*-\s+", line))
-                    is_new_role = (
-                        not is_bullet and
-                        (any(sep in line for sep in ["|", "–", "—", " -- "]) or re.search(r"\s+-\s+", line)) and
-                        bool(re.search(r"(?i)\b(?:intern|engineer|developer|lead|architect|manager|consultant|analyst|specialist|\d{4}|present)\b", line))
-                    )
-
-                    if is_new_role and current_block_lines:
+                for line in lines:
+                    is_category = bool(re.match(r"^([^:]+):\s*(.*)$", line))
+                    if is_category and current_block_lines:
                         block_content = "\n".join(current_block_lines)
                         cid = self.generate_chunk_id(resume_id, sec_title, block_content, global_idx)
                         chunks.append(ChunkItem(cid, sec_title, None, block_content, 0, len(block_content)))
@@ -114,15 +115,6 @@ class ChunkingService:
                     cid = self.generate_chunk_id(resume_id, sec_title, block_content, global_idx)
                     chunks.append(ChunkItem(cid, sec_title, None, block_content, 0, len(block_content)))
                     global_idx += 1
-
-            else:
-                items = [l.strip() for l in sec_text.split("\n") if len(l.strip()) > 8]
-                if items:
-                    for item in items:
-                        cleaned = strip_formatting_artifacts(item)
-                        cid = self.generate_chunk_id(resume_id, sec_title, cleaned, global_idx)
-                        chunks.append(ChunkItem(cid, sec_title, None, cleaned, 0, len(cleaned)))
-                        global_idx += 1
 
         return chunks
 

@@ -1,4 +1,5 @@
 import re
+import uuid
 from typing import List, Dict, Optional, Tuple, Set
 import spacy
 from sqlalchemy.orm import Session
@@ -6,6 +7,7 @@ from fastapi import HTTPException
 
 from app.models.resume import Resume
 from app.models.relationship import Relationship
+from app.models.project import Project
 from app.schemas.relationship import RelationshipTriplet
 from app.core.canonicalizer import (
     canonicalize_entity,
@@ -17,8 +19,8 @@ from app.core.canonicalizer import (
     CANONICAL_TAXONOMY,
     ALIAS_INDEX,
     DEPLOYMENT_TARGETS,
-    PROJECT_TITLE_BLACKLIST
 )
+from app.core.config import settings
 from app.services.resume_service import segment_resume_sections
 from app.services.privacy_guard import privacy_guard, ALL_REDACTION_MARKERS
 
@@ -127,6 +129,118 @@ def chunk_project_blocks(section_text: str) -> List[Tuple[Optional[str], Optiona
         project_blocks.append((current_title, current_header_line, current_lines))
 
     return project_blocks
+
+
+def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks: List[Tuple[Optional[str], Optional[str], List[str]]]) -> List[Project]:
+    """
+    Creates or updates Project records from extracted project blocks.
+    Assigns sequential P1, P2, P3 identifiers based on order in resume.
+    """
+    from app.services.privacy_guard import privacy_guard
+    from app.core.canonicalizer import canonicalize_entity, extract_non_overlapping_entities, ALIAS_INDEX
+    
+    # Get existing projects to determine next identifier
+    existing_projects = db.query(Project).filter(Project.resume_id == resume_id).order_by(Project.project_identifier).all()
+    existing_identifiers = {p.project_identifier for p in existing_projects}
+    
+    # Determine next sequential identifier
+    def get_next_identifier():
+        i = 1
+        while f"P{i}" in existing_identifiers:
+            i += 1
+        return f"P{i}"
+    
+    projects = []
+    known_skills = {alias_lower: canonical for alias_lower, canonical in ALIAS_INDEX.items()}
+    
+    for context_title, header_line, lines in project_blocks:
+        if not context_title or "redact" in context_title.lower():
+            continue
+            
+        # Get next available identifier
+        project_identifier = get_next_identifier()
+        existing_identifiers.add(project_identifier)
+        
+        # Combine all text for this project
+        all_lines = []
+        if header_line:
+            all_lines.append(header_line)
+        all_lines.extend(lines)
+        full_text = "\n".join(all_lines)
+        
+        # Sanitize the text
+        clean_text, _ = privacy_guard.sanitize_text(full_text)
+        
+        # Extract technologies from project
+        technologies = []
+        tech_stack_lines = [l for l in all_lines if any(re.search(pref, l) for pref in TECH_STACK_PREFIXES)]
+        for tech_line in tech_stack_lines:
+            tech_triplets = parse_tech_stack_line(tech_line, context_title, "Projects")
+            for t in tech_triplets:
+                if t.target_entity not in technologies:
+                    technologies.append(t.target_entity)
+        
+        # Also extract from header line
+        if header_line:
+            header_entities = extract_non_overlapping_entities(header_line, known_skills)
+            for canon_ent, _, _ in header_entities:
+                if canon_ent.lower() not in ["github", "gitlab", "general", "unknown", "redacted"] and not clean_project_title(canon_ent):
+                    if canon_ent not in technologies:
+                        technologies.append(canon_ent)
+        
+        # Extract claims from linguistic sentences
+        claims = []
+        for line in lines:
+            if not any(re.search(pref, line) for pref in TECH_STACK_PREFIXES):
+                ling_triplets = parse_linguistic_sentence(line, context_title, "Projects", known_skills)
+                for t in ling_triplets:
+                    if t.relation_type in ["BUILT_WITH", "IMPLEMENTED_WITH", "DEVELOPED", "SECURED_WITH", "CONTAINERIZED_WITH", "DEPLOYED_ON"]:
+                        claim_text = f"{context_title} {t.relation_type} {t.target_entity}"
+                        if claim_text not in claims:
+                            claims.append(claim_text)
+        
+        # Create structured summary (first few lines of description)
+        description_lines = [l for l in lines if not any(re.search(pref, l) for pref in TECH_STACK_PREFIXES)]
+        structured_summary = " ".join(description_lines[:3]) if description_lines else ""
+        if len(structured_summary) > 500:
+            structured_summary = structured_summary[:500] + "..."
+        
+        # Evidence texts
+        evidence_texts = all_lines[:5]  # First 5 lines as evidence
+        
+        # Create or update project
+        project = db.query(Project).filter(
+            Project.resume_id == resume_id,
+            Project.project_identifier == project_identifier
+        ).first()
+        
+        if not project:
+            project = Project(
+                id=uuid.uuid4(),
+                resume_id=resume_id,
+                project_identifier=project_identifier,
+                name=context_title,
+                raw_description=clean_text,
+                structured_summary=structured_summary,
+                technical_components=[],  # Could be extracted later
+                technologies=technologies,
+                claims=claims,
+                evidence_texts=evidence_texts,
+                unknown_details=[],
+            )
+            db.add(project)
+        else:
+            project.name = context_title
+            project.raw_description = clean_text
+            project.structured_summary = structured_summary
+            project.technologies = technologies
+            project.claims = claims
+            project.evidence_texts = evidence_texts
+        
+        projects.append(project)
+    
+    db.commit()
+    return projects
 
 def parse_experience_section(section_text: str, known_skills: Dict[str, str]) -> List[RelationshipTriplet]:
     """
@@ -728,23 +842,15 @@ def extract_and_store_relationships_advanced(resume_id, db: Session) -> List[Rel
     segmented = segment_resume_sections(clean_raw_text)
     raw_triplets: List[RelationshipTriplet] = []
 
-    if "education" in segmented:
-        raw_triplets.extend(parse_education_section(segmented["education"]))
-
-    if "certifications" in segmented:
-        raw_triplets.extend(parse_certifications_section(segmented["certifications"]))
-
-    if "achievements" in segmented:
-        raw_triplets.extend(parse_achievements_section(segmented["achievements"]))
-
-    for sec_name, sec_text in segmented.items():
-        if "lang" in sec_name or any(l in sec_text.lower() for l in ["telugu", "hindi", "native"]):
-            raw_triplets.extend(parse_language_section(sec_text))
-
+    # ONLY process Projects section for interview-assessable relationships
+    # Education, certifications, achievements, languages, experience are NOT assessable
     # 1. Projects Section (Engineering Projects)
     if "projects" in segmented:
         sec_text = segmented["projects"]
         project_blocks = chunk_project_blocks(sec_text)
+        
+        # Extract and store Project records with P1, P2, P3 identifiers
+        extract_and_store_projects(resume_id, db, project_blocks)
 
         for context_title, header_line, lines in project_blocks:
             # Anchor top-level Candidate -> DEVELOPED -> Project edge
@@ -804,9 +910,8 @@ def extract_and_store_relationships_advanced(resume_id, db: Session) -> List[Rel
                 else:
                     raw_triplets.extend(parse_linguistic_sentence(line, context_title, "Projects", known_skills))
 
-    # 2. Experience Section (Employment History & Work Accomplishments)
-    if "experience" in segmented:
-        raw_triplets.extend(parse_experience_section(segmented["experience"], known_skills))
+    # ONLY Projects section is assessable for interviews
+    # Experience section is NOT processed (unless INCLUDE_EXPERIENCE config is enabled)
 
     final_triplets = deduplicate_and_resolve_conflicts(raw_triplets)
 

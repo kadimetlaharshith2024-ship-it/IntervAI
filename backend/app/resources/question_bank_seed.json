@@ -1,0 +1,5385 @@
+{
+  "questions": [
+    {
+      "question_id": "JAVA_L1_001",
+      "skill": "Java",
+      "topic": "OOP Fundamentals",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between an abstract class and an interface in Java?",
+      "expected_concepts": [
+        "abstract class",
+        "interface",
+        "inheritance",
+        "multiple inheritance"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_002",
+      "skill": "Java",
+      "topic": "Collections Framework",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between ArrayList and LinkedList in Java?",
+      "expected_concepts": [
+        "ArrayList",
+        "LinkedList",
+        "random access",
+        "insertion deletion"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_003",
+      "skill": "Java",
+      "topic": "Exception Handling",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between checked and unchecked exceptions in Java?",
+      "expected_concepts": [
+        "checked exceptions",
+        "unchecked exceptions",
+        "compile time",
+        "runtime"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_004",
+      "skill": "Java",
+      "topic": "String Handling",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "Why are String objects immutable in Java?",
+      "expected_concepts": [
+        "immutability",
+        "string pool",
+        "security",
+        "thread safety"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_005",
+      "skill": "Java",
+      "topic": "Generics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the purpose of generics in Java?",
+      "expected_concepts": [
+        "type safety",
+        "compile-time checking",
+        "code reuse",
+        "elimination of casts"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_006",
+      "skill": "Java",
+      "topic": "JVM Architecture",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the main components of the JVM architecture?",
+      "expected_concepts": [
+        "class loader",
+        "runtime data areas",
+        "execution engine",
+        "native method interface"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_007",
+      "skill": "Java",
+      "topic": "Garbage Collection",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How does the Java garbage collector determine which objects are eligible for collection?",
+      "expected_concepts": [
+        "reachability",
+        "garbage collection roots",
+        "mark and sweep",
+        "generations"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L1_008",
+      "skill": "Java",
+      "topic": "Multithreading Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between a process and a thread in Java?",
+      "expected_concepts": [
+        "process",
+        "thread",
+        "memory space",
+        "context switching",
+        "lightweight"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_009",
+      "skill": "Java",
+      "topic": "Multithreading",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Two threads attempt to update the same shared counter. How would you prevent race conditions?",
+      "expected_concepts": [
+        "synchronization",
+        "atomic operations",
+        "volatile",
+        "thread safety"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_010",
+      "skill": "Java",
+      "topic": "Concurrency Utilities",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How would you implement a producer-consumer pattern using Java's BlockingQueue?",
+      "expected_concepts": [
+        "BlockingQueue",
+        "producer-consumer",
+        "thread coordination",
+        "put/take"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_011",
+      "skill": "Java",
+      "topic": "Thread Pools",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "When would you use a fixed thread pool vs a cached thread pool in Java?",
+      "expected_concepts": [
+        "ExecutorService",
+        "FixedThreadPool",
+        "CachedThreadPool",
+        "resource management"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_012",
+      "skill": "Java",
+      "topic": "CompletableFuture",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How would you chain multiple asynchronous operations using CompletableFuture in Java?",
+      "expected_concepts": [
+        "CompletableFuture",
+        "thenApply",
+        "thenCompose",
+        "exception handling",
+        "async composition"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_013",
+      "skill": "Java",
+      "topic": "Collections Performance",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "You need to frequently insert and delete elements in the middle of a list. Which List implementation would you choose and why?",
+      "expected_concepts": [
+        "LinkedList",
+        "ArrayList",
+        "time complexity",
+        "memory overhead",
+        "cache locality"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L2_014",
+      "skill": "Java",
+      "topic": "JVM Memory Model",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Explain the difference between heap and stack memory in the JVM.",
+      "expected_concepts": [
+        "heap",
+        "stack",
+        "object allocation",
+        "primitive types",
+        "reference types",
+        "garbage collection"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_015",
+      "skill": "Java",
+      "topic": "JVM Internals",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "Explain how the JVM's Just-In-Time (JIT) compiler optimizes hot code paths.",
+      "expected_concepts": [
+        "JIT compilation",
+        "hotspot detection",
+        "method inlining",
+        "escape analysis",
+        "tiered compilation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_016",
+      "skill": "Java",
+      "topic": "Garbage Collection Tuning",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you diagnose and resolve a Java application experiencing frequent Full GC pauses?",
+      "expected_concepts": [
+        "GC logs",
+        "heap analysis",
+        "generation sizing",
+        "GC algorithm selection",
+        "object allocation rate"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_017",
+      "skill": "Java",
+      "topic": "Concurrency Patterns",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "Design a thread-safe singleton pattern in Java using double-checked locking. What are the pitfalls?",
+      "expected_concepts": [
+        "singleton",
+        "double-checked locking",
+        "volatile",
+        "memory visibility",
+        "initialization safety"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_018",
+      "skill": "Java",
+      "topic": "Streams API Advanced",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement a custom collector in Java Streams to group elements by a classifier and apply a downstream reduction?",
+      "expected_concepts": [
+        "Collector",
+        "Collector.of",
+        "supplier",
+        "accumulator",
+        "combiner",
+        "finisher",
+        "Characteristics"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_019",
+      "skill": "Java",
+      "topic": "Memory Leaks",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you identify and fix a memory leak caused by a static collection holding references to objects?",
+      "expected_concepts": [
+        "static fields",
+        "strong references",
+        "heap dump",
+        "MAT",
+        "weak references",
+        "lifecycle management"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L3_020",
+      "skill": "Java",
+      "topic": "Spring Boot Internals",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does Spring Boot's auto-configuration mechanism work? Explain the role of @Conditional annotations.",
+      "expected_concepts": [
+        "auto-configuration",
+        "@ConditionalOnClass",
+        "@ConditionalOnMissingBean",
+        "SpringFactoriesLoader",
+        "condition evaluation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_021",
+      "skill": "Java",
+      "topic": "Distributed Systems",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a distributed caching layer for a high-traffic Java microservices architecture.",
+      "expected_concepts": [
+        "cache aside",
+        "write-through",
+        "cache invalidation",
+        "consistency",
+        "Redis",
+        "distributed locking"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_022",
+      "skill": "Java",
+      "topic": "System Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you design a rate-limiting mechanism for a high-throughput Java API gateway?",
+      "expected_concepts": [
+        "token bucket",
+        "leaky bucket",
+        "sliding window",
+        "distributed rate limiting",
+        "Redis",
+        "concurrency"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_023",
+      "skill": "Java",
+      "topic": "Event-Driven Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design an event-driven order processing system using Kafka. How would you handle exactly-once semantics?",
+      "expected_concepts": [
+        "Kafka",
+        "exactly-once",
+        "idempotent consumers",
+        "transactional outbox",
+        "event sourcing",
+        "compensating transactions"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_024",
+      "skill": "Java",
+      "topic": "Database Sharding",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement horizontal sharding for a high-scale Java application using PostgreSQL?",
+      "expected_concepts": [
+        "sharding key",
+        "consistent hashing",
+        "shard routing",
+        "cross-shard queries",
+        "rebalancing",
+        "middleware"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_025",
+      "skill": "Java",
+      "topic": "Microservices Patterns",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a resilient microservices communication pattern using circuit breakers and retries.",
+      "expected_concepts": [
+        "circuit breaker",
+        "retry",
+        "timeout",
+        "bulkhead",
+        "fallback",
+        "Resilience4j"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L4_026",
+      "skill": "Java",
+      "topic": "API Gateway Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design an API gateway for a Java microservices platform with authentication, rate limiting, and request routing.",
+      "expected_concepts": [
+        "API gateway",
+        "authentication",
+        "rate limiting",
+        "routing",
+        "Spring Cloud Gateway",
+        "filters"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_027",
+      "skill": "Java",
+      "topic": "System Design",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you handle split-brain scenarios in a distributed Java application using consensus algorithms?",
+      "expected_concepts": [
+        "Raft",
+        "Paxos",
+        "split-brain",
+        "quorum",
+        "leader election",
+        "consistency vs availability"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_028",
+      "skill": "Java",
+      "topic": "Advanced Concurrency",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Explain the ABA problem in lock-free programming and how to solve it using atomic stamped references.",
+      "expected_concepts": [
+        "ABA problem",
+        "lock-free",
+        "CAS",
+        "AtomicStampedReference",
+        "atomic operations",
+        "memory reclamation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_029",
+      "skill": "Java",
+      "topic": "JVM Internals Advanced",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How does the JVM's biased locking work, and when does it get revoked?",
+      "expected_concepts": [
+        "biased locking",
+        "lock revocation",
+        "safepoints",
+        "thread contention",
+        "performance optimization"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_030",
+      "skill": "Java",
+      "topic": "Distributed Transactions",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Compare and contrast Two-Phase Commit (2PC), Saga, and Eventual Consistency patterns for distributed transactions in Java microservices.",
+      "expected_concepts": [
+        "2PC",
+        "Saga",
+        "eventual consistency",
+        "compensating transactions",
+        "orchestration",
+        "choreography",
+        "CAP theorem"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_031",
+      "skill": "Java",
+      "topic": "Performance Optimization",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you systematically profile and optimize a Java application with 99th percentile latency spikes?",
+      "expected_concepts": [
+        "profiling",
+        "flame graphs",
+        "JFR",
+        "JIT compilation",
+        "allocation pressure",
+        "lock contention",
+        "GC tuning"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVA_L5_032",
+      "skill": "Java",
+      "topic": "Security Architecture",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Design a zero-trust security architecture for a Java-based microservices platform with mutual TLS and SPIFFE/SPIRE.",
+      "expected_concepts": [
+        "zero-trust",
+        "mTLS",
+        "SPIFFE",
+        "SPIRE",
+        "service mesh",
+        "certificate rotation",
+        "identity"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_033",
+      "skill": "Python",
+      "topic": "Python Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between a list and a tuple in Python?",
+      "expected_concepts": [
+        "list",
+        "tuple",
+        "mutability",
+        "immutability",
+        "performance"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_034",
+      "skill": "Python",
+      "topic": "Data Structures",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between a set and a dictionary in Python?",
+      "expected_concepts": [
+        "set",
+        "dict",
+        "hash table",
+        "key-value",
+        "unique elements"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_035",
+      "skill": "Python",
+      "topic": "Functions",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between *args and **kwargs in Python function definitions?",
+      "expected_concepts": [
+        "positional arguments",
+        "keyword arguments",
+        "variadic functions",
+        "unpacking"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_036",
+      "skill": "Python",
+      "topic": "Modules",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you import a specific function from a module in Python?",
+      "expected_concepts": [
+        "import",
+        "from",
+        "namespace",
+        "aliasing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_037",
+      "skill": "Python",
+      "topic": "String Handling",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is an f-string in Python and how does it differ from .format()?",
+      "expected_concepts": [
+        "f-string",
+        "string formatting",
+        "interpolation",
+        "performance",
+        "readability"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_038",
+      "skill": "Python",
+      "topic": "Exception Handling",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the purpose of the 'else' clause in a try-except block in Python?",
+      "expected_concepts": [
+        "try-except-else",
+        "exception flow",
+        "no exception",
+        "cleanup"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_039",
+      "skill": "Python",
+      "topic": "List Comprehensions",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is a list comprehension and how does it differ from a for loop?",
+      "expected_concepts": [
+        "list comprehension",
+        "generator expression",
+        "syntax",
+        "performance",
+        "readability"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L1_040",
+      "skill": "Python",
+      "topic": "Virtual Environments",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the purpose of a virtual environment in Python?",
+      "expected_concepts": [
+        "venv",
+        "isolation",
+        "dependencies",
+        "pip",
+        "reproducibility"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_041",
+      "skill": "Python",
+      "topic": "Decorators",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does a decorator work in Python? Write a simple timing decorator.",
+      "expected_concepts": [
+        "decorator",
+        "higher-order function",
+        "wrapper",
+        "functools.wraps",
+        "function metadata"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_042",
+      "skill": "Python",
+      "topic": "Generators",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What is the difference between a generator and an iterator in Python?",
+      "expected_concepts": [
+        "generator",
+        "iterator",
+        "yield",
+        "next()",
+        "lazy evaluation",
+        "memory efficiency"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_043",
+      "skill": "Python",
+      "topic": "Context Managers",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does the 'with' statement work in Python? Implement a custom context manager.",
+      "expected_concepts": [
+        "context manager",
+        "__enter__",
+        "__exit__",
+        "resource management",
+        "exception handling"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_044",
+      "skill": "Python",
+      "topic": "Asyncio Basics",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What is the difference between async/await and threading in Python?",
+      "expected_concepts": [
+        "asyncio",
+        "event loop",
+        "coroutine",
+        "concurrency",
+        "GIL",
+        "I/O bound"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_045",
+      "skill": "Python",
+      "topic": "Dataclasses",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are the benefits of using @dataclass in Python 3.7+?",
+      "expected_concepts": [
+        "dataclass",
+        "boilerplate reduction",
+        "__init__",
+        "type hints",
+        "immutability"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L2_046",
+      "skill": "Python",
+      "topic": "Type Hinting",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you use type hints in Python? Explain Union, Optional, and Generic types.",
+      "expected_concepts": [
+        "type hints",
+        "mypy",
+        "Union",
+        "Optional",
+        "Generic",
+        "TypeVar"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_047",
+      "skill": "Python",
+      "topic": "Asyncio Advanced",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement a rate limiter using asyncio.Semaphore in Python?",
+      "expected_concepts": [
+        "asyncio",
+        "Semaphore",
+        "rate limiting",
+        "concurrency control",
+        "backpressure"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_048",
+      "skill": "Python",
+      "topic": "Metaprogramming",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does __getattr__ differ from __getattribute__ in Python?",
+      "expected_concepts": [
+        "__getattr__",
+        "__getattribute__",
+        "attribute access",
+        "descriptor protocol",
+        "metaclass"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_049",
+      "skill": "Python",
+      "topic": "C Extensions",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you write a C extension for Python to optimize a CPU-intensive function?",
+      "expected_concepts": [
+        "CPython API",
+        "PyObject",
+        "C extension",
+        "GIL",
+        "performance"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_050",
+      "skill": "Python",
+      "topic": "Memory Management",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does Python's garbage collector handle reference cycles?",
+      "expected_concepts": [
+        "reference counting",
+        "garbage collector",
+        "generations",
+        "gc module",
+        "weakref"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_051",
+      "skill": "Python",
+      "topic": "Testing",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement property-based testing in Python using hypothesis?",
+      "expected_concepts": [
+        "property-based testing",
+        "hypothesis",
+        "generators",
+        "shrinking",
+        "edge cases"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L3_052",
+      "skill": "Python",
+      "topic": "Performance Profiling",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you profile a Python application to identify performance bottlenecks?",
+      "expected_concepts": [
+        "cProfile",
+        "snakeviz",
+        "py-spy",
+        "flame graphs",
+        "memory profiler",
+        "line profiler"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_053",
+      "skill": "Python",
+      "topic": "Distributed Systems",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a distributed task queue in Python using Celery and Redis.",
+      "expected_concepts": [
+        "Celery",
+        "Redis",
+        "task queue",
+        "distributed workers",
+        "result backend",
+        "monitoring"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_054",
+      "skill": "Python",
+      "topic": "System Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you design a high-throughput data processing pipeline in Python using asyncio?",
+      "expected_concepts": [
+        "asyncio",
+        "pipeline",
+        "backpressure",
+        "batching",
+        "throughput",
+        "error handling"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_055",
+      "skill": "Python",
+      "topic": "Microservices",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement service discovery for Python microservices using Consul?",
+      "expected_concepts": [
+        "service discovery",
+        "Consul",
+        "health checks",
+        "DNS",
+        "load balancing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_056",
+      "skill": "Python",
+      "topic": "API Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a RESTful API with FastAPI including validation, authentication, and rate limiting.",
+      "expected_concepts": [
+        "FastAPI",
+        "Pydantic",
+        "OAuth2",
+        "JWT",
+        "rate limiting",
+        "OpenAPI"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_057",
+      "skill": "Python",
+      "topic": "Event Streaming",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement an event sourcing pattern in Python using Kafka?",
+      "expected_concepts": [
+        "Kafka",
+        "event sourcing",
+        "event store",
+        "consumer groups",
+        "exactly-once"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L4_058",
+      "skill": "Python",
+      "topic": "Caching Strategy",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a multi-level caching strategy for a Python web application using Redis and local cache.",
+      "expected_concepts": [
+        "Redis",
+        "local cache",
+        "cache invalidation",
+        "TTL",
+        "write-through",
+        "cache aside"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_059",
+      "skill": "Python",
+      "topic": "Advanced Concurrency",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Explain the GIL in Python and how to achieve true parallelism for CPU-bound tasks.",
+      "expected_concepts": [
+        "GIL",
+        "global interpreter lock",
+        "multiprocessing",
+        "threading",
+        "subinterpreters",
+        "nogil"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_060",
+      "skill": "Python",
+      "topic": "Advanced Asyncio",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you implement a custom event loop policy in asyncio for specialized scheduling?",
+      "expected_concepts": [
+        "event loop",
+        "policy",
+        "custom scheduler",
+        "task scheduling",
+        "priority queue"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_061",
+      "skill": "Python",
+      "topic": "Memory Optimization",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you optimize memory usage in a Python application processing large datasets?",
+      "expected_concepts": [
+        "generators",
+        "iterators",
+        "chunking",
+        "memory mapping",
+        "numpy",
+        "pandas",
+        "parquet"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_062",
+      "skill": "Python",
+      "topic": "Distributed Tracing",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement distributed tracing for a Python microservices architecture using OpenTelemetry.",
+      "expected_concepts": [
+        "OpenTelemetry",
+        "distributed tracing",
+        "spans",
+        "context propagation",
+        "Jaeger",
+        "Zipkin"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_063",
+      "skill": "Python",
+      "topic": "Security",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement a zero-trust authentication system for Python services using SPIFFE/SPIRE.",
+      "expected_concepts": [
+        "zero-trust",
+        "SPIFFE",
+        "SPIRE",
+        "mTLS",
+        "workload identity",
+        "certificate rotation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "PYTHON_L5_064",
+      "skill": "Python",
+      "topic": "Chaos Engineering",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Design a chaos engineering experiment for a Python-based distributed system.",
+      "expected_concepts": [
+        "chaos engineering",
+        "failure injection",
+        "latency injection",
+        "fault injection",
+        "steady state",
+        "hypothesis"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_065",
+      "skill": "JavaScript",
+      "topic": "JS Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between let, const, and var in JavaScript?",
+      "expected_concepts": [
+        "let",
+        "const",
+        "var",
+        "block scope",
+        "function scope",
+        "hoisting",
+        "temporal dead zone"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_066",
+      "skill": "JavaScript",
+      "topic": "Data Types",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the primitive types in JavaScript?",
+      "expected_concepts": [
+        "primitive types",
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "undefined",
+        "symbol",
+        "bigint"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_067",
+      "skill": "JavaScript",
+      "topic": "Functions",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between a function declaration and a function expression?",
+      "expected_concepts": [
+        "function declaration",
+        "function expression",
+        "hoisting",
+        "arrow function",
+        "IIFE"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_068",
+      "skill": "JavaScript",
+      "topic": "Objects",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you create an object in JavaScript? Explain object literal vs constructor.",
+      "expected_concepts": [
+        "object literal",
+        "constructor",
+        "Object.create",
+        "prototype",
+        "class syntax"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_069",
+      "skill": "JavaScript",
+      "topic": "Arrays",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between map, filter, and reduce in JavaScript arrays?",
+      "expected_concepts": [
+        "map",
+        "filter",
+        "reduce",
+        "higher-order functions",
+        "immutability",
+        "chaining"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_070",
+      "skill": "JavaScript",
+      "topic": "Promises",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is a Promise in JavaScript and how does it handle asynchronous operations?",
+      "expected_concepts": [
+        "Promise",
+        "pending",
+        "fulfilled",
+        "rejected",
+        "then",
+        "catch",
+        "finally"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_071",
+      "skill": "JavaScript",
+      "topic": "Async/Await",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How does async/await work in JavaScript? How does it relate to Promises?",
+      "expected_concepts": [
+        "async",
+        "await",
+        "syntax sugar",
+        "try-catch",
+        "error handling",
+        "sequential vs parallel"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L1_072",
+      "skill": "JavaScript",
+      "topic": "Modules",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between CommonJS and ES Modules in JavaScript?",
+      "expected_concepts": [
+        "CommonJS",
+        "ES Modules",
+        "require",
+        "import",
+        "export",
+        "dynamic import"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_073",
+      "skill": "JavaScript",
+      "topic": "Closures",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What is a closure in JavaScript? Provide a practical example.",
+      "expected_concepts": [
+        "closure",
+        "lexical scoping",
+        "function scope",
+        "private variables",
+        "factory functions"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_074",
+      "skill": "JavaScript",
+      "topic": "Event Loop",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Explain the JavaScript event loop and the difference between macro and micro tasks.",
+      "expected_concepts": [
+        "event loop",
+        "call stack",
+        "task queue",
+        "microtask queue",
+        "setTimeout",
+        "Promise",
+        "process.nextTick"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_075",
+      "skill": "JavaScript",
+      "topic": "Prototypes",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does prototypal inheritance work in JavaScript?",
+      "expected_concepts": [
+        "prototype",
+        "__proto__",
+        "Object.create",
+        "constructor",
+        "prototype chain",
+        "Object.getPrototypeOf"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_076",
+      "skill": "JavaScript",
+      "topic": "This Binding",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Explain the four rules of 'this' binding in JavaScript.",
+      "expected_concepts": [
+        "default binding",
+        "implicit binding",
+        "explicit binding",
+        "new binding",
+        "arrow functions",
+        "lexical this"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_077",
+      "skill": "JavaScript",
+      "topic": "Array Methods",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "When would you use reduce vs forEach vs map in JavaScript?",
+      "expected_concepts": [
+        "reduce",
+        "forEach",
+        "map",
+        "accumulator",
+        "side effects",
+        "transformation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L2_078",
+      "skill": "JavaScript",
+      "topic": "Error Handling",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you handle errors in asynchronous JavaScript code?",
+      "expected_concepts": [
+        "try-catch",
+        "Promise.catch",
+        "async/await try-catch",
+        "error boundaries",
+        "unhandled rejection"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_079",
+      "skill": "JavaScript",
+      "topic": "Advanced Closures",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "Implement a memoization function in JavaScript using closures.",
+      "expected_concepts": [
+        "memoization",
+        "closure",
+        "caching",
+        "pure functions",
+        "performance optimization"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_080",
+      "skill": "JavaScript",
+      "topic": "Async Patterns",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement a retry mechanism with exponential backoff for failed API calls?",
+      "expected_concepts": [
+        "retry",
+        "exponential backoff",
+        "Promise",
+        "async/await",
+        "jitter",
+        "max retries"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_081",
+      "skill": "JavaScript",
+      "topic": "Proxy",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does the Proxy object work in JavaScript? Implement a validation proxy.",
+      "expected_concepts": [
+        "Proxy",
+        "handler",
+        "traps",
+        "get",
+        "set",
+        "validation",
+        "reactivity"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_082",
+      "skill": "JavaScript",
+      "topic": "Web Workers",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you offload CPU-intensive work to a Web Worker in JavaScript?",
+      "expected_concepts": [
+        "Web Worker",
+        "postMessage",
+        "transferable objects",
+        "SharedArrayBuffer",
+        "offscreen canvas"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_083",
+      "skill": "JavaScript",
+      "topic": "Service Workers",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does a Service Worker enable offline functionality in a PWA?",
+      "expected_concepts": [
+        "Service Worker",
+        "cache",
+        "fetch event",
+        "install",
+        "activate",
+        "offline first",
+        "caching strategies"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L3_084",
+      "skill": "JavaScript",
+      "topic": "TypeScript",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does TypeScript's type system differ from JavaScript? Explain generics and conditional types.",
+      "expected_concepts": [
+        "TypeScript",
+        "static typing",
+        "generics",
+        "conditional types",
+        "mapped types",
+        "utility types"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_085",
+      "skill": "JavaScript",
+      "topic": "Frontend Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a state management architecture for a large React application using Redux Toolkit.",
+      "expected_concepts": [
+        "Redux Toolkit",
+        "slice",
+        "createAsyncThunk",
+        "RTK Query",
+        "normalization",
+        "selectors"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_086",
+      "skill": "JavaScript",
+      "topic": "System Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a real-time collaborative editing system using WebSockets and Operational Transform.",
+      "expected_concepts": [
+        "WebSocket",
+        "Operational Transform",
+        "CRDT",
+        "conflict resolution",
+        "real-time",
+        "presence"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_087",
+      "skill": "JavaScript",
+      "topic": "Micro-frontends",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement a micro-frontend architecture using Module Federation?",
+      "expected_concepts": [
+        "Module Federation",
+        "Webpack 5",
+        "remoteEntry",
+        "shared dependencies",
+        "versioning",
+        "independent deployment"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_088",
+      "skill": "JavaScript",
+      "topic": "Performance",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you optimize the bundle size and load time of a large React application?",
+      "expected_concepts": [
+        "code splitting",
+        "lazy loading",
+        "tree shaking",
+        "bundle analyzer",
+        "dynamic import",
+        "prefetch"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_089",
+      "skill": "JavaScript",
+      "topic": "Testing",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a comprehensive testing strategy for a React application using Jest and React Testing Library.",
+      "expected_concepts": [
+        "Jest",
+        "React Testing Library",
+        "unit tests",
+        "integration tests",
+        "E2E tests",
+        "Cypress",
+        "MSW"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L4_090",
+      "skill": "JavaScript",
+      "topic": "CI/CD",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a CI/CD pipeline for a monorepo JavaScript project using GitHub Actions.",
+      "expected_concepts": [
+        "GitHub Actions",
+        "monorepo",
+        "caching",
+        "matrix builds",
+        "artifact upload",
+        "deployment"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_091",
+      "skill": "JavaScript",
+      "topic": "Advanced Architecture",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Design a plugin architecture for a JavaScript application supporting dynamic loading and unloading.",
+      "expected_concepts": [
+        "plugin system",
+        "dynamic import",
+        "module federation",
+        "lifecycle hooks",
+        "dependency injection",
+        "sandboxing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_092",
+      "skill": "JavaScript",
+      "topic": "Compiler Design",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How does the V8 JavaScript engine optimize hot code paths? Explain TurboFan and Ignition.",
+      "expected_concepts": [
+        "V8",
+        "Ignition",
+        "TurboFan",
+        "JIT compilation",
+        "deoptimization",
+        "hidden classes",
+        "inline caching"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_093",
+      "skill": "JavaScript",
+      "topic": "Distributed Systems",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Design a conflict-free replicated data type (CRDT) for a collaborative JavaScript application.",
+      "expected_concepts": [
+        "CRDT",
+        "eventual consistency",
+        "commutative",
+        "associative",
+        "idempotent",
+        "state-based",
+        "operation-based"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_094",
+      "skill": "JavaScript",
+      "topic": "Security",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement a Content Security Policy (CSP) and Subresource Integrity (SRI) for a JavaScript application.",
+      "expected_concepts": [
+        "CSP",
+        "SRI",
+        "nonce",
+        "hash",
+        "trusted types",
+        "XSS prevention",
+        "clickjacking"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_095",
+      "skill": "JavaScript",
+      "topic": "Performance",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you implement a custom virtual DOM diffing algorithm for a lightweight UI library?",
+      "expected_concepts": [
+        "virtual DOM",
+        "diffing algorithm",
+        "reconciliation",
+        "key",
+        "fiber",
+        "work loop",
+        "priority lanes"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "JAVASCRIPT_L5_096",
+      "skill": "JavaScript",
+      "topic": "WebAssembly",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you integrate WebAssembly modules into a JavaScript application for performance-critical code?",
+      "expected_concepts": [
+        "WebAssembly",
+        "wasm",
+        "Emscripten",
+        "Rust",
+        "Go",
+        "AssemblyScript",
+        "memory",
+        "imports/exports"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_097",
+      "skill": "TypeScript",
+      "topic": "TS Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is TypeScript and how does it differ from JavaScript?",
+      "expected_concepts": [
+        "TypeScript",
+        "static typing",
+        "compilation",
+        "JavaScript superset",
+        "type inference"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_098",
+      "skill": "TypeScript",
+      "topic": "Types",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the basic types in TypeScript?",
+      "expected_concepts": [
+        "primitive types",
+        "any",
+        "unknown",
+        "never",
+        "void",
+        "null",
+        "undefined",
+        "tuple",
+        "enum"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_099",
+      "skill": "TypeScript",
+      "topic": "Interfaces",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between an interface and a type alias in TypeScript?",
+      "expected_concepts": [
+        "interface",
+        "type alias",
+        "declaration merging",
+        "extends",
+        "implements",
+        "intersection",
+        "union"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_100",
+      "skill": "TypeScript",
+      "topic": "Generics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are generics in TypeScript and how do you use them?",
+      "expected_concepts": [
+        "generics",
+        "type parameters",
+        "constraints",
+        "default types",
+        "generic functions",
+        "generic classes"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_101",
+      "skill": "TypeScript",
+      "topic": "Union/Intersection",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are union and intersection types in TypeScript?",
+      "expected_concepts": [
+        "union types",
+        "intersection types",
+        "discriminated unions",
+        "type narrowing",
+        "exhaustiveness checking"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_102",
+      "skill": "TypeScript",
+      "topic": "Type Guards",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are type guards in TypeScript and how do you create custom type guards?",
+      "expected_concepts": [
+        "type guard",
+        "typeof",
+        "instanceof",
+        "in operator",
+        "user-defined type guards",
+        "predicate"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_103",
+      "skill": "TypeScript",
+      "topic": "Utility Types",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "Explain the common utility types in TypeScript: Partial, Required, Pick, Omit, Record.",
+      "expected_concepts": [
+        "Partial",
+        "Required",
+        "Pick",
+        "Omit",
+        "Record",
+        "Exclude",
+        "Extract",
+        "NonNullable",
+        "ReturnType"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L1_104",
+      "skill": "TypeScript",
+      "topic": "Configuration",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the important compiler options in tsconfig.json?",
+      "expected_concepts": [
+        "strict",
+        "noImplicitAny",
+        "strictNullChecks",
+        "target",
+        "module",
+        "moduleResolution",
+        "esModuleInterop"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_105",
+      "skill": "TypeScript",
+      "topic": "Advanced Types",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are conditional types in TypeScript? Explain the 'infer' keyword.",
+      "expected_concepts": [
+        "conditional types",
+        "infer",
+        "distributive conditional types",
+        "type inference",
+        "template literal types"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_106",
+      "skill": "TypeScript",
+      "topic": "Mapped Types",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are mapped types in TypeScript? Explain keyof and in operators.",
+      "expected_concepts": [
+        "mapped types",
+        "keyof",
+        "in",
+        "readonly",
+        "optional",
+        "template literal types",
+        "mapped type modifiers"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_107",
+      "skill": "TypeScript",
+      "topic": "Declaration Merging",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does declaration merging work in TypeScript?",
+      "expected_concepts": [
+        "declaration merging",
+        "interface merging",
+        "namespace merging",
+        "module augmentation",
+        "global augmentation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_108",
+      "skill": "TypeScript",
+      "topic": "Module System",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does TypeScript's module system work with ES Modules and CommonJS?",
+      "expected_concepts": [
+        "ES Modules",
+        "CommonJS",
+        "import/export",
+        "require",
+        "namespace",
+        "triple-slash directives"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_109",
+      "skill": "TypeScript",
+      "topic": "Decorators",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do decorators work in TypeScript? Explain the difference between experimental and standard decorators.",
+      "expected_concepts": [
+        "decorators",
+        "experimental decorators",
+        "standard decorators",
+        "metadata",
+        "reflect-metadata",
+        "class decorators",
+        "property decorators"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L2_110",
+      "skill": "TypeScript",
+      "topic": "Type Inference",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does TypeScript's type inference work? Explain best practices for explicit vs implicit typing.",
+      "expected_concepts": [
+        "type inference",
+        "contextual typing",
+        "best common type",
+        "control flow analysis",
+        "narrowing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_111",
+      "skill": "TypeScript",
+      "topic": "Advanced Generics",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you implement a type-safe builder pattern using TypeScript generics?",
+      "expected_concepts": [
+        "builder pattern",
+        "generics",
+        "method chaining",
+        "fluent API",
+        "type safety",
+        "phantom types"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_112",
+      "skill": "TypeScript",
+      "topic": "Template Literal Types",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do template literal types work in TypeScript 4.1+? Provide practical examples.",
+      "expected_concepts": [
+        "template literal types",
+        "string manipulation",
+        "pattern matching",
+        "recursive types",
+        "inference"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_113",
+      "skill": "TypeScript",
+      "topic": "Recursive Types",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you define recursive types in TypeScript? Implement a type-safe JSON type.",
+      "expected_concepts": [
+        "recursive types",
+        "JSON type",
+        "self-referencing",
+        "type aliases",
+        "circular references"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_114",
+      "skill": "TypeScript",
+      "topic": "Type-Level Programming",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you implement a type-level factorial or fibonacci in TypeScript?",
+      "expected_concepts": [
+        "type-level computation",
+        "recursive types",
+        "conditional types",
+        "tuple manipulation",
+        "type operators"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_115",
+      "skill": "TypeScript",
+      "topic": "Module Federation",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you configure TypeScript for Module Federation in a micro-frontend architecture?",
+      "expected_concepts": [
+        "Module Federation",
+        "Webpack 5",
+        "shared dependencies",
+        "type declarations",
+        "remote types",
+        "exposes"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L3_116",
+      "skill": "TypeScript",
+      "topic": "Performance",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you optimize TypeScript compilation speed for large projects?",
+      "expected_concepts": [
+        "incremental compilation",
+        "project references",
+        "skipLibCheck",
+        "isolatedModules",
+        "build mode",
+        "watch mode"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_117",
+      "skill": "TypeScript",
+      "topic": "Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a type-safe plugin system for a TypeScript application.",
+      "expected_concepts": [
+        "plugin system",
+        "type-safe",
+        "dependency injection",
+        "interface segregation",
+        "factory pattern",
+        "module augmentation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_118",
+      "skill": "TypeScript",
+      "topic": "API Design",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you design a type-safe REST API client using TypeScript and fetch?",
+      "expected_concepts": [
+        "type-safe API",
+        "OpenAPI",
+        "code generation",
+        "type guards",
+        "response validation",
+        "Zod",
+        "io-ts"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_119",
+      "skill": "TypeScript",
+      "topic": "State Management",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a type-safe state management solution for a React application using Zustand or Redux Toolkit.",
+      "expected_concepts": [
+        "Zustand",
+        "Redux Toolkit",
+        "type-safe",
+        "selectors",
+        "middleware",
+        "devtools",
+        "persistence"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_120",
+      "skill": "TypeScript",
+      "topic": "Testing",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you write type-safe tests for TypeScript code using Jest and Testing Library?",
+      "expected_concepts": [
+        "Jest",
+        "Testing Library",
+        "type-safe testing",
+        "mock types",
+        "spy types",
+        "snapshot testing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_121",
+      "skill": "TypeScript",
+      "topic": "Migration",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you migrate a large JavaScript codebase to TypeScript incrementally?",
+      "expected_concepts": [
+        "incremental migration",
+        "allowJs",
+        "checkJs",
+        "strict mode",
+        "type declarations",
+        "definitelyTyped"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L4_122",
+      "skill": "TypeScript",
+      "topic": "Monorepo",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you configure TypeScript for a monorepo with shared packages?",
+      "expected_concepts": [
+        "monorepo",
+        "project references",
+        "composite",
+        "declarationMap",
+        "shared tsconfig",
+        "path aliases"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_123",
+      "skill": "TypeScript",
+      "topic": "Advanced Metaprogramming",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement a type-safe dependency injection container using TypeScript's type system.",
+      "expected_concepts": [
+        "dependency injection",
+        "container",
+        "inversion of control",
+        "type-safe",
+        "decorators",
+        "reflect-metadata",
+        "lifecycle"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_124",
+      "skill": "TypeScript",
+      "topic": "Compiler API",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do you use the TypeScript Compiler API to build custom linting rules?",
+      "expected_concepts": [
+        "Compiler API",
+        "AST",
+        "SourceFile",
+        "Transformer",
+        "Diagnostic",
+        "LanguageService",
+        "Program"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_125",
+      "skill": "TypeScript",
+      "topic": "Advanced Patterns",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement a type-safe event emitter with discriminated union events in TypeScript.",
+      "expected_concepts": [
+        "event emitter",
+        "discriminated unions",
+        "type-safe",
+        "listener",
+        "once",
+        "off",
+        "strict event types"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_126",
+      "skill": "TypeScript",
+      "topic": "Library Design",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do you design a TypeScript library with excellent developer experience and type safety?",
+      "expected_concepts": [
+        "library design",
+        "public API",
+        "internal types",
+        "declaration files",
+        "package exports",
+        "side effects",
+        "peer dependencies"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_127",
+      "skill": "TypeScript",
+      "topic": "Type System Limits",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "What are the limitations of TypeScript's type system? When do you need runtime validation?",
+      "expected_concepts": [
+        "type system limits",
+        "soundness",
+        "unsoundness",
+        "any",
+        "type assertions",
+        "runtime validation",
+        "Zod",
+        "io-ts"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "TYPESCRIPT_L5_128",
+      "skill": "TypeScript",
+      "topic": "Future TS",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "What are the upcoming features in TypeScript 5.x and beyond that will impact library authors?",
+      "expected_concepts": [
+        "TypeScript 5.x",
+        "decorators",
+        "const type parameters",
+        "import attributes",
+        "module detection",
+        "isolatedDeclarations"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_129",
+      "skill": "SQL",
+      "topic": "SQL Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between INNER JOIN and LEFT JOIN in SQL?",
+      "expected_concepts": [
+        "INNER JOIN",
+        "LEFT JOIN",
+        "matching rows",
+        "NULL values",
+        "Venn diagram"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_130",
+      "skill": "SQL",
+      "topic": "Data Types",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the common numeric data types in SQL?",
+      "expected_concepts": [
+        "INTEGER",
+        "BIGINT",
+        "DECIMAL",
+        "NUMERIC",
+        "FLOAT",
+        "REAL",
+        "precision",
+        "scale"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_131",
+      "skill": "SQL",
+      "topic": "Filtering",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between WHERE and HAVING clauses?",
+      "expected_concepts": [
+        "WHERE",
+        "HAVING",
+        "row filtering",
+        "group filtering",
+        "aggregate functions"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_132",
+      "skill": "SQL",
+      "topic": "Aggregation",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the common aggregate functions in SQL?",
+      "expected_concepts": [
+        "COUNT",
+        "SUM",
+        "AVG",
+        "MIN",
+        "MAX",
+        "GROUP BY",
+        "DISTINCT"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_133",
+      "skill": "SQL",
+      "topic": "Subqueries",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is a subquery in SQL and when would you use one?",
+      "expected_concepts": [
+        "subquery",
+        "nested query",
+        "correlated subquery",
+        "EXISTS",
+        "IN",
+        "scalar subquery"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_134",
+      "skill": "SQL",
+      "topic": "Constraints",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are the common constraints in SQL?",
+      "expected_concepts": [
+        "PRIMARY KEY",
+        "FOREIGN KEY",
+        "UNIQUE",
+        "NOT NULL",
+        "CHECK",
+        "DEFAULT"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_135",
+      "skill": "SQL",
+      "topic": "Indexes",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is an index in SQL and how does it improve query performance?",
+      "expected_concepts": [
+        "index",
+        "B-tree",
+        "clustered",
+        "non-clustered",
+        "covering index",
+        "query optimizer"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L1_136",
+      "skill": "SQL",
+      "topic": "Transactions",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is a transaction in SQL and what are ACID properties?",
+      "expected_concepts": [
+        "transaction",
+        "ACID",
+        "atomicity",
+        "consistency",
+        "isolation",
+        "durability"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_137",
+      "skill": "SQL",
+      "topic": "Joins",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Explain the difference between CROSS JOIN and FULL OUTER JOIN.",
+      "expected_concepts": [
+        "CROSS JOIN",
+        "FULL OUTER JOIN",
+        "Cartesian product",
+        "matching rows",
+        "NULL padding"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_138",
+      "skill": "SQL",
+      "topic": "Window Functions",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are window functions in SQL? Explain ROW_NUMBER, RANK, and DENSE_RANK.",
+      "expected_concepts": [
+        "window functions",
+        "OVER clause",
+        "PARTITION BY",
+        "ORDER BY",
+        "ROW_NUMBER",
+        "RANK",
+        "DENSE_RANK",
+        "LAG",
+        "LEAD"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_139",
+      "skill": "SQL",
+      "topic": "CTEs",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What is a Common Table Expression (CTE) and when would you use it?",
+      "expected_concepts": [
+        "CTE",
+        "WITH clause",
+        "recursive CTE",
+        "readability",
+        "modularity",
+        "recursion"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_140",
+      "skill": "SQL",
+      "topic": "Normalization",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "Explain the first three normal forms (1NF, 2NF, 3NF) in database design.",
+      "expected_concepts": [
+        "1NF",
+        "2NF",
+        "3NF",
+        "functional dependency",
+        "partial dependency",
+        "transitive dependency",
+        "anomalies"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_141",
+      "skill": "SQL",
+      "topic": "Query Optimization",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How would you analyze and optimize a slow SQL query?",
+      "expected_concepts": [
+        "EXPLAIN",
+        "execution plan",
+        "index usage",
+        "statistics",
+        "query rewrite",
+        "parameter sniffing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L2_142",
+      "skill": "SQL",
+      "topic": "Locking",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are the different isolation levels in SQL and how do they prevent concurrency issues?",
+      "expected_concepts": [
+        "READ UNCOMMITTED",
+        "READ COMMITTED",
+        "REPEATABLE READ",
+        "SERIALIZABLE",
+        "dirty read",
+        "non-repeatable read",
+        "phantom read"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_143",
+      "skill": "SQL",
+      "topic": "Advanced Window Functions",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you use window functions to calculate running totals and moving averages?",
+      "expected_concepts": [
+        "window frame",
+        "ROWS BETWEEN",
+        "RANGE BETWEEN",
+        "UNBOUNDED PRECEDING",
+        "CURRENT ROW",
+        "running total",
+        "moving average"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_144",
+      "skill": "SQL",
+      "topic": "Recursive Queries",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you write a recursive CTE to traverse a hierarchical data structure?",
+      "expected_concepts": [
+        "recursive CTE",
+        "anchor member",
+        "recursive member",
+        "hierarchy",
+        "org chart",
+        "bill of materials",
+        "max recursion"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_145",
+      "skill": "SQL",
+      "topic": "Pivot/Unpivot",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you pivot and unpivot data in SQL?",
+      "expected_concepts": [
+        "PIVOT",
+        "UNPIVOT",
+        "CASE expression",
+        "dynamic SQL",
+        "column to row",
+        "row to column"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_146",
+      "skill": "SQL",
+      "topic": "JSON Support",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you query and manipulate JSON data in PostgreSQL/MySQL?",
+      "expected_concepts": [
+        "JSON",
+        "JSONB",
+        "->",
+        "->>",
+        "jsonb_extract",
+        "jsonb_set",
+        "jsonb_array_elements",
+        "indexing JSON"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_147",
+      "skill": "SQL",
+      "topic": "Full-Text Search",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you implement full-text search in PostgreSQL?",
+      "expected_concepts": [
+        "tsvector",
+        "tsquery",
+        "GIN index",
+        "to_tsvector",
+        "to_tsquery",
+        "ranking",
+        "highlighting"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L3_148",
+      "skill": "SQL",
+      "topic": "Partitioning",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does table partitioning work in PostgreSQL? What are the benefits?",
+      "expected_concepts": [
+        "partitioning",
+        "range partition",
+        "list partition",
+        "hash partition",
+        "partition pruning",
+        "maintenance",
+        "performance"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_149",
+      "skill": "SQL",
+      "topic": "Distributed SQL",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How does distributed SQL (e.g., CockroachDB, Spanner) achieve consistency and availability?",
+      "expected_concepts": [
+        "distributed SQL",
+        "consensus",
+        "Raft",
+        "Paxos",
+        "strong consistency",
+        "horizontal scaling",
+        "geo-distribution"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_150",
+      "skill": "SQL",
+      "topic": "NewSQL",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "What is NewSQL and how does it differ from traditional SQL and NoSQL?",
+      "expected_concepts": [
+        "NewSQL",
+        "horizontal scaling",
+        "strong consistency",
+        "distributed transactions",
+        "Google Spanner",
+        "CockroachDB",
+        "YugabyteDB"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_151",
+      "skill": "SQL",
+      "topic": "Time-Series",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you design a database schema for time-series data in SQL?",
+      "expected_concepts": [
+        "time-series",
+        "hypertables",
+        "continuous aggregates",
+        "compression",
+        "retention policies",
+        "TimescaleDB",
+        "InfluxDB"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_152",
+      "skill": "SQL",
+      "topic": "Graph Queries",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you model and query graph data in SQL?",
+      "expected_concepts": [
+        "graph",
+        "adjacency list",
+        "nested sets",
+        "closure table",
+        "recursive CTE",
+        "shortest path",
+        "PageRank"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_153",
+      "skill": "SQL",
+      "topic": "Audit Logging",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement an audit logging system using SQL triggers?",
+      "expected_concepts": [
+        "triggers",
+        "audit log",
+        "FOR EACH ROW",
+        "OLD/NEW",
+        "transaction context",
+        "immutable logs",
+        "compliance"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L4_154",
+      "skill": "SQL",
+      "topic": "Multi-tenancy",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement multi-tenancy in a SQL database?",
+      "expected_concepts": [
+        "multi-tenancy",
+        "shared schema",
+        "separate schema",
+        "separate database",
+        "row-level security",
+        "discriminator column",
+        "RLS"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_155",
+      "skill": "SQL",
+      "topic": "Advanced Optimization",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you optimize a complex SQL query with multiple joins and subqueries for a high-throughput system?",
+      "expected_concepts": [
+        "join order",
+        "hash join",
+        "merge join",
+        "nested loop",
+        "statistics",
+        "histograms",
+        "adaptive query processing",
+        "plan forcing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_156",
+      "skill": "SQL",
+      "topic": "Consistency Models",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Compare and contrast linearizability, sequential consistency, and eventual consistency in distributed databases.",
+      "expected_concepts": [
+        "linearizability",
+        "sequential consistency",
+        "eventual consistency",
+        "causal consistency",
+        "read your writes",
+        "monotonic reads"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_157",
+      "skill": "SQL",
+      "topic": "Query Planning",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How does a query optimizer work? Explain cost-based optimization vs rule-based optimization.",
+      "expected_concepts": [
+        "query optimizer",
+        "cost-based",
+        "rule-based",
+        "statistics",
+        "cardinality estimation",
+        "join enumeration",
+        "memo structure",
+        "Cascades framework"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_158",
+      "skill": "SQL",
+      "topic": "Storage Engines",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Compare and contrast the storage architectures of PostgreSQL, MySQL, and SQL Server.",
+      "expected_concepts": [
+        "storage engine",
+        "B-tree",
+        "LSM-tree",
+        "heap",
+        "clustered index",
+        "MVCC",
+        "WAL",
+        "checkpoint",
+        "vacuum"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_159",
+      "skill": "SQL",
+      "topic": "Distributed Transactions",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do distributed transactions work in NewSQL databases? Compare 2PC, Paxos, and Raft.",
+      "expected_concepts": [
+        "distributed transactions",
+        "2PC",
+        "Paxos",
+        "Raft",
+        "consensus",
+        "linearizability",
+        "availability",
+        "CAP theorem"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SQL_L5_160",
+      "skill": "SQL",
+      "topic": "Database Internals",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How does a database execute a query from parsing to result delivery?",
+      "expected_concepts": [
+        "parser",
+        "analyzer",
+        "optimizer",
+        "planner",
+        "executor",
+        "storage engine",
+        "buffer pool",
+        "lock manager",
+        "log manager"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_161",
+      "skill": "Spring Boot",
+      "topic": "Spring Boot Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is Spring Boot and how does it differ from the Spring Framework?",
+      "expected_concepts": [
+        "Spring Boot",
+        "auto-configuration",
+        "starter dependencies",
+        "embedded server",
+        "Spring Framework"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_162",
+      "skill": "Spring Boot",
+      "topic": "Auto-configuration",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How does Spring Boot's auto-configuration work?",
+      "expected_concepts": [
+        "@EnableAutoConfiguration",
+        "spring.factories",
+        "conditional annotations",
+        "starter POMs"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_163",
+      "skill": "Spring Boot",
+      "topic": "Application Properties",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you configure a Spring Boot application using application.properties or application.yml?",
+      "expected_concepts": [
+        "application.properties",
+        "application.yml",
+        "profile-specific",
+        "environment variables",
+        "command line args"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_164",
+      "skill": "Spring Boot",
+      "topic": "Dependency Injection",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "Explain the difference between @Autowired, @Inject, and @Resource in Spring.",
+      "expected_concepts": [
+        "@Autowired",
+        "@Inject",
+        "@Resource",
+        "qualifier",
+        "primary",
+        "constructor injection"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_165",
+      "skill": "Spring Boot",
+      "topic": "REST Controllers",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you create a REST API in Spring Boot?",
+      "expected_concepts": [
+        "@RestController",
+        "@RequestMapping",
+        "@GetMapping",
+        "@PostMapping",
+        "RequestBody",
+        "ResponseEntity"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_166",
+      "skill": "Spring Boot",
+      "topic": "Data Access",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you configure a data source in Spring Boot?",
+      "expected_concepts": [
+        "DataSource",
+        "JdbcTemplate",
+        "HikariCP",
+        "connection pool",
+        "application.properties"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_167",
+      "skill": "Spring Boot",
+      "topic": "Testing",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you write unit tests for a Spring Boot application?",
+      "expected_concepts": [
+        "@SpringBootTest",
+        "@MockBean",
+        "MockMvc",
+        "TestRestTemplate",
+        "JUnit 5",
+        "AssertJ"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L1_168",
+      "skill": "Spring Boot",
+      "topic": "Actuator",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is Spring Boot Actuator and what endpoints does it provide?",
+      "expected_concepts": [
+        "Actuator",
+        "health",
+        "metrics",
+        "info",
+        "env",
+        "beans",
+        "mappings",
+        "security"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_169",
+      "skill": "Spring Boot",
+      "topic": "Spring Data JPA",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does Spring Data JPA simplify data access?",
+      "expected_concepts": [
+        "JpaRepository",
+        "query methods",
+        "@Query",
+        "pagination",
+        "sorting",
+        "specifications",
+        "auditing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_170",
+      "skill": "Spring Boot",
+      "topic": "Transaction Management",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does @Transactional work in Spring? Explain propagation and isolation.",
+      "expected_concepts": [
+        "@Transactional",
+        "propagation",
+        "isolation",
+        "rollback",
+        "read-only",
+        "timeout"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_171",
+      "skill": "Spring Boot",
+      "topic": "Security",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you secure a Spring Boot application with Spring Security?",
+      "expected_concepts": [
+        "Spring Security",
+        "filter chain",
+        "authentication",
+        "authorization",
+        "JWT",
+        "OAuth2",
+        "method security"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_172",
+      "skill": "Spring Boot",
+      "topic": "Caching",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you implement caching in Spring Boot?",
+      "expected_concepts": [
+        "@Cacheable",
+        "@CachePut",
+        "@CacheEvict",
+        "CacheManager",
+        "Redis",
+        "Caffeine",
+        "cache abstraction"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_173",
+      "skill": "Spring Boot",
+      "topic": "Async Processing",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you implement asynchronous processing in Spring Boot?",
+      "expected_concepts": [
+        "@Async",
+        "CompletableFuture",
+        "Executor",
+        "thread pool",
+        "task executor",
+        "scheduler"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L2_174",
+      "skill": "Spring Boot",
+      "topic": "Validation",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you implement validation in Spring Boot?",
+      "expected_concepts": [
+        "@Valid",
+        "@Validated",
+        "Bean Validation",
+        "Hibernate Validator",
+        "custom constraints",
+        "method validation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_175",
+      "skill": "Spring Boot",
+      "topic": "Microservices",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you build microservices with Spring Boot and Spring Cloud?",
+      "expected_concepts": [
+        "Spring Cloud",
+        "service discovery",
+        "config server",
+        "API gateway",
+        "circuit breaker",
+        "distributed tracing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_176",
+      "skill": "Spring Boot",
+      "topic": "Event-Driven",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you implement event-driven architecture in Spring Boot?",
+      "expected_concepts": [
+        "ApplicationEvent",
+        "EventListener",
+        "@EventListener",
+        "ApplicationEventPublisher",
+        "Spring Cloud Stream",
+        "Kafka"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_177",
+      "skill": "Spring Boot",
+      "topic": "Database Migration",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you manage database migrations in Spring Boot?",
+      "expected_concepts": [
+        "Flyway",
+        "Liquibase",
+        "versioned migrations",
+        "repeatable migrations",
+        "callbacks",
+        "baseline"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_178",
+      "skill": "Spring Boot",
+      "topic": "Reactive",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you build reactive applications with Spring WebFlux?",
+      "expected_concepts": [
+        "WebFlux",
+        "Mono",
+        "Flux",
+        "reactive streams",
+        "backpressure",
+        "RouterFunction",
+        "HandlerFunction"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_179",
+      "skill": "Spring Boot",
+      "topic": "Observability",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you implement observability in Spring Boot applications?",
+      "expected_concepts": [
+        "Micrometer",
+        "Prometheus",
+        "Grafana",
+        "distributed tracing",
+        "OpenTelemetry",
+        "Zipkin",
+        "logs",
+        "metrics",
+        "traces"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L3_180",
+      "skill": "Spring Boot",
+      "topic": "Performance",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How do you optimize the startup time and memory usage of a Spring Boot application?",
+      "expected_concepts": [
+        "GraalVM",
+        "native image",
+        "AOT compilation",
+        "lazy initialization",
+        "class data sharing",
+        "jlink",
+        "module system"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_181",
+      "skill": "Spring Boot",
+      "topic": "Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a resilient microservices architecture using Spring Cloud.",
+      "expected_concepts": [
+        "circuit breaker",
+        "retry",
+        "timeout",
+        "bulkhead",
+        "fallback",
+        "Resilience4j",
+        "Sentinel",
+        "service mesh"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_182",
+      "skill": "Spring Boot",
+      "topic": "Event Streaming",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you implement event sourcing with Spring Boot and Kafka?",
+      "expected_concepts": [
+        "event sourcing",
+        "CQRS",
+        "event store",
+        "Kafka",
+        "Spring Cloud Stream",
+        "aggregate",
+        "event handler",
+        "snapshot"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_183",
+      "skill": "Spring Boot",
+      "topic": "Security Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a zero-trust security architecture for Spring Boot microservices.",
+      "expected_concepts": [
+        "zero-trust",
+        "mTLS",
+        "SPIFFE",
+        "SPIRE",
+        "service mesh",
+        "Istio",
+        "certificate rotation",
+        "identity"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_184",
+      "skill": "Spring Boot",
+      "topic": "Performance",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you optimize a Spring Boot application for high throughput and low latency?",
+      "expected_concepts": [
+        "connection pooling",
+        "thread pools",
+        "async processing",
+        "caching",
+        "profiling",
+        "JFR",
+        "GC tuning",
+        "JIT compilation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_185",
+      "skill": "Spring Boot",
+      "topic": "Database Sharding",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement database sharding in a Spring Boot application?",
+      "expected_concepts": [
+        "sharding",
+        "sharding key",
+        "ShardingSphere",
+        "read/write splitting",
+        "distributed transactions",
+        "consistent hashing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L4_186",
+      "skill": "Spring Boot",
+      "topic": "Cloud Native",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you deploy Spring Boot applications to Kubernetes?",
+      "expected_concepts": [
+        "Docker",
+        "Kubernetes",
+        "Helm",
+        "Kustomize",
+        "ConfigMap",
+        "Secret",
+        "Ingress",
+        "service",
+        "deployment",
+        "HPA"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_187",
+      "skill": "Spring Boot",
+      "topic": "Advanced Patterns",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement the Saga pattern for distributed transactions in Spring Boot.",
+      "expected_concepts": [
+        "Saga",
+        "choreography",
+        "orchestration",
+        "compensating transactions",
+        "event-driven",
+        "state machine",
+        "idempotency"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_188",
+      "skill": "Spring Boot",
+      "topic": "Advanced Reactive",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do you handle backpressure in Spring WebFlux?",
+      "expected_concepts": [
+        "backpressure",
+        "onBackpressureBuffer",
+        "onBackpressureDrop",
+        "onBackpressureLatest",
+        "reactive streams",
+        "request(n)"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_189",
+      "skill": "Spring Boot",
+      "topic": "Advanced Security",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement OAuth2 resource server with JWT validation in Spring Boot.",
+      "expected_concepts": [
+        "OAuth2",
+        "JWT",
+        "JWK Set",
+        "token validation",
+        "scopes",
+        "authorities",
+        "introspection",
+        "revocation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_190",
+      "skill": "Spring Boot",
+      "topic": "Advanced Observability",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement custom metrics and distributed tracing for a Spring Boot application.",
+      "expected_concepts": [
+        "Micrometer",
+        "MeterRegistry",
+        "Timer",
+        "Counter",
+        "Gauge",
+        "DistributionSummary",
+        "OpenTelemetry",
+        "Span",
+        "TraceContext"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_191",
+      "skill": "Spring Boot",
+      "topic": "Advanced Performance",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you implement a custom JVM agent for profiling a Spring Boot application?",
+      "expected_concepts": [
+        "JVM agent",
+        "JVMTI",
+        "Byte Buddy",
+        "instrumentation",
+        "class redefinition",
+        "method entry/exit",
+        "allocation tracking"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "SPRINGBOOT_L5_192",
+      "skill": "Spring Boot",
+      "topic": "Chaos Engineering",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How would you implement chaos engineering for a Spring Boot microservices platform?",
+      "expected_concepts": [
+        "chaos engineering",
+        "failure injection",
+        "latency injection",
+        "fault injection",
+        "Litmus",
+        "Chaos Mesh",
+        "steady state",
+        "hypothesis",
+        "blast radius"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_193",
+      "skill": "React",
+      "topic": "React Basics",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is React and how does it differ from other frontend frameworks?",
+      "expected_concepts": [
+        "React",
+        "virtual DOM",
+        "components",
+        "JSX",
+        "declarative",
+        "component-based"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_194",
+      "skill": "React",
+      "topic": "Components",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between functional and class components in React?",
+      "expected_concepts": [
+        "functional component",
+        "class component",
+        "hooks",
+        "lifecycle methods",
+        "this binding"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_195",
+      "skill": "React",
+      "topic": "JSX",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is JSX and how does it work?",
+      "expected_concepts": [
+        "JSX",
+        "syntax extension",
+        "babel",
+        "React.createElement",
+        "expression interpolation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_196",
+      "skill": "React",
+      "topic": "Props",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What are props in React and how do you pass data between components?",
+      "expected_concepts": [
+        "props",
+        "prop drilling",
+        "defaultProps",
+        "propTypes",
+        "children",
+        "destructuring"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_197",
+      "skill": "React",
+      "topic": "State",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the difference between useState and useReducer hooks?",
+      "expected_concepts": [
+        "useState",
+        "useReducer",
+        "state management",
+        "complex state",
+        "dispatch",
+        "lazy initialization"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_198",
+      "skill": "React",
+      "topic": "Effects",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "What is the useEffect hook and how does it handle side effects?",
+      "expected_concepts": [
+        "useEffect",
+        "side effects",
+        "cleanup function",
+        "dependency array",
+        "mount",
+        "unmount",
+        "update"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_199",
+      "skill": "React",
+      "topic": "Lists",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you render lists in React and why are keys important?",
+      "expected_concepts": [
+        "map",
+        "keys",
+        "reconciliation",
+        "identity",
+        "performance",
+        "index as key anti-pattern"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L1_200",
+      "skill": "React",
+      "topic": "Events",
+      "difficulty_level": 1,
+      "question_type": "Conceptual",
+      "question": "How do you handle events in React?",
+      "expected_concepts": [
+        "synthetic events",
+        "event pooling",
+        "onClick",
+        "onChange",
+        "preventDefault",
+        "stopPropagation",
+        "event handlers"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 50,
+        "conceptual_understanding": 50
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_201",
+      "skill": "React",
+      "topic": "Hooks",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What are the rules of hooks in React?",
+      "expected_concepts": [
+        "rules of hooks",
+        "top level",
+        "no loops",
+        "no conditions",
+        "no nested functions",
+        "custom hooks"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_202",
+      "skill": "React",
+      "topic": "Context",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How does React Context API work and when should you use it?",
+      "expected_concepts": [
+        "Context",
+        "Provider",
+        "useContext",
+        "prop drilling",
+        "global state",
+        "re-renders",
+        "memoization"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_203",
+      "skill": "React",
+      "topic": "Refs",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "What is useRef and how does it differ from useState?",
+      "expected_concepts": [
+        "useRef",
+        "mutable ref",
+        "DOM access",
+        "persistent value",
+        "no re-render",
+        "current property"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_204",
+      "skill": "React",
+      "topic": "Performance",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you optimize React component performance?",
+      "expected_concepts": [
+        "React.memo",
+        "useMemo",
+        "useCallback",
+        "useTransition",
+        "useDeferredValue",
+        "profiling",
+        "why-did-you-render"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_205",
+      "skill": "React",
+      "topic": "Forms",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you handle forms in React? Compare controlled vs uncontrolled components.",
+      "expected_concepts": [
+        "controlled",
+        "uncontrolled",
+        "onChange",
+        "onSubmit",
+        "validation",
+        "React Hook Form",
+        "Formik"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L2_206",
+      "skill": "React",
+      "topic": "Testing",
+      "difficulty_level": 2,
+      "question_type": "Scenario-Based",
+      "question": "How do you test React components using React Testing Library?",
+      "expected_concepts": [
+        "RTL",
+        "render",
+        "screen",
+        "fireEvent",
+        "userEvent",
+        "queries",
+        "async",
+        "jest"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "practical_reasoning": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_207",
+      "skill": "React",
+      "topic": "Advanced Hooks",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement a custom hook for data fetching with caching and deduplication?",
+      "expected_concepts": [
+        "custom hook",
+        "useEffect",
+        "useState",
+        "useRef",
+        "AbortController",
+        "cache",
+        "deduplication",
+        "stale-while-revalidate"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_208",
+      "skill": "React",
+      "topic": "State Management",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How would you implement global state management using Zustand?",
+      "expected_concepts": [
+        "Zustand",
+        "create",
+        "selector",
+        "middleware",
+        "persistence",
+        "devtools",
+        "transient updates"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_209",
+      "skill": "React",
+      "topic": "Server State",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does React Query (TanStack Query) manage server state?",
+      "expected_concepts": [
+        "React Query",
+        "useQuery",
+        "useMutation",
+        "queryClient",
+        "caching",
+        "invalidations",
+        "optimistic updates",
+        "pagination"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_210",
+      "skill": "React",
+      "topic": "Routing",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does React Router v6 handle routing and data loading?",
+      "expected_concepts": [
+        "React Router",
+        "createBrowserRouter",
+        "loader",
+        "action",
+        "Outlet",
+        "nested routes",
+        "lazy loading",
+        "errorElement"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_211",
+      "skill": "React",
+      "topic": "Suspense",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "How does React Suspense work for code splitting and data fetching?",
+      "expected_concepts": [
+        "Suspense",
+        "lazy",
+        "Suspense boundary",
+        "fallback",
+        "useTransition",
+        "useDeferredValue",
+        "startTransition"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L3_212",
+      "skill": "React",
+      "topic": "Server Components",
+      "difficulty_level": 3,
+      "question_type": "Implementation",
+      "question": "What are React Server Components and how do they differ from client components?",
+      "expected_concepts": [
+        "RSC",
+        "server components",
+        "client components",
+        "use client",
+        "use server",
+        "streaming",
+        "hydration",
+        "Next.js"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 40,
+        "implementation_details": 30,
+        "conceptual_understanding": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_213",
+      "skill": "React",
+      "topic": "Architecture",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "Design a scalable React application architecture for a large team.",
+      "expected_concepts": [
+        "monorepo",
+        "feature folders",
+        "shared components",
+        "design system",
+        "storybook",
+        "module federation",
+        "code ownership"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_214",
+      "skill": "React",
+      "topic": "Performance",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you optimize a React application for Core Web Vitals?",
+      "expected_concepts": [
+        "LCP",
+        "FID",
+        "CLS",
+        "lazy loading",
+        "image optimization",
+        "font optimization",
+        "critical CSS",
+        "preloading"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_215",
+      "skill": "React",
+      "topic": "Accessibility",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you ensure React applications are accessible?",
+      "expected_concepts": [
+        "WCAG",
+        "ARIA",
+        "semantic HTML",
+        "focus management",
+        "keyboard navigation",
+        "screen readers",
+        "color contrast",
+        "eslint-plugin-jsx-a11y"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_216",
+      "skill": "React",
+      "topic": "Internationalization",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you implement internationalization (i18n) in a React application?",
+      "expected_concepts": [
+        "i18n",
+        "react-i18next",
+        "translation files",
+        "language detection",
+        "interpolation",
+        "pluralization",
+        "RTL"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_217",
+      "skill": "React",
+      "topic": "Micro-frontends",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How would you implement a micro-frontend architecture using Module Federation?",
+      "expected_concepts": [
+        "Module Federation",
+        "Webpack 5",
+        "remoteEntry",
+        "shared dependencies",
+        "versioning",
+        "independent deployment",
+        "runtime integration"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L4_218",
+      "skill": "React",
+      "topic": "Design Systems",
+      "difficulty_level": 4,
+      "question_type": "Architecture",
+      "question": "How do you build and maintain a design system in React?",
+      "expected_concepts": [
+        "design system",
+        "Storybook",
+        "component library",
+        "tokens",
+        "theming",
+        "versioning",
+        "documentation",
+        "testing",
+        "CI/CD"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "architectural_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_219",
+      "skill": "React",
+      "topic": "Advanced Architecture",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Design a plugin architecture for a React application supporting dynamic loading and unloading.",
+      "expected_concepts": [
+        "plugin system",
+        "dynamic import",
+        "module federation",
+        "lifecycle hooks",
+        "dependency injection",
+        "sandboxing"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_220",
+      "skill": "React",
+      "topic": "Compiler",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How does the React compiler (React Forget) optimize components automatically?",
+      "expected_concepts": [
+        "React Forget",
+        "compiler",
+        "auto-memoization",
+        "useMemo",
+        "useCallback",
+        "compiler optimization",
+        "invalidation"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_221",
+      "skill": "React",
+      "topic": "Concurrent Features",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do concurrent features in React 18 improve user experience?",
+      "expected_concepts": [
+        "concurrent rendering",
+        "useTransition",
+        "useDeferredValue",
+        "Suspense",
+        "startTransition",
+        "useId",
+        "useSyncExternalStore"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_222",
+      "skill": "React",
+      "topic": "Advanced Patterns",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "Implement a headless UI component library with compound components and render props.",
+      "expected_concepts": [
+        "compound components",
+        "render props",
+        "headless UI",
+        "state reducers",
+        "controlled/uncontrolled",
+        "TypeScript",
+        "accessibility"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_223",
+      "skill": "React",
+      "topic": "Advanced Testing",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "How do you implement visual regression testing for a React component library?",
+      "expected_concepts": [
+        "visual regression",
+        "Chromatic",
+        "Storybook",
+        "Percy",
+        "Playwright",
+        "snapshot testing",
+        "baseline",
+        "diff"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    },
+    {
+      "question_id": "REACT_L5_224",
+      "skill": "React",
+      "topic": "Future React",
+      "difficulty_level": 5,
+      "question_type": "Advanced Depth",
+      "question": "What are the upcoming features in React 19 and beyond that will impact application architecture?",
+      "expected_concepts": [
+        "React 19",
+        "use",
+        "useOptimistic",
+        "useActionState",
+        "form actions",
+        "server components",
+        "asset loading",
+        "metadata"
+      ],
+      "evaluation_rubric": {
+        "technical_accuracy": 30,
+        "deep_reasoning": 40,
+        "tradeoff_analysis": 30
+      },
+      "is_active": true,
+      "source": "seed",
+      "author": "IntervAI Team"
+    }
+  ]
+}

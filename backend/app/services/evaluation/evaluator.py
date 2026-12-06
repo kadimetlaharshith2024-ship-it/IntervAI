@@ -222,7 +222,7 @@ class AnswerEvaluatorService:
                     logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
 
                 try:
-                    from app.services.adaptive_selection_service import adaptive_selection_service, background_refill_backup_pool
+                    from app.services.adaptive_selection_service import adaptive_selection_service
                     sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
                     if sess and sess.status == "IN_PROGRESS":
                         adaptive_selection_service.schedule_prefetch_after_evaluation(
@@ -230,8 +230,6 @@ class AnswerEvaluatorService:
                             background_tasks=background_tasks,
                             db=db
                         )
-                        if background_tasks is not None:
-                            background_tasks.add_task(background_refill_backup_pool, sess.id)
                 except Exception as pf_e:
                     logger.warning(f"Failed to trigger prefetch after evaluation for session {answer.session_id}: {pf_e}")
 
@@ -484,7 +482,7 @@ class AnswerEvaluatorService:
                 logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
 
             try:
-                from app.services.adaptive_selection_service import adaptive_selection_service, background_refill_backup_pool
+                from app.services.adaptive_selection_service import adaptive_selection_service
                 sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
                 if sess and sess.status == "IN_PROGRESS":
                     adaptive_selection_service.schedule_prefetch_after_evaluation(
@@ -492,8 +490,6 @@ class AnswerEvaluatorService:
                         background_tasks=background_tasks,
                         db=db
                     )
-                    if background_tasks is not None:
-                        background_tasks.add_task(background_refill_backup_pool, sess.id)
             except Exception as pf_e:
                 logger.warning(f"Failed to trigger prefetch after evaluation for session {answer.session_id}: {pf_e}")
         stage_timings["knowledge_state_update_ms"] = round((time.perf_counter() - t_ks_start) * 1000, 2)

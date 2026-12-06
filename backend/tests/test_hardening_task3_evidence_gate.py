@@ -224,4 +224,4 @@ class TestTask3EvidenceGate:
         )
 
         assert not is_valid, "Validator should have rejected conceptual question that references OmniCommerce!"
-        assert details.get("code") == "ungrounded_project_reference"
+        assert details.get("code") in ["ungrounded_project_reference", "skills_phase_project_mention"]
