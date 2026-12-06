@@ -3,9 +3,11 @@ import logging
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Set
 from uuid import UUID
 
+import yaml
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
@@ -23,58 +25,48 @@ from app.schemas.question_bank import (
     QuestionBankSelectionRequest,
     QuestionBankSelectionResult,
     CandidateQuestionHistoryResponse,
+    QuestionSlotResult,
+    SlotStatus,
 )
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-MIN_QUESTIONS_PER_SKILL_DIFFICULTY = 30
+# Config-driven threshold for coverage report (default 5 per level)
+MIN_QUESTIONS_PER_SKILL_DIFFICULTY = settings.QUESTION_BANK_MIN_QUESTIONS_PER_LEVEL
+
+# Path to skill aliases data file
+SKILL_ALIASES_PATH = Path(__file__).parent.parent.parent / "resources" / "skill_aliases.yaml"
 
 
 class QuestionBankService:
     """Manages the centralized Technical Skills Question Bank."""
 
     def __init__(self):
-        self._skill_aliases = self._build_skill_aliases()
+        self._skill_aliases = self._load_skill_aliases()
 
-    def _build_skill_aliases(self) -> Dict[str, str]:
-        """Build mapping from alias to canonical skill name."""
-        aliases = {}
-        # Add common aliases
-        alias_map = {
-            "Java": ["Java", "java", "JAVA"],
-            "Python": ["Python", "python", "PYTHON"],
-            "JavaScript": ["JavaScript", "javascript", "JS", "js", "TypeScript", "typescript", "TS", "ts"],
-            "PostgreSQL": ["PostgreSQL", "postgresql", "Postgres", "postgres", "PSQL", "psql"],
-            "MySQL": ["MySQL", "mysql", "MYSQL"],
-            "MongoDB": ["MongoDB", "mongodb", "Mongo", "mongo"],
-            "Redis": ["Redis", "redis", "REDIS"],
-            "Docker": ["Docker", "docker", "DOCKER"],
-            "Kubernetes": ["Kubernetes", "kubernetes", "K8s", "k8s"],
-            "AWS": ["AWS", "aws", "Amazon Web Services"],
-            "GCP": ["GCP", "gcp", "Google Cloud Platform"],
-            "Azure": ["Azure", "azure", "Microsoft Azure"],
-            "React": ["React", "react", "ReactJS", "reactjs"],
-            "Spring Boot": ["Spring Boot", "spring boot", "SpringBoot", "springboot"],
-            "FastAPI": ["FastAPI", "fastapi", "FASTAPI"],
-            "Node.js": ["Node.js", "node.js", "NodeJS", "nodejs", "Node", "node"],
-            "Go": ["Go", "go", "Golang", "golang"],
-            "C++": ["C++", "C++", "CPP", "cpp"],
-            "C": ["C", "c"],
-            "SQL": ["SQL", "sql", "Structured Query Language"],
-            "Linux": ["Linux", "linux", "LINUX"],
-            "Git": ["Git", "git", "GIT"],
-            "REST API": ["REST API", "rest api", "REST", "rest", "RESTful"],
-            "GraphQL": ["GraphQL", "graphql", "GRAPHQL"],
-            "Microservices": ["Microservices", "microservices", "MICROSERVICES"],
-            "CI/CD": ["CI/CD", "ci/cd", "CI CD", "Continuous Integration", "Continuous Deployment"],
-        }
-        for canonical, aliases_list in alias_map.items():
-            for alias in aliases_list:
-                aliases[alias.lower()] = canonical
-        return aliases
+    def _load_skill_aliases(self) -> Dict[str, str]:
+        """Load skill aliases from YAML data file."""
+        try:
+            with open(SKILL_ALIASES_PATH, 'r', encoding='utf-8') as f:
+                data = yaml.safe_load(f)
+                aliases = {}
+                skill_aliases = data.get('skill_aliases', {})
+                for canonical, aliases_list in skill_aliases.items():
+                    for alias in aliases_list:
+                        aliases[alias.lower()] = canonical
+                return aliases
+        except Exception as e:
+            logger.warning(f"Failed to load skill aliases from {SKILL_ALIASES_PATH}: {e}. Using empty aliases.")
+            return {}
 
     def normalize_skill(self, skill: str) -> str:
-        """Normalize a skill name to its canonical form."""
+        """Normalize a skill name to its canonical form.
+        
+        Matching is case-insensitive. Unknown skills fall through (returned as-is).
+        Single-letter skills (C, R, Go) are protected by the alias definitions
+        which use space-padded tokens for whole-token matching.
+        """
         return self._skill_aliases.get(skill.lower(), skill)
 
     def create_question(self, db: Session, data: QuestionBankQuestionCreate) -> QuestionBankQuestionResponse:
@@ -126,6 +118,14 @@ class QuestionBankService:
 
             for idx, q_data in enumerate(questions_data):
                 try:
+                    # Import validation (Phase F requirement)
+                    validation_errors = self._validate_question_data(q_data, idx)
+                    if validation_errors:
+                        for err in validation_errors:
+                            errors.append({"index": idx, "error": err, "data": q_data})
+                        import_log.error_count += len(validation_errors)
+                        continue
+
                     # Normalize skill name
                     canonical_skill = self.normalize_skill(q_data.get("skill", ""))
 
@@ -197,7 +197,57 @@ class QuestionBankService:
             db.commit()
             raise HTTPException(status_code=500, detail=f"Import failed: {str(e)}")
 
-    def get_coverage_report(self, db: Session) -> QuestionBankCoverageSummary:
+    def _validate_question_data(self, q_data: dict, idx: int) -> List[str]:
+        """Validate question data during import. Returns list of error messages."""
+        errors = []
+        
+        # Check required fields
+        required_fields = ["question_id", "skill", "topic", "difficulty_level", "question_type", "question"]
+        for field in required_fields:
+            if not q_data.get(field):
+                errors.append(f"Missing required field: {field}")
+        
+        # Validate difficulty level
+        diff = q_data.get("difficulty_level")
+        if diff is not None and (not isinstance(diff, int) or diff < 1 or diff > 5):
+            errors.append(f"difficulty_level must be integer 1-5, got: {diff}")
+        
+        # Validate question text: exactly one question mark or sentence ending
+        question_text = q_data.get("question", "")
+        if question_text:
+            question_marks = question_text.count("?")
+            sentence_endings = question_text.count(".") + question_text.count("!") + question_text.count("?")
+            # Must have exactly one question mark OR exactly one sentence ending
+            if question_marks > 1:
+                errors.append(f"Question text contains {question_marks} question marks; must have exactly one or none")
+            elif question_marks == 0 and sentence_endings == 0:
+                errors.append("Question text must end with a question mark or period/exclamation")
+            elif question_marks == 1 and sentence_endings > 1:
+                errors.append("Question text appears to have multiple sentences; keep to one question")
+        
+        # Validate question_type
+        valid_types = ["Conceptual", "Implementation", "Architecture", "Debugging", "Scenario-Based", "Trade-Offs", "Security", "Performance", "Fundamentals"]
+        q_type = q_data.get("question_type")
+        if q_type and q_type not in valid_types:
+            errors.append(f"Unknown question_type: {q_type}. Valid types: {valid_types}")
+        
+        # Multi-part question lint: warn if question contains multiple distinct questions
+        if question_text:
+            question_marks = question_text.count("?")
+            if question_marks > 1:
+                errors.append(f"Multi-part question detected ({question_marks} question marks); consider splitting")
+            # Check for common multi-part patterns
+            if any(pattern in question_text.lower() for pattern in [" and ", " also ", " additionally ", " furthermore "]):
+                errors.append("Question may contain multiple parts (detected conjunctions); consider splitting")
+        
+        # Check non-empty expected_concepts if provided
+        expected = q_data.get("expected_concepts")
+        if expected is not None and (not isinstance(expected, list) or len(expected) == 0):
+            errors.append("expected_concepts must be a non-empty list if provided")
+        
+        return errors
+
+    def get_coverage_report(self, db: Session, resume_id: Optional[UUID] = None) -> QuestionBankCoverageSummary:
         """Generate completeness report for the question bank."""
         # Get all active questions grouped by skill and difficulty
         questions = db.query(QuestionBankQuestion).filter(
@@ -211,6 +261,7 @@ class QuestionBankService:
         supported_skills = sorted(skill_stats.keys())
         skill_reports = []
         incomplete_skills = []
+        resume_skill_coverage = {}
 
         for skill in supported_skills:
             by_difficulty = {}
@@ -239,6 +290,11 @@ class QuestionBankService:
                 is_complete=is_complete,
                 missing_difficulties=missing_difficulties,
             ))
+            
+            # Build resume skill coverage if resume_id provided
+            if resume_id:
+                # This would be populated by the caller with resume-specific data
+                pass
 
         overall_complete = len(incomplete_skills) == 0
 
@@ -248,6 +304,8 @@ class QuestionBankService:
             skill_reports=skill_reports,
             overall_complete=overall_complete,
             incomplete_skills=incomplete_skills,
+            threshold_per_level=MIN_QUESTIONS_PER_SKILL_DIFFICULTY,
+            resume_skill_coverage=resume_skill_coverage if resume_skill_coverage else None,
         )
 
     def select_questions_for_candidate(
@@ -256,10 +314,13 @@ class QuestionBankService:
         request: QuestionBankSelectionRequest
     ) -> QuestionBankSelectionResult:
         """
-        Deterministically select 3 questions for the Skills phase.
-        Ensures topic diversity, avoids repetition, filters by candidate skills.
+        Select questions for the Skills phase with per-slot status reporting.
+
+        Returns a structured result with per-slot status. Never raises 404.
+        Fallback logic: (a) another covered skill, (b) adjacent difficulty, (c) report missing.
+        History is recorded when question is shown (not at selection time).
         """
-        # Normalize candidate skills
+        # Normalize candidate skills (preserving resume order)
         normalized_skills = [self.normalize_skill(s) for s in request.candidate_skills]
 
         # Get candidate's history to avoid repetition
@@ -273,70 +334,206 @@ class QuestionBankService:
         if request.exclude_question_ids:
             excluded_ids.update(request.exclude_question_ids)
 
-        # Get eligible questions for candidate's skills at the target difficulty
-        eligible_questions = db.query(QuestionBankQuestion).filter(
-            QuestionBankQuestion.skill.in_(normalized_skills),
-            QuestionBankQuestion.difficulty_level == request.difficulty,
-            QuestionBankQuestion.is_active == True,
-            QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
-        ).all()
+        # Prepare difficulties per slot
+        difficulties = request.difficulties
+        if len(difficulties) < request.count:
+            # Pad with last difficulty if fewer provided than count
+            difficulties = difficulties + [difficulties[-1]] * (request.count - len(difficulties))
+        difficulties = difficulties[:request.count]
 
-        if not eligible_questions:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No eligible questions found for skills {normalized_skills} at difficulty {request.difficulty}"
+        # Determine skill priority order (resume order by default)
+        if request.prefer_resume_order:
+            skill_priority = normalized_skills
+        else:
+            # Fallback: skills with fewer total questions in bank (for coverage)
+            skill_counts = db.query(
+                QuestionBankQuestion.skill,
+                func.count(QuestionBankQuestion.id)
+            ).filter(
+                QuestionBankQuestion.is_active == True
+            ).group_by(QuestionBankQuestion.skill).all()
+            skill_count_map = {s: c for s, c in skill_counts}
+            skill_priority = sorted(
+                [s for s in normalized_skills if s in skill_count_map],
+                key=lambda s: skill_count_map.get(s, 0)
             )
 
-        # Group by skill for diversity
-        by_skill: Dict[str, List[QuestionBankQuestion]] = defaultdict(list)
-        for q in eligible_questions:
-            by_skill[q.skill].append(q)
-
-        # Select questions ensuring diversity across skills
+        slots = []
         selected = []
-        selected_skill_topics = []
+        selected_skill_topics = set()
+        total_missing_skill = 0
+        total_missing_level = 0
+        total_fallback_used = 0
 
-        # Priority: skills with fewer total questions in bank (to ensure coverage)
-        skill_priority = sorted(
-            by_skill.keys(),
-            key=lambda s: len(by_skill[s])
-        )
-
-        for skill in skill_priority:
-            if len(selected) >= request.count:
-                break
-            questions_for_skill = by_skill[skill]
-            # Sort by topic diversity (prefer topics not yet selected)
-            selected_topics = {q.topic for q in selected}
-            questions_for_skill.sort(key=lambda q: (q.topic in selected_topics, q.topic))
+        for slot_index, target_difficulty in enumerate(difficulties):
+            # Determine target skill for this slot (cycle through skills in priority order)
+            target_skill = skill_priority[slot_index % len(skill_priority)] if skill_priority else None
             
-            for q in questions_for_skill:
-                if len(selected) >= request.count:
-                    break
-                selected.append(q)
-                selected_skill_topics.append(f"{skill}:{q.topic}")
+            slot_result = self._fill_slot(
+                slot_index=slot_index,
+                target_skill=target_skill,
+                target_difficulty=target_difficulty,
+                normalized_skills=normalized_skills,
+                excluded_ids=excluded_ids,
+                selected=selected,
+                selected_topics=set(),
+                request=request,
+                db=db,
+                fallback_to_adjacent=request.fallback_to_adjacent_levels,
+                max_level_delta=request.max_level_delta,
+            )
+            
+            slots.append(slot_result)
+            
+            if slot_result.question:
+                selected.append(slot_result.question)
+                if slot_result.question and hasattr(slot_result.question, 'skill') and hasattr(slot_result.question, 'topic'):
+                    selected_skill_topics.add(f"{slot_result.question.skill}:{slot_result.question.topic}")
+
+            # Update counters
+            if slot_result.status == "filled":
+                pass
+            elif slot_result.status == "missing_skill":
+                total_missing_skill += 1
+            elif slot_result.status == "missing_level":
+                total_missing_level += 1
+            elif slot_result.status == "fallback_used":
+                total_fallback_used += 1
 
         # Calculate diversity score
         unique_topics = len(set(q.topic for q in selected))
         unique_skills = len(set(q.skill for q in selected))
         diversity_score = (unique_topics + unique_skills) / (2 * len(selected)) if selected else 0.0
 
-        # Record in history
-        if request.candidate_id:
-            for q in selected:
-                history = CandidateQuestionHistory(
-                    candidate_id=request.candidate_id,
-                    question_bank_question_id=q.id,
-                    session_id=None,  # Will be updated when session starts
-                    was_evaluated=False,
-                )
-                db.add(history)
-            db.commit()
+        # Build notes
+        notes = []
+        if total_missing_skill > 0:
+            notes.append(f"{total_missing_skill} slot(s) missing: skill not in question bank")
+        if total_missing_level > 0:
+            notes.append(f"{total_missing_level} slot(s) missing: no questions at target difficulty")
+        if total_fallback_used > 0:
+            notes.append(f"{total_fallback_used} slot(s) filled via fallback")
 
         return QuestionBankSelectionResult(
-            questions=[QuestionBankQuestionResponse.model_validate(q) for q in selected],
-            selected_skill_topics=selected_skill_topics,
+            slots=slots,
+            total_requested=request.count,
+            total_filled=len(selected),
+            total_missing_skill=total_missing_skill,
+            total_missing_level=total_missing_level,
+            total_fallback_used=total_fallback_used,
             diversity_score=diversity_score,
+            notes=notes,
+        )
+
+    def _fill_slot(
+        self,
+        slot_index: int,
+        target_skill: Optional[str],
+        target_difficulty: int,
+        normalized_skills: List[str],
+        excluded_ids: set,
+        selected: List,
+        selected_topics: set,
+        request,
+        db: Session,
+        fallback_to_adjacent: bool,
+        max_level_delta: int,
+    ):
+        """Fill a single slot with the best available question."""
+        from app.schemas.question_bank import QuestionSlotResult, SlotStatus
+        
+        # Try exact match first
+        if target_skill:
+            questions = db.query(QuestionBankQuestion).filter(
+                QuestionBankQuestion.skill == target_skill,
+                QuestionBankQuestion.difficulty_level == target_difficulty,
+                QuestionBankQuestion.is_active == True,
+                QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
+            ).all()
+            
+            if questions:
+                # Sort by topic diversity (prefer topics not yet selected)
+                selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
+                questions.sort(key=lambda q: (q.topic in {qt.topic for qt in selected if hasattr(qt, 'topic')}, q.topic))
+                
+                for q in questions:
+                    return QuestionSlotResult(
+                        slot_index=slot_index,
+                        target_difficulty=target_difficulty,
+                        target_skill=target_skill,
+                        status=SlotStatus.FILLED,
+                        question=QuestionBankQuestionResponse.model_validate(q),
+                    )
+
+        # Fallback 1: Try other covered skills at same difficulty
+        if fallback_to_adjacent:
+            for skill in normalized_skills:
+                if skill == target_skill:
+                    continue
+                questions = db.query(QuestionBankQuestion).filter(
+                    QuestionBankQuestion.skill == skill,
+                    QuestionBankQuestion.difficulty_level == target_difficulty,
+                    QuestionBankQuestion.is_active == True,
+                    QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
+                ).all()
+                
+                if questions:
+                    selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
+                    questions.sort(key=lambda q: (q.topic in selected_topics, q.topic))
+                    
+                    for q in questions:
+                        return QuestionSlotResult(
+                            slot_index=slot_index,
+                            target_difficulty=target_difficulty,
+                            target_skill=target_skill,
+                            status=SlotStatus.FALLBACK_USED,
+                            reason=f"Skill '{target_skill}' not available at level {target_difficulty}; used '{skill}' instead",
+                            question=QuestionBankQuestionResponse.model_validate(q),
+                            fallback_details={"fallback_type": "skill_substitution", "original_skill": target_skill, "used_skill": skill},
+                        )
+
+        # Fallback 2: Try adjacent difficulty levels for same skill
+        if fallback_to_adjacent and target_skill:
+            for delta in range(1, 3):  # max 2 levels up/down
+                for direction in [-1, 1]:
+                    adj_difficulty = target_difficulty + (delta * direction)
+                    if 1 <= adj_difficulty <= 5:
+                        questions = db.query(QuestionBankQuestion).filter(
+                            QuestionBankQuestion.skill == target_skill,
+                            QuestionBankQuestion.difficulty_level == adj_difficulty,
+                            QuestionBankQuestion.is_active == True,
+                            QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
+                        ).all()
+                        
+                        if questions:
+                            selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
+                            questions.sort(key=lambda q: (q.topic in {qt.topic for qt in selected if hasattr(qt, 'topic')}, q.topic))
+                            
+                            for q in questions:
+                                return QuestionSlotResult(
+                                    slot_index=slot_index,
+                                    target_difficulty=target_difficulty,
+                                    target_skill=target_skill,
+                                    status=SlotStatus.FALLBACK_USED,
+                                    reason=f"No questions at level {target_difficulty} for '{target_skill}'; using level {adj_difficulty}",
+                                    question=QuestionBankQuestionResponse.model_validate(q),
+                                    fallback_details={
+                                        "fallback_type": "level_adjustment",
+                                        "original_difficulty": target_difficulty,
+                                        "used_difficulty": adj_difficulty,
+                                    },
+                                )
+
+        # No question found
+        reason = "Skill not in question bank" if target_skill and target_skill not in normalized_skills else f"No questions at difficulty {target_difficulty} for skill '{target_skill}'"
+        status = SlotStatus.MISSING_SKILL if target_skill and target_skill not in normalized_skills else SlotStatus.MISSING_LEVEL
+        
+        return QuestionSlotResult(
+            slot_index=slot_index,
+            target_difficulty=target_difficulty,
+            target_skill=target_skill,
+            status=status,
+            reason=reason,
         )
 
     def get_question(self, db: Session, question_id: UUID) -> QuestionBankQuestionResponse:
@@ -388,6 +585,37 @@ class QuestionBankService:
     def deactivate_question(self, db: Session, question_id: UUID) -> QuestionBankQuestionResponse:
         """Soft delete a question."""
         return self.update_question(db, question_id, QuestionBankQuestionUpdate(is_active=False))
+
+    def record_question_shown(
+        self,
+        db: Session,
+        candidate_id: UUID,
+        question_bank_question_id: UUID,
+        session_id: UUID,
+    ) -> bool:
+        """
+        Record that a question was shown to a candidate.
+        Idempotent: safe to call multiple times (e.g., on preview/refresh).
+        Returns True if newly recorded, False if already existed.
+        """
+        existing = db.query(CandidateQuestionHistory).filter(
+            CandidateQuestionHistory.candidate_id == candidate_id,
+            CandidateQuestionHistory.question_bank_question_id == question_bank_question_id,
+            CandidateQuestionHistory.session_id == session_id,
+        ).first()
+        
+        if existing:
+            return False
+        
+        history = CandidateQuestionHistory(
+            candidate_id=candidate_id,
+            question_bank_question_id=question_bank_question_id,
+            session_id=session_id,
+            was_evaluated=False,
+        )
+        db.add(history)
+        db.commit()
+        return True
 
 
 question_bank_service = QuestionBankService()

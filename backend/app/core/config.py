@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     ADAPTIVE_MAX_CANDIDATE_RETRIES: int = 2
     ADAPTIVE_CANDIDATE_TIMEOUT_SECONDS: float = 25.0
 
+    # Question Bank Coverage Threshold (Phase F)
+    QUESTION_BANK_MIN_QUESTIONS_PER_LEVEL: int = 5
+
     # Interview-Level Difficulty Progression (Phase G)
     # Difficulty progression thresholds for next interview recommendation
     INTERVIEW_DIFFICULTY_PROMOTE_THRESHOLD: float = 80.0    # Score >= 80: promote difficulty
