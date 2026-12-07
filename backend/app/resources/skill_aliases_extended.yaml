@@ -1,0 +1,701 @@
+# Comprehensive Technical Skill Taxonomy for IntervAI
+# This file contains all recognized technical skills across all domains
+# Format: canonical_skill_name: [list of aliases/alternate names]
+# Rules:
+# - Matching is case-insensitive and whole-token (word boundaries)
+# - Single-letter skills (C, R, Go) must NOT match inside other words
+# - Unknown skills fall through (never raise errors)
+# - TypeScript is KEPT SEPARATE from JavaScript (separate questions in bank)
+# - Format: canonical_skill_name: [list of aliases/alternate names]
+
+skill_aliases:
+  # =========================================================================
+  # PROGRAMMING LANGUAGES
+  # =========================================================================
+  Java:
+    - Java
+    - java
+    - JAVA
+    - Java 8
+    - Java 11
+    - Java 17
+    - Java 21
+    - core java
+    - java 8
+    - java 11
+    - java 17
+    - java 21
+  Python:
+    - Python
+    - python
+    - PYTHON
+    - python3
+    - python 3
+    - py
+  JavaScript:
+    - JavaScript
+    - javascript
+    - JS
+    - js
+    - ECMAScript
+    - ecmascript
+    - ES6
+    - ES2015
+    - ES2020
+    - Node
+    - node
+    - NodeJS
+    - nodejs
+  TypeScript:
+    - TypeScript
+    - typescript
+    - TS
+    - ts
+    - TSX
+    - tsx
+  Python:
+    - Python
+    - python
+    - PYTHON
+    - py
+  C++:
+    - C++
+    - CPP
+    - cpp
+    - Cpp
+  C:
+    - " C "
+    - " C,"
+    - " C;"
+    - " C."
+    - " C\n"
+    - "\nC "
+    - "C/C++"
+    - "C/CPP"
+    - "ANSI C"
+  C#:
+    - C#
+    - csharp
+    - CSharp
+    - .NET
+    - dotnet
+  Go:
+    - Go
+    - go
+    - Golang
+    - golang
+  Rust:
+    - Rust
+    - rust
+  Ruby:
+    - Ruby
+    - ruby
+  PHP:
+    - PHP
+    - php
+  Swift:
+    - Swift
+    - swift
+  Kotlin:
+    - Kotlin
+    - kotlin
+  Scala:
+    - Scala
+    - scala
+  R:
+    - " R "
+    - " R,"
+    - " R;"
+    - " R."
+    - " R\n"
+    - "\nR "
+    - Rlang
+    - rlang
+  SQL:
+    - SQL
+    - sql
+    - "Structured Query Language"
+    - T-SQL
+    - PL/SQL
+  NoSQL:
+    - NoSQL
+    - nosql
+  HTML:
+    - HTML
+    - html
+    - HTML5
+    - html5
+    - HyperText Markup Language
+  CSS:
+    - CSS
+    - css
+    - CSS3
+    - css3
+    - Cascading Style Sheets
+    - SCSS
+    - scss
+    - SASS
+    - sass
+    - LESS
+    - less
+
+  # =========================================================================
+  # WEB FRAMEWORKS
+  # =========================================================================
+  React:
+    - React
+    - react
+    - ReactJS
+    - reactjs
+    - React.js
+    - react.js
+    - ReactJS
+    - ReactNative
+    - reactnative
+    - React Native
+  Vue:
+    - Vue
+    - vue
+    - Vue.js
+    - vue.js
+    - VueJS
+    - vuejs
+    - Nuxt
+    - nuxt
+    - Nuxt.js
+    - nuxt.js
+  Angular:
+    - Angular
+    - angular
+    - AngularJS
+    - angularjs
+    - Angular2+
+    - Angular 2+
+  Svelte:
+    - Svelte
+    - svelte
+    - SvelteKit
+    - sveltekit
+  Next.js:
+    - Next.js
+    - next.js
+    - Nextjs
+    - nextjs
+    - Next
+    - next
+  Express:
+    - Express
+    - express
+    - Express.js
+    - express.js
+    - ExpressJS
+    - expressjs
+  FastAPI:
+    - FastAPI
+    - fastapi
+    - Fastapi
+  Django:
+    - Django
+    - django
+  Flask:
+    - Flask
+    - flask
+  Spring:
+    - Spring
+    - spring
+    - Spring Boot
+    - spring boot
+    - SpringBoot
+    - springboot
+    - Spring MVC
+    - spring mvc
+    - SpringMVC
+    - springmvc
+    - Spring Framework
+    - spring framework
+    - Spring Cloud
+    - spring cloud
+    - Spring Data
+    - spring data
+    - Spring Security
+    - spring security
+  Node.js:
+    - Node.js
+    - node.js
+    - NodeJS
+    - nodejs
+    - Node
+    - node
+    - Nodejs
+    - nodejs
+  NestJS:
+    - NestJS
+    - nestjs
+    - Nest
+    - nest
+  GraphQL:
+    - GraphQL
+    - graphql
+    - GQL
+    - gql
+  REST:
+    - REST
+    - rest
+    - REST API
+    - rest api
+    - RESTful
+    - REST API
+  gRPC:
+    - gRPC
+    - grpc
+    - gRpc
+    - GRPC
+  WebSocket:
+    - WebSocket
+    - websocket
+    - WebSockets
+    - websockets
+    - ws
+    - wss
+
+  # =========================================================================
+  # DATABASES & STORAGE
+  # =========================================================================
+  PostgreSQL:
+    - PostgreSQL
+    - postgresql
+    - Postgres
+    - postgres
+    - PSQL
+    - psql
+    - pg
+  MySQL:
+    - MySQL
+    - mysql
+    - MYSQL
+  MongoDB:
+    - MongoDB
+    - mongodb
+    - Mongo
+    - mongo
+  Redis:
+    - Redis
+    - redis
+    - REDIS
+  DynamoDB:
+    - DynamoDB
+    - dynamodb
+    - Dynamo
+    - dynamo
+  Cassandra:
+    - Cassandra
+    - cassandra
+  Elasticsearch:
+    - Elasticsearch
+    - elasticsearch
+    - ES
+    - es
+  SQLite:
+    - SQLite
+    - sqlite
+  Oracle:
+    - Oracle
+    - oracle
+    - OracleDB
+    - oracledb
+  SQL Server:
+    - SQL Server
+    - sql server
+    - MSSQL
+    - mssql
+    - T-SQL
+    - t-sql
+  MariaDB:
+    - MariaDB
+    - mariadb
+
+  # =========================================================================
+  # CLOUD & DEVOPS
+  # =========================================================================
+  AWS:
+    - AWS
+    - aws
+    - Amazon Web Services
+    - Amazon AWS
+  GCP:
+    - GCP
+    - gcp
+    - Google Cloud
+    - Google Cloud Platform
+  Azure:
+    - Azure
+    - azure
+    - Microsoft Azure
+    - MS Azure
+  Docker:
+    - Docker
+    - docker
+    - DOCKER
+    - container
+    - containers
+  Kubernetes:
+    - Kubernetes
+    - kubernetes
+    - K8s
+    - k8s
+    - K8S
+    - K3s
+    - k3s
+  Terraform:
+    - Terraform
+    - terraform
+    - tf
+  Ansible:
+    - Ansible
+    - ansible
+  Jenkins:
+    - Jenkins
+    - jenkins
+  GitLab CI:
+    - GitLab CI
+    - gitlab ci
+    - GitLab
+    - gitlab
+  GitHub Actions:
+    - GitHub Actions
+    - github actions
+    - GH Actions
+    - gh actions
+  CircleCI:
+    - CircleCI
+    - circleci
+  ArgoCD:
+    - ArgoCD
+    - argocd
+    - Argo
+    - argo
+  Helm:
+    - Helm
+    - helm
+  Prometheus:
+    - Prometheus
+    - prometheus
+  Grafana:
+    - Grafana
+    - grafana
+  ELK:
+    - ELK
+    - elk
+    - Elasticsearch
+    - elasticsearch
+    - Logstash
+    - logstash
+    - Kibana
+    - kibana
+  Kafka:
+    - Kafka
+    - kafka
+    - Apache Kafka
+    - apache kafka
+  RabbitMQ:
+    - RabbitMQ
+    - rabbitmq
+    - Rabbit
+    - rabbit
+
+  # =========================================================================
+  # TESTING
+  # =========================================================================
+  JUnit:
+    - JUnit
+    - junit
+    - JUnit 5
+    - junit 5
+    - JUnit5
+    - junit5
+  TestNG:
+    - TestNG
+    - testng
+  PyTest:
+    - PyTest
+    - pytest
+    - pytest
+  Jest:
+    - Jest
+    - jest
+  Mocha:
+    - Mocha
+    - mocha
+  Cypress:
+    - Cypress
+    - cypress
+  Playwright:
+    - Playwright
+    - playwright
+  Selenium:
+    - Selenium
+    - selenium
+  JMeter:
+    - JMeter
+    - jmeter
+
+  # =========================================================================
+  # ARCHITECTURE & PATTERNS
+  # =========================================================================
+  Microservices:
+    - Microservices
+    - microservices
+    - Microservice Architecture
+    - microservice architecture
+  Event-Driven:
+    - Event-Driven
+    - event-driven
+    - Event Driven Architecture
+    - event driven architecture
+  CQRS:
+    - CQRS
+    - cqrs
+  Event Sourcing:
+    - Event Sourcing
+    - event sourcing
+  Domain-Driven Design:
+    - Domain-Driven Design
+    - domain-driven design
+    - DDD
+    - ddd
+  Clean Architecture:
+    - Clean Architecture
+    - clean architecture
+  Hexagonal Architecture:
+    - Hexagonal Architecture
+    - hexagonal architecture
+    - Ports and Adapters
+    - ports and adapters
+  SOLID:
+    - SOLID
+    - solid
+    - SOLID Principles
+    - solid principles
+  Design Patterns:
+    - Design Patterns
+    - design patterns
+    - GoF Patterns
+    - gof patterns
+
+  # =========================================================================
+  # DATA STRUCTURES & ALGORITHMS
+  # =========================================================================
+  Data Structures:
+    - Data Structures
+    - data structures
+    - DS
+    - ds
+  Algorithms:
+    - Algorithms
+    - algorithms
+    - Algo
+    - algo
+  Big O:
+    - Big O
+    - big o
+    - Big-O
+    - big-o
+    - Time Complexity
+    - time complexity
+    - Space Complexity
+    - space complexity
+
+  # =========================================================================
+  # SECURITY
+  # =========================================================================
+  OAuth:
+    - OAuth
+    - oauth
+    - OAuth2
+    - oauth2
+    - OAuth 2.0
+    - oauth 2.0
+  JWT:
+    - JWT
+    - jwt
+    - JSON Web Token
+    - json web token
+  OIDC:
+    - OIDC
+    - oidc
+    - OpenID Connect
+    - openid connect
+  SAML:
+    - SAML
+    - saml
+  RBAC:
+    - RBAC
+    - rbac
+    - Role-Based Access Control
+    - role-based access control
+  ABAC:
+    - ABAC
+    - abac
+    - Attribute-Based Access Control
+    - attribute-based access control
+  Encryption:
+    - Encryption
+    - encryption
+    - AES
+    - aes
+    - RSA
+    - rsa
+    - TLS
+    - tls
+    - SSL
+    - ssl
+    - HTTPS
+    - https
+  Hashing:
+    - Hashing
+    - hashing
+    - bcrypt
+    - Bcrypt
+    - Argon2
+    - argon2
+    - PBKDF2
+    - pbkdf2
+
+  # =========================================================================
+  # CI/CD
+  # =========================================================================
+  CI/CD:
+    - CI/CD
+    - ci/cd
+    - CI CD
+    - Continuous Integration
+    - continuous integration
+    - Continuous Deployment
+    - continuous deployment
+    - Continuous Delivery
+    - continuous delivery
+  Pipeline:
+    - Pipeline
+    - pipeline
+    - Build Pipeline
+    - build pipeline
+    - Deployment Pipeline
+    - deployment pipeline
+
+  # =========================================================================
+  # VERSION CONTROL
+  # =========================================================================
+  Git:
+    - Git
+    - git
+    - GIT
+  GitHub:
+    - GitHub
+    - github
+    - GH
+    - gh
+  GitLab:
+    - GitLab
+    - gitlab
+  Bitbucket:
+    - Bitbucket
+    - bitbucket
+  SVN:
+    - SVN
+    - svn
+
+  # =========================================================================
+  # OPERATING SYSTEMS
+  # =========================================================================
+  Linux:
+    - Linux
+    - linux
+    - LINUX
+    - Ubuntu
+    - ubuntu
+    - CentOS
+    - centos
+    - RHEL
+    - rhel
+    - Debian
+    - debian
+    - Alpine
+    - alpine
+  Windows:
+    - Windows
+    - windows
+    - Windows Server
+    - windows server
+  macOS:
+    - macOS
+    - MacOS
+    - macos
+    - Mac OS X
+    - Mac OS
+  Unix:
+    - Unix
+    - unix
+    - UNIX
+
+  # =========================================================================
+  # METHODOLOGIES
+  # =========================================================================
+  Agile:
+    - Agile
+    - agile
+    - Scrum
+    - scrum
+    - Kanban
+    - kanban
+    - SAFe
+    - safe
+    - Lean
+    - lean
+  Waterfall:
+    - Waterfall
+    - waterfall
+  TDD:
+    - TDD
+    - tdd
+    - Test Driven Development
+    - test driven development
+  BDD:
+    - BDD
+    - bdd
+    - Behavior Driven Development
+    - behavior driven development
+
+  # =========================================================================
+  # SOFT SKILLS
+  # =========================================================================
+  Leadership:
+    - Leadership
+    - leadership
+    - Team Lead
+    - team lead
+    - Tech Lead
+    - tech lead
+    - Engineering Manager
+    - engineering manager
+  Mentoring:
+    - Mentoring
+    - mentoring
+    - Mentor
+    - mentor
+  Code Review:
+    - Code Review
+    - code review
+    - Code Reviews
+    - code reviews
+  Communication:
+    - Communication
+    - communication
+    - Technical Communication
+    - technical communication
+
+# Single-letter protection rules (handled by matching logic, not aliases)
+# These are documented here for reference:
+# C: Must match as whole token only (word boundaries, not inside other words)
+# R: Must match as whole token only
+# Go: Must match as whole token only (handled by " Go " with spaces in aliases)
+# R: Must match as whole token only (handled by " R " with spaces in aliases)

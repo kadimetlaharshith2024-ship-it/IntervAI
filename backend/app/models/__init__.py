@@ -6,7 +6,7 @@ from app.models.skill import Skill, ResumeSkill
 from app.models.relationship import Relationship
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.rag import ResumeChunk, ResumeClaim, RetrievalTrace
-from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory
+from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory, SkillCoverage, SkillCoverageHistory, QuestionUsageHistory
 
 __all__ = [
     "Base",
@@ -25,4 +25,7 @@ __all__ = [
     "QuestionBankQuestion",
     "QuestionBankImportLog",
     "CandidateQuestionHistory",
+    "SkillCoverage",
+    "SkillCoverageHistory",
+    "QuestionUsageHistory",
 ]
