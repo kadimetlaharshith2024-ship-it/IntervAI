@@ -86,11 +86,13 @@
 | `app/services/adaptive_selection_service.py` | 868 | `difficulties=[target_difficulty]` (list) |
 | `app/services/adaptive_selection_service.py` | 1917 | `difficulties=[target_difficulty]` (list) |
 | `app/services/question_bank_service.py` | 314 | Reads `request.difficulties` (list) |
-| `app/services/session_service.py` | 178 | **BUG: `difficulty=initial_difficulty` (single int, NOT list)** |
+| `app/services/session_service.py` | 178 | **FIXED: `difficulties=[initial_difficulty]` (list)** |
 
 ### Test Status
 - `tests/test_record_question_usage.py`: 1 test, **ERROR** (missing `db_session` fixture)
 - `tests/test_record_question_usage_comprehensive.py`: 13 tests, **ALL PASSED**
+- `tests/test_skill_aliases.py`: 24 tests, **ALL PASSED**
+- `tests/test_interview_session.py`: 12 tests, **ALL PASSED**
 - Other test files have `db_session` fixture defined locally (in-memory SQLite)
 
 ### Discrepancies: Earlier Audits vs Actual State
@@ -99,7 +101,7 @@
 3. **TypeScript in DB**: Missing from database (0 questions) but present in seed (32 questions)
 4. **Java/JavaScript counts**: DB has more questions than seed (likely manual additions)
 5. **refresh_skill_coverage**: Defined but never called
-6. **session_service.py**: Uses wrong parameter name `difficulty` instead of `difficulties`
+6. **session_service.py**: Fixed to use `difficulties` list instead of `difficulty`
 
 ---
 
@@ -116,7 +118,7 @@
    - Line ~1822: Project prefetch consumption path
 
 3. **Added database unique constraints** (2 migrations):
-   - `48b9efa9462e`: Unique constraint on `question_usage_history(question_id, session_id, session_type)` and `candidate_question_history(candidate_id, question_bank_question_id, session_id)`
+   - `48b9efa9462e`: Unique index on `question_usage_history(question_id, session_id, session_type)` and `candidate_question_history(candidate_id, question_bank_question_id, session_id)`
    - `122c17314e83`: Dropped old unique index `idx_cqh_candidate_question` on `candidate_question_history(candidate_id, question_bank_question_id)`, kept new constraint on `(candidate_id, question_bank_question_id, session_id)`
 
 4. **Comprehensive tests** (`tests/test_record_question_usage_comprehensive.py`):
@@ -134,29 +136,93 @@
 
 ---
 
-## STEP 2 - SELECTION SCHEMA (In Progress)
+## STEP 2 - SELECTION SCHEMA (Completed)
 
 ### Issue
 - `QuestionBankSelectionRequest` schema defines `difficulties: List[int]` (list of difficulties per slot)
-- `session_service.py:178` incorrectly passes `difficulty=initial_difficulty` (single int)
+- `session_service.py:178` incorrectly passed `difficulty=initial_difficulty` (single int)
 - All other call sites correctly use `difficulties=[...]` (list)
 
-### Next Steps
-- Fix `session_service.py` to pass `difficulties` list
-- Run existing tests to verify no regression
+### Fix
+- Fixed `session_service.py` to pass `difficulties=[initial_difficulty]` (list)
+- The service pads the list to match `count` if fewer difficulties provided
+
+### Tests
+- All existing interview session tests pass (12 tests)
+- No regression in selection logic
+
+### Commits Made
+- `9a365ae`: STEP 2: Selection schema - fix session_service.py to use difficulties list
 
 ---
 
-## STEP 3 - SKILL ALIASES (Pending)
+## STEP 3 - SKILL ALIASES (Completed)
 
-### Issues to Address
-- Path resolution relative to package file (not working directory)
-- Clear error if file missing/malformed
-- TypeScript/JavaScript kept distinct (already correct)
-- Add missing tech aliases for common resume skills
-- Single-letter names must not match inside other words
-- Unknown skills fall through, never raise
-- Tests including launching from different working directory
+### Changes Made
+1. **Fixed error handling** in both `QuestionBankService` and `SkillDiscoveryService`:
+   - Raise `FileNotFoundError` with clear message if YAML file missing
+   - Raise `yaml.YAMLError` with clear message if YAML malformed
+   - Raise `ValueError` with clear message if structure invalid (missing `skill_aliases` key, wrong types)
+   - No more silent fallbacks to empty aliases
+
+2. **Updated primary `skill_aliases.yaml`** with common resume skill variations:
+   - Added `Java 8`, `Java 11`, `Java 17`, `Java 21`, `core java`
+   - Added `python3`, `python 3`
+   - Added `NodeJS`, `nodejs` to JavaScript (removed `Node`, `node` which belong to Node.js)
+   - Added plain `C` and `c` aliases for single-letter protection
+   - Added plain `R` and `r` aliases for single-letter protection
+   - Removed duplicate `Python` entry
+
+3. **TypeScript/JavaScript kept distinct** (already correct, verified)
+
+4. **Single-letter protection verified**: `c` → `C`, `c++` → `C++`, `r` → `R`, `rust` → `Rust`, `go` → `Go`
+
+5. **Unknown skills fall through unchanged** (verified)
+
+6. **Comprehensive tests** (`tests/test_skill_aliases.py`):
+   - Path resolution from different working directories (3 tests)
+   - Error handling for missing/malformed/invalid YAML (6 tests)
+   - TypeScript/JavaScript distinct (2 tests)
+   - Single-letter protection (3 tests)
+   - Unknown skills fallback (2 tests)
+   - Common resume skill aliases (8 tests: Java, Python, JavaScript, React, Spring Boot, SQL, Cloud, DevOps)
+   - **ALL 24 TESTS PASSED**
+
+### Commits Made
+- `be0d8d5`: STEP 3: Skill aliases - fix path resolution, add error handling, update aliases, add tests
+
+---
+
+## Summary
+
+### All Steps Completed (STEP 0-3)
+- ✅ **STEP 0**: State check documented
+- ✅ **STEP 1**: Usage tracking - idempotent recording on display, missing calls added, unique constraints, comprehensive tests
+- ✅ **STEP 2**: Selection schema - fixed `session_service.py` to use `difficulties` list
+- ✅ **STEP 3**: Skill aliases - error handling, updated aliases, comprehensive tests
+
+### Test Results
+- `tests/test_record_question_usage_comprehensive.py`: **13 passed**
+- `tests/test_skill_aliases.py`: **24 passed**
+- `tests/test_interview_session.py`: **12 passed**
+- **Total: 49 tests passed**
+
+### py_compile
+- `app/services/*.py`: **PASSED**
+- `app/models/*.py`: **PASSED**
+
+### Commits Made
+1. `f77fbc4`: STEP 1: Usage tracking
+2. `9a365ae`: STEP 2: Selection schema
+3. `be0d8d5`: STEP 3: Skill aliases
+
+---
+
+## Remaining Work (STEPS 4-7 - Not Started)
+- **STEP 4**: Duplicate models - investigate and resolve any duplicate class definitions
+- **STEP 5**: Skill coverage - verify and fix skill_coverage table consistency
+- **STEP 6**: Bank reconciliation - reconcile question_bank_questions with seed data
+- **STEP 7**: Full regression - run complete test suite
 
 ---
 
@@ -165,6 +231,15 @@
 # Run usage tracking tests
 cd backend && .\venv\Scripts\python.exe -m pytest tests/test_record_question_usage_comprehensive.py -v
 
-# Run all tests
-cd backend && .\venv\Scripts\python.exe -m pytest -x -q
+# Run skill aliases tests
+cd backend && .\venv\Scripts\python.exe -m pytest tests/test_skill_aliases.py -v
+
+# Run interview session tests
+cd backend && .\venv\Scripts\python.exe -m pytest tests/test_interview_session.py -v
+
+# Run all new tests
+cd backend && .\venv\Scripts\python.exe -m pytest tests/test_record_question_usage_comprehensive.py tests/test_skill_aliases.py tests/test_interview_session.py -v
+
+# Verify py_compile
+cd backend && .\venv\Scripts\python.exe -c "import py_compile; import glob; [py_compile.compile(f, doraise=True) for f in glob.glob('app/services/*.py') + glob.glob('app/models/*.py')]; print('All files compiled successfully')"
 ```
