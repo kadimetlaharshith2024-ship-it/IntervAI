@@ -16,6 +16,7 @@ from app.models.interview import InterviewSession, InterviewQuestion, InterviewA
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim, ResumeChunk
 from app.models.project import Project
+from app.services.question_bank_service import question_bank_service
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
@@ -866,12 +867,12 @@ class AdaptiveSelectionEngine:
                                     db,
                                     QuestionBankSelectionRequest(
                                         candidate_skills=[norm_name],
-                                        difficulty=target_difficulty,
+                                        difficulties=[target_difficulty],
                                         count=1,
                                         candidate_id=None
                                     )
                                 )
-                                if not qb_selection.questions:
+                                if not qb_selection.slots:
                                     continue  # No questions in bank for this skill/difficulty
                             except Exception:
                                 # If question bank unavailable or error, skip this topic
@@ -1915,15 +1916,15 @@ class AdaptiveSelectionEngine:
                         db,
                         QuestionBankSelectionRequest(
                             candidate_skills=[skill_name],
-                            difficulty=selection.difficulty,
+                            difficulties=[target_difficulty],
                             count=1,
-                            candidate_id=None,  # Will be set when session starts
+                            candidate_id=None,
                             exclude_question_ids=None
                         )
                     )
                     
-                    if qb_selection.questions:
-                        qb_question = qb_selection.questions[0]
+                    if qb_selection.slots:
+                        qb_question = qb_selection.slots[0].question
                         
                         # Create InterviewQuestion from Question Bank question
                         q_id = uuid4()
@@ -1969,6 +1970,14 @@ class AdaptiveSelectionEngine:
                         session.total_questions = existing_q_count + 1
                         db.commit()
                         db.refresh(session)
+                        
+                        # Record question usage
+                        question_bank_service.record_question_usage(
+                            db=db,
+                            question_id=q_id,
+                            session_id=session.id,
+                            candidate_id=session.user_id,
+                        )
                         
                         # Schedule next prefetch in background if enabled
                         try:
@@ -2200,7 +2209,15 @@ class AdaptiveSelectionEngine:
                 session.total_questions = existing_q_count + 1
                 db.commit()
                 db.refresh(session)
-
+                
+                # Record question usage
+                question_bank_service.record_question_usage(
+                    db=db,
+                    question_id=b_qid,
+                    session_id=session.id,
+                    candidate_id=session.user_id,
+                )
+                
                 return AdaptiveNextQuestionResponse(
                     session_id=session.id,
                     resume_id=session.resume_id,
@@ -2287,6 +2304,15 @@ class AdaptiveSelectionEngine:
 
             db.commit()
             db.refresh(session)
+            
+            # Record question usage
+            question_bank_service.record_question_usage(
+                db=db,
+                question_id=rag_resp.question_id,
+                session_id=session.id,
+                candidate_id=session.user_id,
+            )
+            
             logger.info(
                 f"[TIMING] select_and_generate_next_question: session={session.id} "
                 f"total_elapsed_ms={t_elapsed_ms} rag_ms={round(t_rag_total, 2)} "

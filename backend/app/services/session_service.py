@@ -183,17 +183,18 @@ class InterviewSessionService:
                     )
                 )
                 
-                for i, q in enumerate(selection_result.questions, 1):
-                    plan.append(SessionQuestionPlanItem(
-                        position=i,
-                        question_type="skills",
-                        target_entity=q.skill,
-                        category=q.topic,
-                        difficulty=q.difficulty_level,
-                        # Store question bank question ID for later retrieval
-                        target_project=f"QB:{q.id}"
-                    ))
-                skills_question_count = len(selection_result.questions)
+                for i, slot in enumerate(selection_result.slots, 1):
+                    q = slot.question
+                    if q:
+                        plan.append(SessionQuestionPlanItem(
+                            position=i,
+                            question_type="skills",
+                            target_entity=q.skill,
+                            category=q.topic,
+                            difficulty=q.difficulty_level,
+                            target_project=f"QB:{q.id}"
+                        ))
+                skills_question_count = sum(1 for slot in selection_result.slots if slot.question)
             except Exception as e:
                 logger.warning(f"Failed to select questions from question bank: {e}")
                 skills_question_count = 0

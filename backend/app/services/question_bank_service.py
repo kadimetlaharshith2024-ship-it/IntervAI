@@ -10,9 +10,9 @@ from uuid import UUID
 import yaml
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, case as sa_case
 
-from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory
+from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory, QuestionUsageHistory, SkillCoverage
 from app.models.user import User
 from app.schemas.question_bank import (
     QuestionBankQuestionCreate,
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 MIN_QUESTIONS_PER_SKILL_DIFFICULTY = settings.QUESTION_BANK_MIN_QUESTIONS_PER_LEVEL
 
 # Path to skill aliases data file
-SKILL_ALIASES_PATH = Path(__file__).parent.parent.parent / "resources" / "skill_aliases.yaml"
+SKILL_ALIASES_PATH = Path(__file__).parent.parent / "resources" / "skill_aliases.yaml"
 
 
 class QuestionBankService:
@@ -370,6 +370,7 @@ class QuestionBankService:
             target_skill = skill_priority[slot_index % len(skill_priority)] if skill_priority else None
             
             slot_result = self._fill_slot(
+                db=db,
                 slot_index=slot_index,
                 target_skill=target_skill,
                 target_difficulty=target_difficulty,
@@ -378,7 +379,6 @@ class QuestionBankService:
                 selected=selected,
                 selected_topics=set(),
                 request=request,
-                db=db,
                 fallback_to_adjacent=request.fallback_to_adjacent_levels,
                 max_level_delta=request.max_level_delta,
             )
@@ -427,6 +427,7 @@ class QuestionBankService:
 
     def _fill_slot(
         self,
+        db: Session,
         slot_index: int,
         target_skill: Optional[str],
         target_difficulty: int,
@@ -435,7 +436,6 @@ class QuestionBankService:
         selected: List,
         selected_topics: set,
         request,
-        db: Session,
         fallback_to_adjacent: bool,
         max_level_delta: int,
     ):
@@ -616,6 +616,206 @@ class QuestionBankService:
         db.add(history)
         db.commit()
         return True
+
+    def record_question_usage(
+        self,
+        db: Session,
+        question_id: UUID,
+        session_id: UUID,
+        candidate_id: UUID,
+        session_type: str = "interview",
+    ) -> bool:
+        """
+        Record that a question was actually served to a user (delivered for answering).
+        This increments usage_count, creates QuestionUsageHistory, and updates skill_coverage.
+        Idempotent: safe to call multiple times for the same question/session/candidate combination.
+        Returns True if newly recorded, False if already recorded for this session/candidate/question combo.
+        """
+        from app.models.question_bank import QuestionUsageHistory, SkillCoverage
+        
+        # Check if already recorded for this session/question/candidate combination
+        existing = db.query(QuestionUsageHistory).filter(
+            QuestionUsageHistory.question_id == question_id,
+            QuestionUsageHistory.session_id == session_id,
+            QuestionUsageHistory.session_type == "interview",
+        ).first()
+        
+        if existing:
+            return False
+        
+        # Get the question to update its usage count and get skill/topic/difficulty
+        question = db.query(QuestionBankQuestion).filter(
+            QuestionBankQuestion.id == question_id
+        ).first()
+        
+        if not question:
+            return False
+        
+        # Increment usage count
+        question.usage_count = (question.usage_count or 0) + 1
+        question.last_used_at = datetime.now(timezone.utc)
+        
+        # Update usage_by_session (JSON array of session IDs)
+        usage_sessions = question.usage_by_session or []
+        if str(session_id) not in usage_sessions:
+            usage_sessions.append(str(session_id))
+        question.usage_by_session = usage_sessions
+        
+        # Create QuestionUsageHistory record
+        usage_history = QuestionUsageHistory(
+            question_id=question_id,
+            session_id=session_id,
+            skill=question.coverage_skill or question.skill,
+            topic=question.coverage_topic or question.topic,
+            difficulty_level=question.coverage_difficulty or question.difficulty_level,
+            session_type="interview",
+            was_evaluated=False,
+        )
+        db.add(usage_history)
+        
+        # Update skill_coverage table
+        skill = question.coverage_skill or question.skill
+        topic = question.coverage_topic or question.topic
+        difficulty = question.coverage_difficulty or question.difficulty_level
+        
+        if skill and difficulty is not None:
+            coverage = db.query(SkillCoverage).filter(
+                SkillCoverage.skill == skill,
+                SkillCoverage.topic == topic,
+                SkillCoverage.difficulty_level == difficulty
+            ).first()
+            
+            if not coverage:
+                coverage = SkillCoverage(
+                    skill=skill,
+                    topic=topic,
+                    difficulty_level=difficulty,
+                    total_questions=0,
+                    active_questions=0,
+                    used_questions=0,
+                    min_required=5,
+                )
+                db.add(coverage)
+                db.flush()
+            
+            # Increment used_questions count
+            coverage.used_questions = (coverage.used_questions or 0) + 1
+            coverage.updated_at = datetime.now(timezone.utc)
+        
+        db.commit()
+        return True
+
+    def refresh_skill_coverage(self, db: Session) -> None:
+        """
+        Recalculate skill_coverage table from current question bank data.
+        Should be run after bulk imports or periodically.
+        """
+        from app.models.question_bank import SkillCoverage
+        
+        # Get all active questions grouped by skill/topic/difficulty
+        from sqlalchemy import func
+        stats = db.query(
+            QuestionBankQuestion.skill,
+            QuestionBankQuestion.topic,
+            QuestionBankQuestion.difficulty_level,
+            func.count(QuestionBankQuestion.id).label('total_count'),
+            func.sum(sa_case((QuestionBankQuestion.is_active == True, 1), else_=0)).label('active_count'),
+            func.sum(sa_case((QuestionBankQuestion.usage_count > 0, 1), else_=0)).label('used_count'),
+            func.avg(QuestionBankQuestion.quality_score).label('avg_quality'),
+        ).filter(
+            QuestionBankQuestion.is_active == True
+        ).group_by(
+            QuestionBankQuestion.skill,
+            QuestionBankQuestion.topic,
+            QuestionBankQuestion.difficulty_level
+        ).all()
+        
+        for stat in stats:
+            skill, topic, diff, total, active, used, avg_quality = stat
+            coverage = db.query(SkillCoverage).filter(
+                SkillCoverage.skill == skill,
+                SkillCoverage.topic == topic,
+                SkillCoverage.difficulty_level == diff
+            ).first()
+            
+            if not coverage:
+                coverage = SkillCoverage(
+                    skill=skill,
+                    topic=topic,
+                    difficulty_level=diff,
+                    min_required=5,
+                )
+                db.add(coverage)
+            
+            coverage.total_questions = total
+            coverage.active_questions = active
+            coverage.used_questions = used or 0
+            coverage.avg_quality_score = int(avg_quality) if avg_quality else None
+            coverage.is_sufficient = (active or 0) >= 5  # Default min_required is 5
+            coverage.updated_at = datetime.now(timezone.utc)
+        
+        db.commit()
+
+    def get_coverage_report(self, db: Session, resume_id: Optional[UUID] = None) -> QuestionBankCoverageSummary:
+        """Generate completeness report for the question bank."""
+        # Get all active questions grouped by skill and difficulty
+        questions = db.query(QuestionBankQuestion).filter(
+            QuestionBankQuestion.is_active == True
+        ).all()
+
+        skill_stats: Dict[str, Dict[int, List[QuestionBankQuestion]]] = defaultdict(lambda: defaultdict(list))
+        for q in questions:
+            skill_stats[q.skill][q.difficulty_level].append(q)
+
+        supported_skills = sorted(skill_stats.keys())
+        skill_reports = []
+        incomplete_skills = []
+        resume_skill_coverage = {}
+
+        for skill in supported_skills:
+            by_difficulty = {}
+            topics_covered = set()
+            is_complete = True
+            missing_difficulties = []
+
+            for diff in range(1, 6):
+                questions_at_diff = skill_stats[skill].get(diff, [])
+                by_difficulty[diff] = len(questions_at_diff)
+                for q in questions_at_diff:
+                    topics_covered.add(q.topic)
+
+                if len(questions_at_diff) < MIN_QUESTIONS_PER_SKILL_DIFFICULTY:
+                    is_complete = False
+                    missing_difficulties.append(diff)
+
+            if not is_complete:
+                incomplete_skills.append(skill)
+
+            skill_reports.append(QuestionBankCoverageReport(
+                skill=skill,
+                total_questions=sum(by_difficulty.values()),
+                by_difficulty=by_difficulty,
+                topics_covered=sorted(topics_covered),
+                is_complete=is_complete,
+                missing_difficulties=missing_difficulties,
+            ))
+            
+            # Build resume skill coverage if resume_id provided
+            if resume_id:
+                # This would be populated by the caller with resume-specific data
+                pass
+
+        overall_complete = len(incomplete_skills) == 0
+
+        return QuestionBankCoverageSummary(
+            supported_skills=supported_skills,
+            total_questions=len(questions),
+            skill_reports=skill_reports,
+            overall_complete=overall_complete,
+            incomplete_skills=incomplete_skills,
+            threshold_per_level=MIN_QUESTIONS_PER_SKILL_DIFFICULTY,
+            resume_skill_coverage=resume_skill_coverage if resume_skill_coverage else None,
+        )
 
 
 question_bank_service = QuestionBankService()
