@@ -144,12 +144,15 @@ class QuestionBankService:
             for idx, q_data in enumerate(questions_data):
                 try:
                     # Import validation (Phase F requirement)
-                    validation_errors = self._validate_question_data(q_data, idx)
+                    validation_errors, validation_warnings = self._validate_question_data(q_data, idx)
                     if validation_errors:
                         for err in validation_errors:
                             errors.append({"index": idx, "error": err, "data": q_data})
                         import_log.error_count += len(validation_errors)
                         continue
+                    
+                    # Determine review_status: pending if there are warnings, draft otherwise
+                    review_status = "pending" if validation_warnings else "draft"
 
                     # Normalize skill name
                     canonical_skill = self.normalize_skill(q_data.get("skill", ""))
@@ -174,6 +177,7 @@ class QuestionBankService:
                             existing.author = q_data.get("author")
                             existing.version += 1
                             existing.updated_at = datetime.now(timezone.utc)
+                            existing.review_status = review_status
                             imported += 1
                         else:
                             skipped += 1
@@ -190,9 +194,15 @@ class QuestionBankService:
                             is_active=q_data.get("is_active", True),
                             source=q_data.get("source", "import"),
                             author=q_data.get("author"),
+                            review_status=review_status,
                         )
                         db.add(question)
                         imported += 1
+                    
+                    # Log warnings if any
+                    if validation_warnings:
+                        for warn in validation_warnings:
+                            errors.append({"index": idx, "warning": warn, "data": q_data})
 
                 except Exception as e:
                     errors.append({"index": idx, "error": str(e), "data": q_data})
@@ -225,9 +235,12 @@ class QuestionBankService:
             db.commit()
             raise HTTPException(status_code=500, detail=f"Import failed: {str(e)}")
 
-    def _validate_question_data(self, q_data: dict, idx: int) -> List[str]:
-        """Validate question data during import. Returns list of error messages."""
+    def _validate_question_data(self, q_data: dict, idx: int) -> tuple[List[str], List[str]]:
+        """Validate question data during import. Returns tuple of (errors, warnings).
+        Errors cause rejection; warnings are logged but question is imported with review_status=pending.
+        """
         errors = []
+        warnings = []
         
         # Check required fields
         required_fields = ["question_id", "skill", "topic", "difficulty_level", "question_type", "question"]
@@ -259,14 +272,14 @@ class QuestionBankService:
         if question_text:
             question_marks = question_text.count("?")
             if question_marks > 1:
-                errors.append(f"Multi-part question detected ({question_marks} question marks); consider splitting")
+                warnings.append(f"Multi-part question detected ({question_marks} question marks); will be imported with review_status=pending")
         
         # Check non-empty expected_concepts if provided
         expected = q_data.get("expected_concepts")
         if expected is not None and (not isinstance(expected, list) or len(expected) == 0):
             errors.append("expected_concepts must be a non-empty list if provided")
         
-        return errors
+        return errors, warnings
 
     def get_coverage_report(self, db: Session, resume_id: Optional[UUID] = None) -> QuestionBankCoverageSummary:
         """Generate completeness report for the question bank."""

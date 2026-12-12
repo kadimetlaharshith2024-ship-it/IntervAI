@@ -61,7 +61,7 @@ class QuestionBankQuestion(Base):
     version_num = Column(Integer, nullable=False, default=1)
     last_reviewed = Column(DateTime(timezone=True), nullable=True)
     time_sensitive = Column(Boolean, nullable=False, default=False)
-    review_status = Column(Enum("draft", "reviewed", "approved", "deprecated", name="review_status_enum"), nullable=False, default="draft")
+    review_status = Column(Enum("draft", "reviewed", "approved", "deprecated", "pending", name="review_status_enum"), nullable=False, default="draft")
     
     # Skill coverage tracking fields
     usage_count = Column(Integer, nullable=False, default=0)
