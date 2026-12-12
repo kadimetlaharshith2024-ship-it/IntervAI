@@ -52,7 +52,10 @@
   1. `app/services/adaptive_selection_service.py:1975` (skills phase)
   2. `app/services/adaptive_selection_service.py:2214` (project phase)
   3. `app/services/adaptive_selection_service.py:2309` (fallback generation)
+  4. `app/services/adaptive_selection_service.py:1656` (prefetch consumption) - ADDED
+  5. `app/services/adaptive_selection_service.py:1822` (project prefetch consumption) - ADDED
 - **Test**: `tests/test_record_question_usage.py` - FAILS (fixture `db_session` not defined)
+- **New comprehensive test**: `tests/test_record_question_usage_comprehensive.py` - 13 tests PASSED
 
 ### refresh_skill_coverage
 - **Definition**: `app/services/question_bank_service.py:708`
@@ -87,6 +90,7 @@
 
 ### Test Status
 - `tests/test_record_question_usage.py`: 1 test, **ERROR** (missing `db_session` fixture)
+- `tests/test_record_question_usage_comprehensive.py`: 13 tests, **ALL PASSED**
 - Other test files have `db_session` fixture defined locally (in-memory SQLite)
 
 ### Discrepancies: Earlier Audits vs Actual State
@@ -99,22 +103,67 @@
 
 ---
 
-## Next Steps
-- **STEP 1**: Usage Tracking - Fix record_question_usage to only record on display, add idempotency, tests
-- **STEP 2**: Selection Schema - Fix session_service.py to use `difficulties` list, align all callers
-- **STEP 3**: Skill Aliases - Fix path resolution, ensure TypeScript/JavaScript distinct, add missing tech aliases
+## STEP 1 - USAGE TRACKING (Completed)
+
+### Changes Made
+1. **Fixed `record_question_usage` idempotency** (`question_bank_service.py:620`):
+   - Now checks `CandidateQuestionHistory` for `(candidate_id, question_bank_question_id, session_id)` combination
+   - Properly idempotent per `(candidate, question, session)` 
+   - Records to both `QuestionUsageHistory` (analytics) and `CandidateQuestionHistory` (idempotency)
+
+2. **Added missing `record_question_usage` calls** in `adaptive_selection_service.py`:
+   - Line ~1656: Prefetch consumption path
+   - Line ~1822: Project prefetch consumption path
+
+3. **Added database unique constraints** (2 migrations):
+   - `48b9efa9462e`: Unique constraint on `question_usage_history(question_id, session_id, session_type)` and `candidate_question_history(candidate_id, question_bank_question_id, session_id)`
+   - `122c17314e83`: Dropped old unique index `idx_cqh_candidate_question` on `candidate_question_history(candidate_id, question_bank_question_id)`, kept new constraint on `(candidate_id, question_bank_question_id, session_id)`
+
+4. **Comprehensive tests** (`tests/test_record_question_usage_comprehensive.py`):
+   - 13 tests covering all delivery paths (bank, backup, RAG, prefetch, project prefetch)
+   - Idempotency tests (same candidate/question/session, different candidate, different session)
+   - "Selection does not consume" test
+   - Prefetch generation does not record usage test
+   - Concurrent double-submit test
+   - Transaction consistency test
+   - Multiple questions same session test
+   - **ALL 13 TESTS PASSED**
+
+### Commits Made
+- `f77fbc4`: STEP 1: Usage tracking - fix record_question_usage idempotency, add missing calls, add unique constraints, add comprehensive tests
 
 ---
 
-## Commits Made
-- None yet (STEP 0 is read-only)
+## STEP 2 - SELECTION SCHEMA (In Progress)
+
+### Issue
+- `QuestionBankSelectionRequest` schema defines `difficulties: List[int]` (list of difficulties per slot)
+- `session_service.py:178` incorrectly passes `difficulty=initial_difficulty` (single int)
+- All other call sites correctly use `difficulties=[...]` (list)
+
+### Next Steps
+- Fix `session_service.py` to pass `difficulties` list
+- Run existing tests to verify no regression
+
+---
+
+## STEP 3 - SKILL ALIASES (Pending)
+
+### Issues to Address
+- Path resolution relative to package file (not working directory)
+- Clear error if file missing/malformed
+- TypeScript/JavaScript kept distinct (already correct)
+- Add missing tech aliases for common resume skills
+- Single-letter names must not match inside other words
+- Unknown skills fall through, never raise
+- Tests including launching from different working directory
 
 ---
 
 ## Test Commands
 ```bash
-# Run usage tracking test (currently fails)
-cd backend && .\venv\Scripts\python.exe -m pytest tests/test_record_question_usage.py -v
+# Run usage tracking tests
+cd backend && .\venv\Scripts\python.exe -m pytest tests/test_record_question_usage_comprehensive.py -v
 
 # Run all tests
 cd backend && .\venv\Scripts\python.exe -m pytest -x -q

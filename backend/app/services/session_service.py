@@ -177,7 +177,7 @@ class InterviewSessionService:
                     db,
                     QuestionBankSelectionRequest(
                         candidate_skills=skill_names,
-                        difficulty=initial_difficulty,
+                        difficulties=[initial_difficulty],
                         count=3,
                         candidate_id=None  # Will be set when session starts
                     )
