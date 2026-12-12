@@ -66,8 +66,8 @@ class QuestionBankQuestion(Base):
     # Skill coverage tracking fields
     usage_count = Column(Integer, nullable=False, default=0)
     last_used_at = Column(DateTime(timezone=True), nullable=True)
-    usage_by_session = Column(JSON, nullable=True, default=list)  # Track which sessions used this question
-    quality_score = Column(Integer, nullable=True)  # Quality rating 1-5
+    usage_by_session = Column(JSON, nullable=False, default=list)  # Track which sessions used this question
+    quality_score = Column(Integer, nullable=False, default=3)  # Quality rating 1-5
     
     # Skill coverage tracking
     coverage_skill = Column(String(100), nullable=True)  # Which skill this question covers

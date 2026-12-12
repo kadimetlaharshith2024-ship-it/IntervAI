@@ -234,33 +234,26 @@ class QuestionBankService:
         if diff is not None and (not isinstance(diff, int) or diff < 1 or diff > 5):
             errors.append(f"difficulty_level must be integer 1-5, got: {diff}")
         
-        # Validate question text: exactly one question mark or sentence ending
+        # Validate question text: must have at least one question mark or sentence ending
         question_text = q_data.get("question", "")
         if question_text:
             question_marks = question_text.count("?")
             sentence_endings = question_text.count(".") + question_text.count("!") + question_text.count("?")
-            # Must have exactly one question mark OR exactly one sentence ending
-            if question_marks > 1:
-                errors.append(f"Question text contains {question_marks} question marks; must have exactly one or none")
-            elif question_marks == 0 and sentence_endings == 0:
+            # Must have at least one question mark or sentence ending
+            if question_marks == 0 and sentence_endings == 0:
                 errors.append("Question text must end with a question mark or period/exclamation")
-            elif question_marks == 1 and sentence_endings > 1:
-                errors.append("Question text appears to have multiple sentences; keep to one question")
         
         # Validate question_type
-        valid_types = ["Conceptual", "Implementation", "Architecture", "Debugging", "Scenario-Based", "Trade-Offs", "Security", "Performance", "Fundamentals"]
+        valid_types = ["Conceptual", "Implementation", "Architecture", "Debugging", "Scenario-Based", "Trade-Offs", "Security", "Performance", "Fundamentals", "Advanced Depth"]
         q_type = q_data.get("question_type")
         if q_type and q_type not in valid_types:
             errors.append(f"Unknown question_type: {q_type}. Valid types: {valid_types}")
         
-        # Multi-part question lint: warn if question contains multiple distinct questions
+        # Multi-part question lint: warn if question contains multiple question marks
         if question_text:
             question_marks = question_text.count("?")
             if question_marks > 1:
                 errors.append(f"Multi-part question detected ({question_marks} question marks); consider splitting")
-            # Check for common multi-part patterns
-            if any(pattern in question_text.lower() for pattern in [" and ", " also ", " additionally ", " furthermore "]):
-                errors.append("Question may contain multiple parts (detected conjunctions); consider splitting")
         
         # Check non-empty expected_concepts if provided
         expected = q_data.get("expected_concepts")

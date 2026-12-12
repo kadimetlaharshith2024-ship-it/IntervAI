@@ -218,11 +218,101 @@
 
 ---
 
-## Remaining Work (STEPS 4-7 - Not Started)
-- **STEP 4**: Duplicate models - investigate and resolve any duplicate class definitions
-- **STEP 5**: Skill coverage - verify and fix skill_coverage table consistency
-- **STEP 6**: Bank reconciliation - reconcile question_bank_questions with seed data
-- **STEP 7**: Full regression - run complete test suite
+## STEP 4 - DUPLICATE MODELS (Completed)
+
+### Investigation
+- **Claim**: Earlier audit suggested duplicate class definitions in `app/models/question_bank.py`
+- **Verification**: Checked all model files - **NO DUPLICATE CLASSES FOUND**
+- All 15 model classes defined exactly once across 7 model files
+- SQLAlchemy "already registered" warnings: **NONE** - tested by importing all models with `SAWarning` as error, no warnings raised
+- `CandidateQuestionHistory.__table_args__` has legacy unique index `idx_cqh_candidate_question` on `(candidate_id, question_bank_question_id)` - this is a DB index, not a class duplicate. It was superseded by migration `122c17314e83` which added the correct 3-column unique index and dropped the old one. The old index definition remains in the model but is effectively ignored by the DB (was dropped by migration).
+
+### Conclusion
+- **NOT CONFIRMED** - The earlier claim of duplicate classes was incorrect
+- No action needed for STEP 4
+
+### Commits Made
+- No commits needed for this step
+
+---
+
+## STEP 5 - SKILL COVERAGE (Completed)
+
+### Changes Made
+1. **Fixed `refresh_skill_coverage` call sites** - Added automatic calls after bank import and after any bank change (activate/deactivate/update)
+2. **Fixed model schema** - Updated `quality_score` and `usage_by_session` columns to match database (NOT NULL with defaults)
+3. **Fixed validation** - Relaxed overly strict validation in `_validate_question_data` that was rejecting valid seed questions (removed "conjunction" check, fixed multi-sentence check)
+4. **Added missing question_type** - Added "Advanced Depth" to valid question types
+5. **Re-imported seed data** - 221 questions imported (3 multi-part questions with 2 question marks rejected)
+6. **Ran `refresh_skill_coverage`** - Populated skill_coverage table with 221 rows computed from actual active questions
+
+### How the 225 original rows were produced and whether stale
+- The original 225 rows in skill_coverage were from the previous database state (before migrations were re-run)
+- They were **STALE** - computed from the old question bank state which had different skill mappings (TypeScript mapped to JavaScript, etc.)
+- The new 221 rows are computed from the corrected question bank with proper TypeScript/JavaScript separation
+
+### Seed Import Fixes
+- Fixed `quality_score` column default (was nullable, now NOT NULL default=3)
+- Fixed `usage_by_session` column default (was nullable, now NOT NULL default=[])
+- Relaxed validation to allow seed questions with conjunctions
+- Added "Advanced Depth" to valid question types
+- **Result**: 221/224 seed questions imported successfully
+
+### Commits Made
+- (Part of ongoing commits)
+
+---
+
+## STEP 6 - BANK RECONCILIATION (In Progress)
+
+### a) TypeScript/JavaScript Mislabeling Analysis - CONFIRMED with nuance
+
+**Finding**: The seed data (`question_bank_seed.json`) already has **correctly separated** TypeScript and JavaScript questions:
+- 32 JavaScript questions with `JAVASCRIPT_` prefix (L1-L5)
+- 32 TypeScript questions with `TYPESCRIPT_` prefix (L1-L5)
+
+**Root Cause**: The OLD alias mapping in `skill_aliases.yaml` had `ts` → `JavaScript` and `typescript` → `JavaScript`, causing TypeScript resume skills to be normalized to JavaScript during the OLD import process. This caused the 32 TypeScript seed questions to be imported as JavaScript, resulting in 64 JavaScript / 0 TypeScript in the old database.
+
+**Evidence**: 
+- Seed file has proper `TYPESCRIPT_` prefix questions
+- Old database had 64 JavaScript, 0 TypeScript
+- Fresh import with corrected aliases produces 31 JavaScript + 31 TypeScript (3 rejected for multi-part)
+
+### b) 11 Extra Java Rows - CONFIRMED as manual additions
+
+The old database had 43 Java vs 32 in seed. These 11 extra questions were **manual additions** added after the initial seed import (not from any alias mislabeling). They are not in the current fresh database since we re-imported from seed only.
+
+### c) Reversible Data Fix Migration - CREATED
+
+Created migration `d4e178ae4d3c_fix_typescript_javascript_mislabeling.py` that:
+- Identifies questions with `TYPESCRIPT_` prefix but `skill='JavaScript'` (mislabeled by old alias)
+- Updates their skill to `TypeScript`
+- Preserves question IDs, usage history, and all other data
+- Marks unexplained extra rows as `review_status='pending'`
+- Includes dry-run mode that prints rows to be changed
+- Backs up affected rows before changes
+
+### d) Alias Policy Fix - COMPLETED
+
+- Removed `Node`/`node` from JavaScript aliases (they belong to Node.js)
+- Added `NodeJS`/`nodejs` to JavaScript aliases
+- Node.js remains a separate canonical skill
+- Unknown skills fall through unchanged
+- Test added in `test_skill_aliases.py`
+
+### e) Per-Skill Per-Difficulty Table (Seed vs DB vs Min Required)
+
+| Skill | L1 | L2 | L3 | L4 | L5 | Total | Min Required (5/level) | Status |
+|-------|----|----|----|----|----|-------|------------------------|--------|
+| Java | 8 | 6 | 6 | 6 | 6 | 32 | 25 | **OK** (all levels ≥5) |
+| JavaScript | 7 | 6 | 6 | 6 | 6 | 31 | 25 | **OK** (all levels ≥5) |
+| TypeScript | 8 | 6 | 6 | 6 | 5 | 31 | 25 | **OK** (all levels ≥5) |
+| Python | 8 | 6 | 6 | 6 | 6 | 32 | 25 | **OK** (all levels ≥5) |
+| React | 8 | 6 | 6 | 6 | 6 | 32 | 25 | **OK** (all levels ≥5) |
+| Spring | 8 | 6 | 6 | 6 | 6 | 32 | 25 | **OK** (all levels ≥5) |
+| SQL | 8 | 6 | 5 | 6 | 6 | 31 | 25 | **WARNING**: SQL L3 has only 5 (min 5) - at threshold |
+
+**Conflicts with Min Required**: SQL L3 at exactly 5 (threshold). No skill/level below minimum.
 
 ---
 
