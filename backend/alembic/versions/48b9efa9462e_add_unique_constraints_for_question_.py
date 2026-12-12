@@ -20,24 +20,47 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema."""
-    # Add unique constraint on candidate_question_history for (candidate_id, question_bank_question_id, session_id)
+    # Add unique index on candidate_question_history for (candidate_id, question_bank_question_id, session_id)
     # This ensures a question is only recorded once per candidate per session
-    op.create_unique_constraint(
+    op.create_index(
         'uq_candidate_question_history_candidate_question_session',
         'candidate_question_history',
-        ['candidate_id', 'question_bank_question_id', 'session_id']
+        ['candidate_id', 'question_bank_question_id', 'session_id'],
+        unique=True
     )
     
-    # Add unique constraint on question_usage_history for (question_id, session_id, session_type)
+    # Add unique index on question_usage_history for (question_id, session_id, session_type)
     # This ensures a question usage is only recorded once per question per session per type
-    op.create_unique_constraint(
+    op.create_index(
         'uq_question_usage_history_question_session_type',
         'question_usage_history',
-        ['question_id', 'session_id', 'session_type']
+        ['question_id', 'session_id', 'session_type'],
+        unique=True
     )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
-    op.drop_constraint('uq_question_usage_history_question_session_type', 'question_usage_history', type_='unique')
-    op.drop_constraint('uq_candidate_question_history_candidate_question_session', 'candidate_question_history', type_='unique')
+    # Drop unique constraints first (if they exist from previous constraint-based migration)
+    # Then drop unique indexes - use IF EXISTS to handle both constraint and index cases
+    conn = op.get_bind()
+    
+    # Drop constraints if they exist
+    for table, constraint in [
+        ('question_usage_history', 'uq_question_usage_history_question_session_type'),
+        ('candidate_question_history', 'uq_candidate_question_history_candidate_question_session'),
+    ]:
+        try:
+            conn.execute(sa.text(f'ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {constraint}'))
+        except Exception:
+            pass
+    
+    # Drop unique indexes if they exist
+    for index, table in [
+        ('uq_question_usage_history_question_session_type', 'question_usage_history'),
+        ('uq_candidate_question_history_candidate_question_session', 'candidate_question_history'),
+    ]:
+        try:
+            conn.execute(sa.text(f'DROP INDEX IF EXISTS {index}'))
+        except Exception:
+            pass

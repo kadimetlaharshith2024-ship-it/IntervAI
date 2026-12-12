@@ -14,10 +14,21 @@ skill_aliases:
     - Java
     - java
     - JAVA
+    - Java 8
+    - Java 11
+    - Java 17
+    - Java 21
+    - core java
+    - java 8
+    - java 11
+    - java 17
+    - java 21
   Python:
     - Python
     - python
     - PYTHON
+    - python3
+    - python 3
     - py
   JavaScript:
     - JavaScript
@@ -29,8 +40,6 @@ skill_aliases:
     - ES6
     - ES2015
     - ES2020
-    - Node
-    - node
     - NodeJS
     - nodejs
   TypeScript:
@@ -40,17 +49,14 @@ skill_aliases:
     - ts
     - TSX
     - tsx
-  Python:
-    - Python
-    - python
-    - PYTHON
-    - py
   C++:
     - C++
     - CPP
     - cpp
     - Cpp
   C:
+    - C
+    - c
     - " C "          # Space-padded for whole-token matching
     - " C,"
     - " C;"
@@ -90,6 +96,8 @@ skill_aliases:
     - Scala
     - scala
   R:
+    - R
+    - r
     - " R "
     - " R,"
     - " R;"

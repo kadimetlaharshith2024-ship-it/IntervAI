@@ -46,19 +46,41 @@ class QuestionBankService:
         self._skill_aliases = self._load_skill_aliases()
 
     def _load_skill_aliases(self) -> Dict[str, str]:
-        """Load skill aliases from YAML data file."""
+        """Load skill aliases from YAML data file.
+        
+        Raises:
+            FileNotFoundError: If the skill aliases file is not found.
+            yaml.YAMLError: If the YAML file is malformed.
+            ValueError: If the YAML structure is invalid (missing 'skill_aliases' key).
+        """
+        if not SKILL_ALIASES_PATH.exists():
+            raise FileNotFoundError(f"Skill aliases file not found at {SKILL_ALIASES_PATH}")
+        
         try:
             with open(SKILL_ALIASES_PATH, 'r', encoding='utf-8') as f:
                 data = yaml.safe_load(f)
-                aliases = {}
-                skill_aliases = data.get('skill_aliases', {})
-                for canonical, aliases_list in skill_aliases.items():
-                    for alias in aliases_list:
-                        aliases[alias.lower()] = canonical
-                return aliases
-        except Exception as e:
-            logger.warning(f"Failed to load skill aliases from {SKILL_ALIASES_PATH}: {e}. Using empty aliases.")
-            return {}
+        except yaml.YAMLError as e:
+            raise yaml.YAMLError(f"Failed to parse skill aliases YAML at {SKILL_ALIASES_PATH}: {e}")
+        
+        if not isinstance(data, dict):
+            raise ValueError(f"Skill aliases YAML must be a dictionary, got {type(data).__name__}")
+        
+        skill_aliases = data.get('skill_aliases')
+        if skill_aliases is None:
+            raise ValueError(f"Skill aliases YAML missing required 'skill_aliases' key at {SKILL_ALIASES_PATH}")
+        
+        if not isinstance(skill_aliases, dict):
+            raise ValueError(f"'skill_aliases' must be a dictionary, got {type(skill_aliases).__name__}")
+        
+        aliases = {}
+        for canonical, aliases_list in skill_aliases.items():
+            if not isinstance(aliases_list, list):
+                raise ValueError(f"Aliases for '{canonical}' must be a list, got {type(aliases_list).__name__}")
+            for alias in aliases_list:
+                if not isinstance(alias, str):
+                    raise ValueError(f"Alias must be a string, got {type(alias).__name__} in '{canonical}'")
+                aliases[alias.lower()] = canonical
+        return aliases
 
     def normalize_skill(self, skill: str) -> str:
         """Normalize a skill name to its canonical form.

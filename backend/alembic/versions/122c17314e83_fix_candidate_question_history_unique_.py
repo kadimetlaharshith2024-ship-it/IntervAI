@@ -25,16 +25,56 @@ def upgrade() -> None:
     # candidate in different sessions, or to different candidates in the same session.
     op.drop_index('idx_cqh_candidate_question', table_name='candidate_question_history')
     
-    # The new unique constraint on (candidate_id, question_bank_question_id, session_id)
-    # was already added in the previous migration (48b9efa9462e) as a unique index
-    # This allows the same question to be shown to:
-    # - Different candidates in the same session
-    # - The same candidate in different sessions
-    # But prevents duplicate recording for the exact same (candidate, question, session) combo
+    # The unique index on (candidate_id, question_bank_question_id, session_id)
+    # was already added in the previous migration (48b9efa9462e).
+    # If a constraint exists (from earlier constraint-based migration), drop it.
+    conn = op.get_bind()
+    # Check if constraint exists before dropping
+    result = conn.execute(sa.text("""
+        SELECT 1 FROM pg_constraint 
+        WHERE conname = 'uq_candidate_question_history_candidate_question_session'
+        AND conrelid = 'candidate_question_history'::regclass
+    """))
+    if result.scalar():
+        conn.execute(sa.text('ALTER TABLE candidate_question_history DROP CONSTRAINT uq_candidate_question_history_candidate_question_session'))
+    
+    # Ensure the unique index exists (it should from the previous migration)
+    # Check if index exists before creating
+    result = conn.execute(sa.text("""
+        SELECT 1 FROM pg_indexes 
+        WHERE indexname = 'uq_candidate_question_history_candidate_question_session'
+        AND tablename = 'candidate_question_history'
+    """))
+    if not result.scalar():
+        op.create_index(
+            'uq_candidate_question_history_candidate_question_session',
+            'candidate_question_history',
+            ['candidate_id', 'question_bank_question_id', 'session_id'],
+            unique=True
+        )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    # Drop unique constraint if it exists
+    conn = op.get_bind()
+    result = conn.execute(sa.text("""
+        SELECT 1 FROM pg_constraint 
+        WHERE conname = 'uq_candidate_question_history_candidate_question_session'
+        AND conrelid = 'candidate_question_history'::regclass
+    """))
+    if result.scalar():
+        conn.execute(sa.text('ALTER TABLE candidate_question_history DROP CONSTRAINT uq_candidate_question_history_candidate_question_session'))
+    
+    # Drop the unique index if it exists
+    result = conn.execute(sa.text("""
+        SELECT 1 FROM pg_indexes 
+        WHERE indexname = 'uq_candidate_question_history_candidate_question_session'
+        AND tablename = 'candidate_question_history'
+    """))
+    if result.scalar():
+        op.drop_index('uq_candidate_question_history_candidate_question_session', table_name='candidate_question_history')
+    
     # Recreate the old unique index
     op.create_index(
         'idx_cqh_candidate_question',
@@ -42,6 +82,3 @@ def downgrade() -> None:
         ['candidate_id', 'question_bank_question_id'],
         unique=True
     )
-    
-    # Drop the new unique index
-    op.drop_index('uq_candidate_question_history_candidate_question_session', table_name='candidate_question_history')
