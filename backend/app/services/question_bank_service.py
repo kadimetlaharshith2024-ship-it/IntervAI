@@ -627,20 +627,23 @@ class QuestionBankService:
     ) -> bool:
         """
         Record that a question was actually served to a user (delivered for answering).
-        This increments usage_count, creates QuestionUsageHistory, and updates skill_coverage.
-        Idempotent: safe to call multiple times for the same question/session/candidate combination.
-        Returns True if newly recorded, False if already recorded for this session/candidate/question combo.
+        This increments usage_count, creates QuestionUsageHistory, records CandidateQuestionHistory,
+        and updates skill_coverage. All within a single transaction.
+        Idempotent: safe to call multiple times for the same candidate/question/session combination.
+        Returns True if newly recorded, False if already recorded for this candidate/question/session combo.
         """
-        from app.models.question_bank import QuestionUsageHistory, SkillCoverage
+        from app.models.question_bank import QuestionUsageHistory, SkillCoverage, CandidateQuestionHistory
         
-        # Check if already recorded for this session/question/candidate combination
-        existing = db.query(QuestionUsageHistory).filter(
-            QuestionUsageHistory.question_id == question_id,
-            QuestionUsageHistory.session_id == session_id,
-            QuestionUsageHistory.session_type == "interview",
+        # Check if already recorded for this candidate/question/session combination
+        # Use CandidateQuestionHistory which has the proper unique constraint on 
+        # (candidate_id, question_bank_question_id, session_id)
+        existing_history = db.query(CandidateQuestionHistory).filter(
+            CandidateQuestionHistory.candidate_id == candidate_id,
+            CandidateQuestionHistory.question_bank_question_id == question_id,
+            CandidateQuestionHistory.session_id == session_id,
         ).first()
         
-        if existing:
+        if existing_history:
             return False
         
         # Get the question to update its usage count and get skill/topic/difficulty
@@ -661,7 +664,7 @@ class QuestionBankService:
             usage_sessions.append(str(session_id))
         question.usage_by_session = usage_sessions
         
-        # Create QuestionUsageHistory record
+        # Create QuestionUsageHistory record (for analytics - one per delivery)
         usage_history = QuestionUsageHistory(
             question_id=question_id,
             session_id=session_id,
@@ -672,6 +675,16 @@ class QuestionBankService:
             was_evaluated=False,
         )
         db.add(usage_history)
+        
+        # Create CandidateQuestionHistory record (for idempotency enforcement)
+        candidate_history = CandidateQuestionHistory(
+            candidate_id=candidate_id,
+            question_bank_question_id=question_id,
+            session_id=session_id,
+            asked_at=datetime.now(timezone.utc),
+            was_evaluated=False,
+        )
+        db.add(candidate_history)
         
         # Update skill_coverage table
         skill = question.coverage_skill or question.skill

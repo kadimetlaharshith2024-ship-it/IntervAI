@@ -1649,6 +1649,14 @@ class AdaptiveSelectionEngine:
                     logger.error(f"Persistence error while consuming prefetch for session {session_id}: {c_err}", exc_info=True)
                     raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
 
+                # Record question usage for the consumed prefetched question
+                question_bank_service.record_question_usage(
+                    db=db,
+                    question_id=q_id,
+                    session_id=session.id,
+                    candidate_id=session.user_id,
+                )
+
                 t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                 resp = AdaptiveNextQuestionResponse(
                     session_id=session.id,
@@ -1807,6 +1815,14 @@ class AdaptiveSelectionEngine:
                         db.rollback()
                         logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
                         raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
+
+                    # Record question usage for the consumed project prefetched question
+                    question_bank_service.record_question_usage(
+                        db=db,
+                        question_id=q_id,
+                        session_id=session.id,
+                        candidate_id=session.user_id,
+                    )
 
                     t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                     resp = AdaptiveNextQuestionResponse(
