@@ -190,6 +190,42 @@ class TestSkillAliasesTypeScriptJavaScript:
         print("✅ test_skill_discovery_also_distinguishes PASSED")
 
 
+class TestSkillAliasesNodeJsSeparation:
+    """Tests that Node.js is kept separate from JavaScript."""
+    
+    def test_nodejs_separate_from_javascript(self):
+        """Test that Node.js and JavaScript are separate canonical skills."""
+        service = QuestionBankService()
+        
+        # Node.js aliases should map to Node.js
+        assert service.normalize_skill('node.js') == 'Node.js'
+        assert service.normalize_skill('nodejs') == 'Node.js'
+        assert service.normalize_skill('node') == 'Node.js'
+        
+        # JavaScript aliases should map to JavaScript
+        assert service.normalize_skill('javascript') == 'JavaScript'
+        assert service.normalize_skill('js') == 'JavaScript'
+        assert service.normalize_skill('ecmascript') == 'JavaScript'
+        assert service.normalize_skill('es6') == 'JavaScript'
+        
+        # They should NOT map to each other
+        assert service.normalize_skill('node.js') != 'JavaScript'
+        assert service.normalize_skill('javascript') != 'Node.js'
+        
+        print("✅ test_nodejs_separate_from_javascript PASSED")
+    
+    def test_nodejs_skill_discovery_separate(self):
+        """Test that SkillDiscoveryService also keeps Node.js separate."""
+        service = SkillDiscoveryService()
+        
+        assert service.normalize_skill('node.js') == 'Node.js'
+        assert service.normalize_skill('nodejs') == 'Node.js'
+        assert service.normalize_skill('javascript') == 'JavaScript'
+        assert service.normalize_skill('js') == 'JavaScript'
+        
+        print("✅ test_nodejs_skill_discovery_separate PASSED")
+
+
 class TestSkillAliasesSingleLetterProtection:
     """Tests that single-letter skills are protected from partial matches."""
     

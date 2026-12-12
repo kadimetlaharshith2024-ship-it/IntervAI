@@ -116,6 +116,9 @@ class QuestionBankService:
         db.add(question)
         db.commit()
         db.refresh(question)
+        
+        # Automatically refresh skill coverage after creation
+        self.refresh_skill_coverage(db)
         return QuestionBankQuestionResponse.model_validate(question)
 
     def bulk_import_from_json(self, db: Session, request: QuestionBankImportRequest) -> QuestionBankImportResponse:
@@ -201,6 +204,9 @@ class QuestionBankService:
             import_log.status = "COMPLETED"
             import_log.completed_at = datetime.now(timezone.utc)
             db.commit()
+
+            # Automatically refresh skill coverage after import
+            self.refresh_skill_coverage(db)
 
             return QuestionBankImportResponse(
                 import_log_id=import_log.id,
@@ -595,11 +601,16 @@ class QuestionBankService:
         question.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(question)
+        
+        # Automatically refresh skill coverage after update
+        self.refresh_skill_coverage(db)
         return QuestionBankQuestionResponse.model_validate(question)
 
     def deactivate_question(self, db: Session, question_id: UUID) -> QuestionBankQuestionResponse:
         """Soft delete a question."""
-        return self.update_question(db, question_id, QuestionBankQuestionUpdate(is_active=False))
+        result = self.update_question(db, question_id, QuestionBankQuestionUpdate(is_active=False))
+        # refresh_skill_coverage already called by update_question
+        return result
 
     def record_question_shown(
         self,
@@ -737,10 +748,12 @@ class QuestionBankService:
         """
         Recalculate skill_coverage table from current question bank data.
         Should be run after bulk imports or periodically.
+        Idempotent: can be safely run multiple times.
         """
         from app.models.question_bank import SkillCoverage
         
-        # Get all active questions grouped by skill/topic/difficulty
+        # Get all questions grouped by skill/topic/difficulty
+        # Total count includes all questions, active_count only active ones
         from sqlalchemy import func
         stats = db.query(
             QuestionBankQuestion.skill,
@@ -750,16 +763,19 @@ class QuestionBankService:
             func.sum(sa_case((QuestionBankQuestion.is_active == True, 1), else_=0)).label('active_count'),
             func.sum(sa_case((QuestionBankQuestion.usage_count > 0, 1), else_=0)).label('used_count'),
             func.avg(QuestionBankQuestion.quality_score).label('avg_quality'),
-        ).filter(
-            QuestionBankQuestion.is_active == True
         ).group_by(
             QuestionBankQuestion.skill,
             QuestionBankQuestion.topic,
             QuestionBankQuestion.difficulty_level
         ).all()
         
+        # Track which combinations exist in the current bank
+        current_combinations = set()
+        
         for stat in stats:
             skill, topic, diff, total, active, used, avg_quality = stat
+            current_combinations.add((skill, topic or "", diff))
+            
             coverage = db.query(SkillCoverage).filter(
                 SkillCoverage.skill == skill,
                 SkillCoverage.topic == topic,
@@ -781,6 +797,16 @@ class QuestionBankService:
             coverage.avg_quality_score = int(avg_quality) if avg_quality else None
             coverage.is_sufficient = (active or 0) >= 5  # Default min_required is 5
             coverage.updated_at = datetime.now(timezone.utc)
+        
+        # Optionally: mark as insufficient any coverage rows that no longer have questions
+        # (We don't delete them to preserve history)
+        all_coverage = db.query(SkillCoverage).all()
+        for coverage in all_coverage:
+            key = (coverage.skill, coverage.topic or "", coverage.difficulty_level)
+            if key not in current_combinations:
+                coverage.active_questions = 0
+                coverage.is_sufficient = False
+                coverage.updated_at = datetime.now(timezone.utc)
         
         db.commit()
 

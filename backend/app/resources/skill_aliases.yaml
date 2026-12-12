@@ -40,8 +40,6 @@ skill_aliases:
     - ES6
     - ES2015
     - ES2020
-    - NodeJS
-    - nodejs
   TypeScript:
     - TypeScript
     - typescript
