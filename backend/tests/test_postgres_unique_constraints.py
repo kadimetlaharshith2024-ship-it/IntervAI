@@ -30,6 +30,7 @@ from app.models.question_bank import QuestionBankQuestion, QuestionUsageHistory,
 from app.models.interview import InterviewSession
 from app.models.skill import Skill, ResumeSkill
 from app.models.resume import Resume
+from app.models.user import User
 from app.services.question_bank_service import question_bank_service
 
 
@@ -51,6 +52,15 @@ def pg_db_session():
 def create_test_setup(db_session):
     """Create common test data: resume, skill, candidate, session."""
     candidate_id = uuid4()
+    # Create user first (required for FK constraint on interview_sessions.user_id)
+    user = User(
+        id=candidate_id,
+        email=f"test_{candidate_id}@example.com",
+        password_hash="test_hash",
+        full_name="Test Candidate"
+    )
+    db_session.add(user)
+    
     resume = Resume(
         id=uuid4(),
         filename="test_resume.pdf",
@@ -200,6 +210,15 @@ class TestPostgreSQLUniqueConstraints:
         setup = create_test_setup(db)
         candidate_id1 = setup["candidate_id"]
         candidate_id2 = uuid4()  # Different candidate
+        # Create user for candidate 2 (required for FK constraint)
+        user2 = User(
+            id=candidate_id2,
+            email=f"test_{candidate_id2}@example.com",
+            password_hash="test_hash",
+            full_name="Test Candidate 2"
+        )
+        db.add(user2)
+        db.commit()
         session_id = setup["session_id"]
         
         # Create a question

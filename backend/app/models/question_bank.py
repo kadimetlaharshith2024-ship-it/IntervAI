@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from sqlalchemy import Column, String, Text, Integer, DateTime, ForeignKey, Index, JSON, ARRAY, Boolean, func, Enum, BigInteger
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -66,7 +66,7 @@ class QuestionBankQuestion(Base):
     # Skill coverage tracking fields
     usage_count = Column(Integer, nullable=False, default=0)
     last_used_at = Column(DateTime(timezone=True), nullable=True)
-    usage_by_session = Column(JSON, nullable=False, default=list)  # Track which sessions used this question
+    usage_by_session = Column(JSONB, nullable=False, default=list)  # Track which sessions used this question
     quality_score = Column(Integer, nullable=False, default=3)  # Quality rating 1-5
     
     # Skill coverage tracking
@@ -86,6 +86,7 @@ class QuestionUsageHistory(Base):
     """Tracks when and how questions are used in interviews."""
     __tablename__ = "question_usage_history"
     __table_args__ = (
+        Index("uq_question_usage_history_question_session_type", "question_id", "session_id", "session_type", unique=True),
         Index("idx_quh_question_session", "question_id", "session_id"),
         Index("idx_quh_skill_date", "skill", "created_at"),
         {"extend_existing": True},
@@ -131,7 +132,7 @@ class CandidateQuestionHistory(Base):
     """Tracks which questions a candidate has seen to prevent repetition."""
     __tablename__ = "candidate_question_history"
     __table_args__ = (
-        Index("idx_cqh_candidate_question", "candidate_id", "question_bank_question_id", unique=True),
+        Index("uq_candidate_question_history_candidate_question_session", "candidate_id", "question_bank_question_id", "session_id", unique=True),
         Index("idx_cqh_candidate", "candidate_id"),
         {"extend_existing": True},
     )
