@@ -1,7 +1,8 @@
 """
 Test that alembic check reports no drift between models and database.
 This test verifies that the SQLAlchemy models match the database schema
-by running `alembic check` and asserting it passes.
+by running `alembic upgrade head` (which now works from empty DB via baseline)
+and then `alembic check` and asserting it passes.
 """
 import os
 import pytest
@@ -15,7 +16,7 @@ TEST_DB_URL = os.getenv("TEST_POSTGRES_URL", "postgresql+psycopg2://postgres:pos
 
 def test_alembic_check_no_drift():
     """
-    Run `alembic check` and assert no drift is detected.
+    Run `alembic upgrade head` then `alembic check` and assert no drift is detected.
     
     This test will fail if:
     - Models have columns/constraints not in the database
@@ -31,16 +32,12 @@ def test_alembic_check_no_drift():
     except Exception as e:
         pytest.skip(f"PostgreSQL test database not available: {e}")
     
-    # Create tables from models and stamp to head
-    from app.core.database import Base
-    import app.models  # noqa: F401 - ensures all models are registered
-    
-    Base.metadata.create_all(engine)
-    
-    # Stamp alembic to head
+    # Configure alembic
     alembic_cfg = Config("alembic.ini")
     alembic_cfg.set_main_option("sqlalchemy.url", TEST_DB_URL.replace("+psycopg2", ""))
-    command.stamp(alembic_cfg, "head")
+    
+    # Run alembic upgrade head (baseline migration ensures this works from empty DB)
+    command.upgrade(alembic_cfg, "head")
     
     # Run alembic check - this will raise SystemExit with code 1 if drift detected
     # or return normally if no drift
@@ -53,9 +50,6 @@ def test_alembic_check_no_drift():
         raise
     except Exception as e:
         pytest.fail(f"alembic check failed with error: {e}")
-    finally:
-        # Clean up
-        Base.metadata.drop_all(engine)
 
 
 if __name__ == "__main__":

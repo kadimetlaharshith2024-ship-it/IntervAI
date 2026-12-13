@@ -18,10 +18,22 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _has_enum_value(enum_name: str, value: str) -> bool:
+    """Check if an enum value exists in a PostgreSQL enum type."""
+    conn = op.get_bind()
+    result = conn.execute(sa.text("""
+        SELECT 1 FROM pg_enum e
+        JOIN pg_type t ON e.enumtypid = t.oid
+        WHERE t.typname = :enum_name AND e.enumlabel = :value
+    """), {"enum_name": enum_name, "value": value})
+    return result.scalar() is not None
+
+
 def upgrade() -> None:
     """Upgrade schema."""
-    # Add 'pending' to the review_status_enum
-    op.execute("ALTER TYPE review_status_enum ADD VALUE 'pending'")
+    # Add 'pending' to the review_status_enum if it doesn't exist
+    if not _has_enum_value('review_status_enum', 'pending'):
+        op.execute("ALTER TYPE review_status_enum ADD VALUE 'pending'")
 
 
 def downgrade() -> None:
