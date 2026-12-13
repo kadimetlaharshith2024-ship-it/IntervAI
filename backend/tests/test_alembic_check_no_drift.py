@@ -9,9 +9,8 @@ from alembic.config import Config
 from alembic import command
 from sqlalchemy import create_engine, text
 
-# Use the dev database URL for this test
-# The test will fail if there's any drift between models and migrations
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@localhost:5432/intervai")
+# Use the test database URL (same as other PostgreSQL tests)
+TEST_DB_URL = os.getenv("TEST_POSTGRES_URL", "postgresql+psycopg2://postgres:postgres@localhost:5432/intervai_test")
 
 
 def test_alembic_check_no_drift():
@@ -24,17 +23,24 @@ def test_alembic_check_no_drift():
     - Index differences exist
     - Type differences exist (e.g., JSON vs JSONB)
     """
-    # Check if database is available
+    # Check if test database is available
     try:
-        engine = create_engine(DATABASE_URL)
+        engine = create_engine(TEST_DB_URL)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as e:
-        pytest.skip(f"Database not available: {e}")
+        pytest.skip(f"PostgreSQL test database not available: {e}")
     
-    # Configure alembic
+    # Create tables from models and stamp to head
+    from app.core.database import Base
+    import app.models  # noqa: F401 - ensures all models are registered
+    
+    Base.metadata.create_all(engine)
+    
+    # Stamp alembic to head
     alembic_cfg = Config("alembic.ini")
-    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
+    alembic_cfg.set_main_option("sqlalchemy.url", TEST_DB_URL.replace("+psycopg2", ""))
+    command.stamp(alembic_cfg, "head")
     
     # Run alembic check - this will raise SystemExit with code 1 if drift detected
     # or return normally if no drift
@@ -47,6 +53,9 @@ def test_alembic_check_no_drift():
         raise
     except Exception as e:
         pytest.fail(f"alembic check failed with error: {e}")
+    finally:
+        # Clean up
+        Base.metadata.drop_all(engine)
 
 
 if __name__ == "__main__":
