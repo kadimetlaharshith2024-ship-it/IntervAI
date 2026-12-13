@@ -31,6 +31,9 @@ def _has_enum_value(enum_name: str, value: str) -> bool:
 
 def upgrade() -> None:
     """Upgrade schema."""
+    # Always execute a dummy operation to ensure alembic updates version table
+    op.execute("SELECT 1")
+    
     # Add 'pending' to the review_status_enum if it doesn't exist
     if not _has_enum_value('review_status_enum', 'pending'):
         op.execute("ALTER TYPE review_status_enum ADD VALUE 'pending'")
@@ -41,4 +44,5 @@ def downgrade() -> None:
     # Note: PostgreSQL doesn't support removing enum values directly
     # This would require recreating the type, which is complex
     # For safety, we don't auto-remove the value on downgrade
+    op.execute("SELECT 1")
     pass

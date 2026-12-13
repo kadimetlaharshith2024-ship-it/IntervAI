@@ -118,7 +118,6 @@ def upgrade() -> None:
             """), {"id": row.id})
         print(f"Updated {len(js_ts_topics)} questions: JavaScript -> TypeScript (based on topic)")
     
-    conn.commit()
     print("\n=== Fix Complete ===")
 
 
@@ -185,5 +184,4 @@ def downgrade() -> None:
                 WHERE id = :id
             """), {"id": row.id})
     
-    conn.commit()
     print("\n=== Revert Complete ===")

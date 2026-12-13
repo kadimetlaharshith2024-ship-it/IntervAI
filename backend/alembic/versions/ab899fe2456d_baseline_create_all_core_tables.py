@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    """Upgrade schema: Create all core tables from models."""
+    """Upgrade schema: Create all core tables from models with correct naming convention."""
     # Create review_status_enum type first
     op.execute("CREATE TYPE review_status_enum AS ENUM ('draft', 'reviewed', 'approved', 'deprecated', 'pending')")
 
