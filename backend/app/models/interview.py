@@ -51,6 +51,11 @@ class InterviewQuestion(Base):
     targeted_claim = Column(Text, nullable=True, default="")
     question_type = Column(String(20), nullable=False, default="skills")  # 'skills' or 'project'
 
+    # Slot state machine for Phase 3 (PENDING -> GENERATING -> READY | FAILED)
+    slot_status = Column(String(20), nullable=False, default="PENDING")  # PENDING, GENERATING, READY, FAILED
+    slot_position = Column(Integer, nullable=True)  # 1-6 for Q1-Q6
+    generation_error = Column(Text, nullable=True)  # Error message if generation failed
+
     # Phase 5 RAG Provenance & Grounding Fields
     target_project = Column(String(150), nullable=True)
     target_entity = Column(String(150), nullable=True)
