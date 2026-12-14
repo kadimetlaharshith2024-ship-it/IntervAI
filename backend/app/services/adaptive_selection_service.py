@@ -861,7 +861,6 @@ class AdaptiveSelectionEngine:
                         # Check if question bank has available questions for this skill/difficulty
                         # Only apply in skills phase
                         if is_skills_phase():
-                            from app.services.question_bank_service import question_bank_service
                             try:
                                 qb_selection = question_bank_service.select_questions_for_candidate(
                                     db,
@@ -1921,7 +1920,6 @@ class AdaptiveSelectionEngine:
             
             if is_skills_phase and selection.target_entity:
                 # Use Question Bank for Skills phase questions
-                from app.services.question_bank_service import question_bank_service
                 from app.schemas.question_bank import QuestionBankSelectionRequest
                 
                 # Get skill name from target_entity (already canonicalized)
