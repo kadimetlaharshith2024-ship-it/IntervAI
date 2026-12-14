@@ -29,6 +29,9 @@ class QuestionBankQuestion(Base):
     # Skill normalization - maps to canonical skill names
     skill = Column(String(100), nullable=False, index=True)
     
+    # FK to skills table (populated after skill normalization migration)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="SET NULL"), nullable=True, index=True)
+    
     # Topic area within the skill (e.g., "Multithreading", "Collections", "JVM")
     topic = Column(String(100), nullable=False)
     

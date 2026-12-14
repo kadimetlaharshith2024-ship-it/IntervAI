@@ -115,23 +115,6 @@ class InterviewSessionService:
         db.commit()
         db.refresh(session)
 
-        # TASK 5: Pre-generate Question 1 immediately upon session creation
-        try:
-            from app.services.adaptive_selection_service import adaptive_selection_service
-            v_str = adaptive_selection_service._get_state_version(session, db)
-            adaptive_selection_service.execute_prefetch(session.id, v_str, db)
-            db.refresh(session)
-        except Exception as e:
-            logger.warning(f"Failed to pre-generate Question 1 for session {session.id}: {e}")
-
-        # Phase 1.6: Pre-populate backup pool at session creation
-        try:
-            from app.services.adaptive_selection_service import adaptive_selection_service
-            adaptive_selection_service.ensure_backup_pool_populated(session, db, target_size=3)
-            db.refresh(session)
-        except Exception as e:
-            logger.warning(f"Failed to populate backup pool for session {session.id}: {e}")
-
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
         return session
 
@@ -147,6 +130,7 @@ class InterviewSessionService:
         - Q4-Q6: Project-based questions (from Projects section - LLM generated)
         
         The plan is generated based on the resume's extracted skills and projects.
+        Q1-Q3 are ALWAYS skill-based from the Question Bank. NEVER fall back to project questions.
         """
         from app.core.canonicalizer import canonicalize_entity
         from app.models.skill import ResumeSkill, Skill
@@ -165,19 +149,21 @@ class InterviewSessionService:
         )
         
         # Extract skill names for question bank selection
-        skill_names = [s.name for rs, s in resume_skills]
+        skill_names = [s.canonical_name for rs, s in resume_skills]
         
         # 2. Get projects from resume
         projects = db.query(Project).filter(Project.resume_id == resume_id).order_by(Project.project_identifier).all()
         
-        # 3. Generate Q1-Q3: Skills-based questions from Question Bank
+        # 3. Generate Q1-Q3: Skills-based questions from Question Bank (ALWAYS)
+        # Q1-Q3 MUST be skill-based from the Question Bank - NEVER fall back to project questions
+        skills_question_count = 0
         if skill_names:
             try:
                 selection_result = question_bank_service.select_questions_for_candidate(
                     db,
                     QuestionBankSelectionRequest(
                         candidate_skills=skill_names,
-                        difficulties=[initial_difficulty],
+                        difficulties=[initial_difficulty] * 3,
                         count=3,
                         candidate_id=None  # Will be set when session starts
                     )
@@ -194,62 +180,36 @@ class InterviewSessionService:
                             difficulty=q.difficulty_level,
                             target_project=f"QB:{q.id}"
                         ))
+                    else:
+                        # This should not happen if question bank has enough questions
+                        # Log error but continue - we still need 3 skill questions
+                        logger.error(f"Question bank missing questions for slot {i} for skills {skill_names}")
                 skills_question_count = sum(1 for slot in selection_result.slots if slot.question)
             except Exception as e:
                 logger.warning(f"Failed to select questions from question bank: {e}")
                 skills_question_count = 0
-        else:
-            skills_question_count = 0
         
-        # Fallback if question bank doesn't have enough questions
+        # Q1-Q3 MUST be skill-based - NO FALLBACK to project questions
+        # If question bank doesn't have enough questions, we still create placeholders
+        # with skill-based type and log the issue for monitoring
         if skills_question_count < 3:
-            # Categorize skills for better question distribution
-            skills_by_category: Dict[str, List[str]] = {}
-            for rs, s in resume_skills:
-                cat = s.category or "General"
-                if cat not in skills_by_category:
-                    skills_by_category[cat] = []
-                skills_by_category[cat].append(s.name)
+            logger.error(f"Question bank insufficient for 3 skill questions (got {skills_question_count}/3). "
+                        f"Skills requested: {skill_names}. Session will have reduced skill questions.")
             
-            # Priority order for skills categories
-            category_priority = [
-                "Programming Language",
-                "Framework",
-                "Database",
-                "DevOps",
-                "Cloud",
-                "AI/ML",
-                "Tool",
-                "Architecture",
-                "Software",
-                "General",
-            ]
-            
-            sorted_categories = sorted(
-                skills_by_category.keys(),
-                key=lambda c: category_priority.index(c) if c in category_priority else 999
-            )
-            
-            fb_idx = 0
-            fallback_categories = ["Fundamentals", "Implementation", "Architecture", "Security", "Performance"]
+            # Fill remaining slots with skill-based placeholders
             while skills_question_count < 3:
                 skills_question_count += 1
                 position = skills_question_count
                 # Use a skill from resume if available, otherwise generic
-                target_entity = None
-                for cat in sorted_categories:
-                    if skills_by_category[cat]:
-                        target_entity = skills_by_category[cat].pop(0)
-                        break
+                target_entity = skill_names[skills_question_count - 1] if skill_names else "General"
                 
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="skills",
                     target_entity=target_entity,
-                    category=fallback_categories[fb_idx % len(fallback_categories)],
+                    category="Fundamentals",
                     difficulty=initial_difficulty
                 ))
-                fb_idx += 1
         
         # 4. Generate Q4-Q6: Project-based questions
         project_question_count = 0
