@@ -323,8 +323,8 @@ def test_choosing_between_weakness_followup_and_uncovered_topic_budget(db_sessio
         db=db_session
     )
 
-    # Max consecutive follow-ups is 2
-    cfg = AdaptiveSelectionConfig(max_consecutive_followups=2)
+    # Max consecutive follow-ups is 2; stay in skills phase (4 questions)
+    cfg = AdaptiveSelectionConfig(max_consecutive_followups=2, skills_questions_count=4)
     selection = adaptive_selection_engine.determine_next_question_target(
         session_id=session.id,
         db=db_session,
@@ -409,7 +409,7 @@ def test_follow_up_budget_exhaustion(db_session: Session, populated_resume: Resu
     """
     session = session_service.create_session(resume_id=populated_resume.id, db=db_session)
 
-    # Add 5 questions
+    # Add 5 questions with evaluated answers (so they don't trigger idempotency return)
     for i in range(5):
         q = InterviewQuestion(
             id=uuid4(),
@@ -420,6 +420,17 @@ def test_follow_up_budget_exhaustion(db_session: Session, populated_resume: Resu
             difficulty=3
         )
         db_session.add(q)
+        db_session.flush()
+        # Add evaluated answer so question is not "active un-answered"
+        ans = InterviewAnswer(
+            id=uuid4(),
+            question_id=q.id,
+            session_id=session.id,
+            candidate_answer=f"Answer {i}",
+            status="EVALUATED",
+            overall_score=50.0
+        )
+        db_session.add(ans)
     db_session.commit()
 
     cfg = AdaptiveSelectionConfig(default_max_session_questions=5)

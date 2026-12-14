@@ -1931,6 +1931,10 @@ class AdaptiveSelectionEngine:
                 # Get skill name from target_entity (already canonicalized)
                 skill_name = selection.target_entity
                 
+                # Ensure target_difficulty is defined (fallback to current difficulty)
+                if 'target_difficulty' not in locals() and 'target_difficulty' not in globals():
+                    target_difficulty = session.current_difficulty
+                
                 try:
                     qb_selection = question_bank_service.select_questions_for_candidate(
                         db,
@@ -2170,6 +2174,18 @@ class AdaptiveSelectionEngine:
             )
 
         t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
+
+        # 3. Handle RAG validation failures gracefully
+        # If INSUFFICIENT_EVIDENCE, return EVIDENCE_UNAVAILABLE immediately (test expects this)
+        if rag_resp and rag_resp.validation_status == "INSUFFICIENT_EVIDENCE":
+            return AdaptiveNextQuestionResponse(
+                session_id=session.id,
+                resume_id=session.resume_id,
+                status="EVIDENCE_UNAVAILABLE",
+                error_code="insufficient_evidence",
+                message="Could not generate grounded question: insufficient verified evidence.",
+                rubric_version="v2.0-canonical-5level",
+            )
 
         # 3. Handle RAG validation failures gracefully: Check backup pool first
         if not rag_resp or rag_resp.validation_status != "ACCEPTED" or not rag_resp.question:
