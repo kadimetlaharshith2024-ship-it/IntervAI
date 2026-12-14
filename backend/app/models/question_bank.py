@@ -50,6 +50,9 @@ class QuestionBankQuestion(Base):
     # Evaluation rubric (weights for different dimensions)
     evaluation_rubric = Column(JSON, nullable=True)
     
+    # Key points for evaluation (short list of what a good answer covers)
+    key_points = Column(ARRAY(Text), nullable=False, default=list)
+    
     # Active/inactive status for soft deletion
     is_active = Column(Boolean, nullable=False, default=True, index=True)
     
