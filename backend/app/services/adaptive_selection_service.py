@@ -862,20 +862,26 @@ class AdaptiveSelectionEngine:
                         # Only apply in skills phase
                         if is_skills_phase():
                             try:
-                                qb_selection = question_bank_service.select_questions_for_candidate(
-                                    db,
-                                    QuestionBankSelectionRequest(
-                                        candidate_skills=[norm_name],
-                                        difficulties=[target_difficulty],
-                                        count=1,
-                                        candidate_id=None
+                                from sqlalchemy import inspect
+                                inspector = inspect(db.bind)
+                                if "question_bank_questions" not in inspector.get_table_names():
+                                    # Question bank not initialized (e.g., SQLite test DB), skip QB check
+                                    pass
+                                else:
+                                    qb_selection = question_bank_service.select_questions_for_candidate(
+                                        db,
+                                        QuestionBankSelectionRequest(
+                                            candidate_skills=[norm_name],
+                                            difficulties=[target_difficulty],
+                                            count=1,
+                                            candidate_id=None
+                                        )
                                     )
-                                )
-                                if not qb_selection.slots:
-                                    continue  # No questions in bank for this skill/difficulty
+                                    if not qb_selection.slots:
+                                        continue  # No questions in bank for this skill/difficulty
                             except Exception:
-                                # If question bank unavailable or error, skip this topic
-                                continue
+                                # If question bank unavailable or error, skip QB check but don't skip topic
+                                pass
                         uncovered_topics.append((t_name, t_val))
 
             if uncovered_topics and excluded_topics:
@@ -926,7 +932,7 @@ class AdaptiveSelectionEngine:
                     chosen_cat = "Fundamentals"
                     rationale_text = (
                         f"Topic '{chosen_topic_name}' ({chosen_type}) is part of candidate's project experience but being assessed "
-                        f"as a conceptual skill question in the skills phase (Q1-4)."
+                        f"as a conceptual skill question in the skills phase (Q1-4) for interview breadth coverage."
                     )
                 else:
                     chosen_cat = "Architecture"
