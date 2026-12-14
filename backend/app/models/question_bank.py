@@ -89,7 +89,7 @@ class QuestionUsageHistory(Base):
     """Tracks when and how questions are used in interviews."""
     __tablename__ = "question_usage_history"
     __table_args__ = (
-        Index("uq_question_usage_history_question_session_type", "question_id", "session_id", "session_type", unique=True),
+        Index("uq_question_usage_history_question_session_type_candidate", "question_id", "session_id", "session_type", "candidate_id", unique=True),
         Index("idx_quh_question_session", "question_id", "session_id"),
         Index("idx_quh_skill_date", "skill", "created_at"),
         {"extend_existing": True},
@@ -98,6 +98,7 @@ class QuestionUsageHistory(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     question_id = Column(UUID(as_uuid=True), ForeignKey("question_bank_questions.id", ondelete="CASCADE"), nullable=False, index=True)
     session_id = Column(UUID(as_uuid=True), ForeignKey("interview_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    candidate_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     skill = Column(String(100), nullable=False, index=True)
     topic = Column(String(100), nullable=True)
     difficulty_level = Column(Integer, nullable=False)

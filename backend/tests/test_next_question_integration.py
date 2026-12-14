@@ -70,7 +70,7 @@ def create_full_test_setup(db_session):
     db_session.add(resume)
     db_session.flush()
     
-    skill = Skill(name="Python", category="Programming Language")
+    skill = Skill(canonical_name="Python", category="Programming Language")
     db_session.add(skill)
     db_session.flush()
     

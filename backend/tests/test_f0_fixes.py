@@ -133,8 +133,8 @@ def sample_setup(db_session: Session):
     db_session.flush()
 
     # Skills
-    sk_py = Skill(name="Python", category="Programming Language")
-    sk_pg = Skill(name="PostgreSQL", category="Database")
+    sk_py = Skill(canonical_name="Python", category="Programming Language")
+    sk_pg = Skill(canonical_name="PostgreSQL", category="Database")
     db_session.add_all([sk_py, sk_pg])
     db_session.flush()
 

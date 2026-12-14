@@ -65,7 +65,7 @@ def test_record_question_usage_when_question_served(db_session):
     db.add(resume)
     db.flush()
     
-    skill = Skill(name="Python", category="Programming Language")
+    skill = Skill(canonical_name="Python", category="Programming Language")
     db.add(skill)
     db.flush()
     

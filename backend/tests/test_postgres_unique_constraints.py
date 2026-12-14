@@ -69,7 +69,7 @@ def create_test_setup(db_session):
     db_session.add(resume)
     db_session.flush()
     
-    skill = Skill(name="Python", category="Programming Language")
+    skill = Skill(canonical_name="Python", category="Programming Language")
     db_session.add(skill)
     db_session.flush()
     
@@ -125,6 +125,7 @@ class TestPostgreSQLUniqueConstraints:
         usage1 = QuestionUsageHistory(
             question_id=question.id,
             session_id=session_id,
+            candidate_id=candidate_id,
             skill="Python",
             topic="Async",
             difficulty_level=3,
@@ -138,6 +139,7 @@ class TestPostgreSQLUniqueConstraints:
         usage2 = QuestionUsageHistory(
             question_id=question.id,
             session_id=session_id,
+            candidate_id=candidate_id,
             skill="Python",
             topic="Async",
             difficulty_level=3,

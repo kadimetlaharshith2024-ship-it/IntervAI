@@ -1,5 +1,7 @@
 import re
 import logging
+import yaml
+from pathlib import Path
 from typing import List, Dict, List, Optional, Set, Tuple
 from collections import defaultdict
 from sqlalchemy.orm import Session
@@ -84,6 +86,11 @@ class SkillDiscoveryService:
         self._skill_aliases = self._load_skill_aliases()
         self._skill_section_cache = {}
         
+    @property
+    def _alias_index(self) -> Dict[str, str]:
+        """Backward compatibility alias for _skill_aliases."""
+        return self._skill_aliases
+    
     def _load_skill_aliases(self) -> Dict[str, str]:
         """Load skill aliases from YAML data file.
         
@@ -92,12 +99,7 @@ class SkillDiscoveryService:
             yaml.YAMLError: If the YAML file is malformed.
             ValueError: If the YAML structure is invalid (missing 'skill_aliases' key).
         """
-        from pathlib import Path
-        import yaml
-        SKILL_ALIASES_PATH = Path(__file__).parent.parent / "resources" / "skill_aliases_extended.yaml"
-        
-        if not SKILL_ALIASES_PATH.exists():
-            raise FileNotFoundError(f"Skill aliases file not found at {SKILL_ALIASES_PATH}")
+        SKILL_ALIASES_PATH = Path(__file__).parent.parent / "resources" / "skill_aliases.yaml"
         
         try:
             with open(SKILL_ALIASES_PATH, 'r', encoding='utf-8') as f:
@@ -124,11 +126,11 @@ class SkillDiscoveryService:
                     raise ValueError(f"Alias must be a string, got {type(alias).__name__} in '{canonical}'")
                 aliases[alias.lower()] = canonical
         return aliases
-    
+     
     def normalize_skill(self, skill: str) -> str:
-        """Normalize a skill name to its canonical form."""
-        return self._skill_aliases.get(skill.lower(), skill)
-
+        """Normalize a skill name to its canonical form (lowercase)."""
+        return self._skill_aliases.get(skill.lower(), skill.lower())
+ 
     def discover_skills_from_resume(self, resume_text: str) -> Dict[str, Dict]:
         """
         Discover and extract technical skills from all assessable sections of a resume.
@@ -250,11 +252,11 @@ class SkillDiscoveryService:
         else:
             skills[canonical]["contexts"].append(context)
             skills[canonical]["confidence"] = max(skills[canonical]["confidence"], confidence)
-    
+     
     def normalize_skill(self, skill: str) -> str:
-        """Normalize a skill name to its canonical form."""
-        return self._skill_aliases.get(skill.lower(), skill)
-    
+        """Normalize a skill name to its canonical form (lowercase)."""
+        return self._skill_aliases.get(skill.lower(), skill.lower())
+ 
     def _get_skill_category(self, skill_name: str) -> str:
         """Get the category for a skill from the taxonomy."""
         tax_entry = CANONICAL_TAXONOMY.get(skill_name)

@@ -92,10 +92,17 @@ def test_alembic_check_no_structural_drift():
     if result.returncode != 0:
         pytest.fail(f"alembic upgrade head failed: {result.stderr}")
     
-    # Verify database is at head
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-        assert result == "905af2365dd4", f"Database not at head, at {result}"
+        # Verify database is at head
+        with engine.connect() as conn:
+            result = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+            # Get the actual head revision from alembic
+            from alembic.config import Config
+            from alembic.script import ScriptDirectory
+            alembic_cfg = Config("alembic.ini")
+            alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+            script = ScriptDirectory.from_config(alembic_cfg)
+            head_revision = script.get_heads()[0]
+            assert result == head_revision, f"Database not at head, at {result}, expected {head_revision}"
     
     # Run alembic check
     result = subprocess.run(

@@ -94,7 +94,7 @@ def test_user_can_delete_own_resume_cascading(client: TestClient, test_db: Sessi
     test_db.commit()
 
     # 2. Add Skill and ResumeSkill
-    skill = Skill(name="Distributed Systems", category="Architecture")
+    skill = Skill(canonical_name="Distributed Systems", category="Architecture")
     test_db.add(skill)
     test_db.commit()
 

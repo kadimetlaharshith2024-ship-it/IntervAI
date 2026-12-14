@@ -116,10 +116,12 @@ class QuestionBankService:
         Matching order:
         1. Exact alias match (case-insensitive, normalized)
         2. Exact canonical name match (case-insensitive, normalized)
-        3. Fall through - return original skill name
+        3. Fall through - return normalized skill name (lowercase)
         
         Single-letter skills (C, R, Go) are protected by the alias definitions
         which use space-padded tokens for whole-token matching.
+        
+        Returns: lowercase normalized skill name (e.g., "javascript", "react")
         """
         if not skill:
             return skill
@@ -129,17 +131,17 @@ class QuestionBankService:
         # 1. Check alias index (exact match)
         if normalized in self._alias_index:
             skill_id = self._alias_index[normalized]
-            # Return the canonical name for this skill_id
+            # Return the canonical name for this skill_id (lowercase)
             canonical = self._get_canonical_by_id(skill_id)
             if canonical:
-                return canonical
+                return canonical.lower()
         
         # 2. Check canonical index (exact match)
         if normalized in self._canonical_index:
-            return self._get_canonical_by_id(self._canonical_index[normalized])
+            return self._get_canonical_by_id(self._canonical_index[normalized]).lower()
         
-        # 3. Fall through - return original
-        return skill
+        # 3. Fall through - return normalized (lowercase) skill name
+        return normalized
     
     def resolve_skill(self, raw_skill: str) -> Optional[int]:
         """Resolve a raw skill string to a skill_id.
@@ -173,7 +175,7 @@ class QuestionBankService:
         return None
     
     def _get_canonical_by_id(self, skill_id: int) -> Optional[str]:
-        """Get canonical name by skill_id from cache."""
+        """Get canonical name by skill_id from cache (lowercase)."""
         for canonical, sid in self._canonical_index.items():
             if sid == skill_id:
                 # Find the original canonical name (not normalized)
@@ -183,7 +185,7 @@ class QuestionBankService:
                 db = SessionLocal()
                 try:
                     skill = db.query(Skill).filter(Skill.id == skill_id).first()
-                    return skill.canonical_name if skill else None
+                    return skill.canonical_name.lower() if skill else None
                 finally:
                     db.close()
         return None
@@ -213,7 +215,7 @@ class QuestionBankService:
                     try:
                         skill = db.query(Skill).filter(Skill.id == skill_id).first()
                         if skill:
-                            best_match = (skill.canonical_name, skill_id, score)
+                            best_match = (skill.canonical_name.lower(), skill_id, score)
                             best_score = score
                     finally:
                         db.close()
@@ -811,34 +813,112 @@ class QuestionBankService:
         was_evaluated: bool = False,
         score: Optional[int] = None,
         session_type: str = "interview"
-    ) -> None:
-        """Record that a question was used in a session."""
-        from app.models.question_bank import QuestionUsageHistory
+    ) -> bool:
+        """Record that a question was used in a session.
+        
+        Returns True if a new record was created, False if it already existed (idempotent).
+        """
+        from app.models.question_bank import QuestionUsageHistory, SkillCoverage, CandidateQuestionHistory
         from uuid import uuid4
         from datetime import datetime, timezone
+        
+        # Defensive: validate question_id is a valid UUID and exists
+        question = db.query(QuestionBankQuestion).filter(QuestionBankQuestion.id == question_id).first()
+        if not question:
+            logger.warning(f"record_question_usage: QuestionBankQuestion not found for id={question_id}")
+            return False
+        
+        # Defensive: ensure question is a QuestionBankQuestion, not InterviewSession
+        if not hasattr(question, 'skill'):
+            logger.warning(f"record_question_usage: question object missing 'skill' attribute, type={type(question)}")
+            return False
+        
+        # Check for existing record (idempotency) - unique on (question_id, session_id, session_type, candidate_id)
+        existing = db.query(QuestionUsageHistory).filter(
+            QuestionUsageHistory.question_id == question_id,
+            QuestionUsageHistory.session_id == session_id,
+            QuestionUsageHistory.session_type == session_type,
+            QuestionUsageHistory.candidate_id == candidate_id
+        ).first()
+        
+        if existing:
+            return False  # Idempotent: already recorded
         
         usage = QuestionUsageHistory(
             id=uuid4(),
             question_id=question_id,
             session_id=session_id,
-            skill="",  # Will be populated from question
-            topic=None,
-            difficulty_level=0,
+            candidate_id=candidate_id,
+            skill=question.skill or "",  # Use question's skill field
+            topic=question.topic,
+            difficulty_level=question.difficulty_level or 0,
             session_type=session_type,
             was_evaluated=was_evaluated,
             score=score,
             created_at=datetime.now(timezone.utc)
         )
         
-        # Get skill info from the question
-        question = db.query(QuestionBankQuestion).filter(QuestionBankQuestion.id == question_id).first()
-        if question:
-            usage.skill = question.skill
-            usage.topic = question.topic
-            usage.difficulty_level = question.difficulty_level
-        
         db.add(usage)
+        
+        # Increment usage_count on the question
+        question.usage_count = (question.usage_count or 0) + 1
+        question.last_used_at = datetime.now(timezone.utc)
+        
+        # Update usage_by_session JSONB field
+        session_id_str = str(session_id)
+        if question.usage_by_session is None:
+            question.usage_by_session = []
+        if session_id_str not in question.usage_by_session:
+            question.usage_by_session = question.usage_by_session + [session_id_str]
+        
+        # Force SQLAlchemy to detect the change
+        from sqlalchemy.orm.attributes import flag_modified
+        flag_modified(question, "usage_by_session")
+        
+        # Update skill_coverage
+        if question.skill and question.topic:
+            coverage = db.query(SkillCoverage).filter(
+                SkillCoverage.skill == question.skill,
+                SkillCoverage.topic == question.topic,
+                SkillCoverage.difficulty_level == question.difficulty_level
+            ).first()
+            
+            if not coverage:
+                coverage = SkillCoverage(
+                    skill=question.skill,
+                    topic=question.topic,
+                    difficulty_level=question.difficulty_level,
+                    min_required=5,
+                )
+                db.add(coverage)
+            
+            coverage.used_questions = (coverage.used_questions or 0) + 1
+            coverage.is_sufficient = (coverage.active_questions or 0) >= 5
+            coverage.updated_at = datetime.now(timezone.utc)
+        
+        # Create CandidateQuestionHistory if candidate_id provided
+        if candidate_id:
+            # Check for existing candidate history (idempotent)
+            existing_candidate = db.query(CandidateQuestionHistory).filter(
+                CandidateQuestionHistory.candidate_id == candidate_id,
+                CandidateQuestionHistory.question_bank_question_id == question_id,
+                CandidateQuestionHistory.session_id == session_id
+            ).first()
+            
+            if not existing_candidate:
+                candidate_history = CandidateQuestionHistory(
+                    id=uuid4(),
+                    candidate_id=candidate_id,
+                    question_bank_question_id=question_id,
+                    session_id=session_id,
+                    asked_at=datetime.now(timezone.utc),
+                    was_evaluated=was_evaluated,
+                    score=score
+                )
+                db.add(candidate_history)
+        
         db.commit()
+        return True
 
 
 question_bank_service = QuestionBankService()

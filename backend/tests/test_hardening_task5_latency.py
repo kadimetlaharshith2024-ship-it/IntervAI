@@ -53,7 +53,7 @@ class TestTask5LatencyHardening:
             raw_text="Fullstack Developer: Python, Django, PostgreSQL"
         )
         db_session.add(res)
-        sk = Skill(name="Python", category="Language")
+        sk = Skill(canonical_name="Python", category="Language")
         db_session.add(sk)
         db_session.flush()
 
