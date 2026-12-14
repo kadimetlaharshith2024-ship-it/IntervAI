@@ -172,12 +172,12 @@ class QuestionGenerationService:
 
         user_prompt += "<candidate_evidence>\n"
         for ev in evidence_payload:
-            user_prompt += f"[{ev.get('evidence_id')}]: {ev.get('text', '')}\n"
+            user_prompt += f"[{ev.get('evidence_id')}]: {strip_prompt_injection(ev.get('text', ''))}\n"
         for rel in relationships_payload:
             rel_type = rel.get("relation") or rel.get("rel")
-            user_prompt += f"[{rel.get('relationship_id')}]: {rel.get('source')} {rel_type} {rel.get('target')}\n"
+            user_prompt += f"[{rel.get('relationship_id')}]: {strip_prompt_injection(rel.get('source', ''))} {strip_prompt_injection(rel_type or '')} {strip_prompt_injection(rel.get('target', ''))}\n"
         for clm in claims_payload:
-            user_prompt += f"[{clm.get('claim_id')}]: {clm.get('text', '')}\n"
+            user_prompt += f"[{clm.get('claim_id')}]: {strip_prompt_injection(clm.get('text', ''))}\n"
         user_prompt += "</candidate_evidence>\n\n"
 
         if previously_asked_questions:
