@@ -2183,7 +2183,7 @@ class AdaptiveSelectionEngine:
                 resume_id=session.resume_id,
                 status="EVIDENCE_UNAVAILABLE",
                 error_code="insufficient_evidence",
-                message="Could not generate grounded question: insufficient verified evidence.",
+                message=rag_resp.message or "Could not generate grounded question: insufficient verified evidence.",
                 rubric_version="v2.0-canonical-5level",
             )
 

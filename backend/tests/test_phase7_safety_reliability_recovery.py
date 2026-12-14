@@ -306,7 +306,7 @@ def test_maximum_interview_question_budget_enforcement(db_session: Session, test
         session_metadata={"adaptive_config": {"max_questions": 2}}
     )
 
-    # Insert 2 questions to reach budget
+    # Insert 2 questions with evaluated answers to reach budget
     for i in range(2):
         q = InterviewQuestion(
             resume_id=test_resume.id,
@@ -316,6 +316,17 @@ def test_maximum_interview_question_budget_enforcement(db_session: Session, test
             difficulty=3
         )
         db_session.add(q)
+        db_session.flush()
+        # Add evaluated answer so question is not "active un-answered"
+        ans = InterviewAnswer(
+            id=uuid4(),
+            question_id=q.id,
+            session_id=session.id,
+            candidate_answer=f"Answer {i + 1}",
+            status="EVALUATED",
+            overall_score=50.0
+        )
+        db_session.add(ans)
     db_session.commit()
 
     # Generation returns explicit BUDGET_EXHAUSTED
