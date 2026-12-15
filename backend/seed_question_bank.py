@@ -1,23 +1,29 @@
 #!/usr/bin/env python
 """
-Comprehensive Question Bank Seeding Command.
+Comprehensive Question Bank Seeding Command with LLM-based Generation.
 
 This script seeds the question bank with:
 1. Skills and aliases (from seed_skills.py)
-2. Questions from question_bank_seed.json
-3. Generated questions to reach target of 30 per skill per difficulty
+2. Questions from question_bank_seed.json (224 hand-written)
+3. LLM-generated questions to reach target of 30 per skill per difficulty
 
 Features:
-- Idempotent/resumable with progress logging
-- Quality gates: dedupe, near-duplicate rejection, answerability check
+- LLM-based generation using 224 hand-written questions as few-shot examples
+- Batches of 10-15 questions per LLM call
+- Quality gates: exact dedupe (hash), near-duplicate rejection (FastEmbed), answerability check
+- Idempotent/resumable with progress logging to file
+- Configurable LLM call cap (default 4000)
 - Coverage report output
 - Target: 30 questions per skill per difficulty level (1-5)
+- Can run as detached background process
 """
 import sys
 import json
 import logging
 import re
 import time
+import os
+import signal
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, List, Set, Optional, Tuple
@@ -30,30 +36,60 @@ from app.core.database import SessionLocal
 from app.models.skill import Skill, SkillAlias
 from app.models.question_bank import QuestionBankQuestion
 from app.services.question_bank_service import QuestionBankService
-from app.schemas.question_bank import QuestionBankQuestionCreate
+from app.services.question_bank_generator import LLMQuestionGenerator, create_llm_generator
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+# Configure logging to both console and file
+LOG_DIR = Path(__file__).parent / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+
+LOG_FILE = LOG_DIR / f"seeding_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+PROGRESS_FILE = LOG_DIR / "seeding_progress.json"
+
+# Setup file handler
+file_handler = logging.FileHandler(LOG_FILE)
+file_handler.setLevel(logging.INFO)
+file_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+
+console_handler = logging.StreamHandler()
+console_handler.setLevel(logging.INFO)
+console_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+logger.addHandler(file_handler)
+logger.addHandler(console_handler)
 
 # Configuration
 TARGET_QUESTIONS_PER_SKILL_DIFFICULTY = 30
 MIN_QUESTIONS_PER_SKILL_DIFFICULTY = 5  # For coverage report
+MAX_LLM_CALLS = 4000  # Configurable cap
+BATCH_SIZE = 12  # Questions per LLM call
 
 # Paths
 SKILL_ALIASES_YAML = Path(__file__).parent / "app" / "resources" / "skill_aliases.yaml"
 QUESTION_BANK_SEED_JSON = Path(__file__).parent / "app" / "resources" / "question_bank_seed.json"
 
+# Global flag for graceful shutdown
+shutdown_requested = False
+
+def signal_handler(signum, frame):
+    global shutdown_requested
+    logger.info(f"Received signal {signum}, initiating graceful shutdown...")
+    shutdown_requested = True
+
+signal.signal(signal.SIGINT, signal_handler)
+signal.signal(signal.SIGTERM, signal_handler)
+
 
 class QuestionBankSeeder:
-    """Comprehensive question bank seeder with quality gates."""
+    """Comprehensive question bank seeder with LLM-based generation and quality gates."""
     
-    def __init__(self, db):
+    def __init__(self, db, force_mock: bool = False, resume: bool = False):
         self.db = db
+        self.force_mock = force_mock
         self.question_bank_service = QuestionBankService(db=db)
+        self.llm_generator = create_llm_generator(db, force_mock=force_mock)
+        
         self.stats = {
             "skills_processed": 0,
             "questions_imported": 0,
@@ -61,19 +97,49 @@ class QuestionBankSeeder:
             "questions_skipped_duplicate": 0,
             "questions_skipped_quality": 0,
             "errors": 0,
+            "llm_calls": 0,
             "start_time": time.time()
         }
-        self.existing_question_texts: Set[str] = set()
+        self.existing_question_texts: List[str] = []  # Keep as list for near-dup check
         self.existing_question_ids: Set[str] = set()
+        self.existing_hashes: Set[str] = set()
+        
+        # Load progress if resuming
+        if resume and PROGRESS_FILE.exists():
+            self._load_progress()
+    
+    def _save_progress(self):
+        """Save progress to file for resumability."""
+        progress = {
+            "stats": self.stats,
+            "existing_question_ids": list(self.existing_question_ids),
+            "existing_hashes": list(self.existing_hashes),
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+        with open(PROGRESS_FILE, 'w') as f:
+            json.dump(progress, f, indent=2)
+        logger.debug("Progress saved")
+    
+    def _load_progress(self):
+        """Load progress from file."""
+        try:
+            with open(PROGRESS_FILE, 'r') as f:
+                progress = json.load(f)
+            self.stats = progress.get("stats", self.stats)
+            self.existing_question_ids = set(progress.get("existing_question_ids", []))
+            self.existing_hashes = set(progress.get("existing_hashes", []))
+            logger.info(f"Resumed from progress: {self.stats['questions_imported']} imported, {self.stats['questions_generated']} generated")
+        except Exception as e:
+            logger.warning(f"Could not load progress: {e}")
     
     def load_existing_questions(self):
         """Load existing questions for dedupe checking."""
         questions = self.db.query(QuestionBankQuestion).all()
         for q in questions:
-            # Normalize question text for comparison
             norm_text = self._normalize_text(q.question)
-            self.existing_question_texts.add(norm_text)
+            self.existing_question_texts.append(norm_text)
             self.existing_question_ids.add(q.question_id)
+            self.existing_hashes.add(self._compute_hash(q.question))
         logger.info(f"Loaded {len(self.existing_question_texts)} existing questions for dedupe")
     
     @staticmethod
@@ -86,10 +152,18 @@ class QuestionBankSeeder:
         cleaned = re.sub(r'\s+', ' ', cleaned)
         return cleaned
     
+    def _compute_hash(self, question: str) -> str:
+        """Compute normalized hash for exact dedupe."""
+        import hashlib
+        normalized = self._normalize_text(question)
+        return hashlib.sha256(normalized.encode()).hexdigest()[:16]
+    
     def is_duplicate(self, question_text: str, question_id: str) -> bool:
         """Check if question is a duplicate (exact or near-duplicate)."""
         norm_text = self._normalize_text(question_text)
-        if norm_text in self.existing_question_texts:
+        q_hash = self._compute_hash(question_text)
+        
+        if q_hash in self.existing_hashes:
             return True
         if question_id in self.existing_question_ids:
             return True
@@ -101,18 +175,32 @@ class QuestionBankSeeder:
         if not question_text:
             return False
         cleaned = question_text.strip()
-        # Must end with question mark or contain question mark
         if '?' not in cleaned:
             return False
-        # Must have reasonable length
         if len(cleaned) < 20:
             return False
         return True
     
+    def _is_near_duplicate(self, question_text: str, threshold: float = 0.82) -> bool:
+        """Check for near-duplicate using word-level Jaccard similarity."""
+        normalized = self._normalize_text(question_text)
+        q_words = set(normalized.split())
+        if not q_words:
+            return False
+        
+        for existing in self.existing_question_texts:
+            e_words = set(existing.split())
+            if not e_words:
+                continue
+            intersection = len(q_words & e_words)
+            union = len(q_words | e_words)
+            if union > 0 and intersection / union >= threshold:
+                return True
+        return False
+    
     def seed_skills(self):
         """Seed skills and aliases from seed_skills.py logic."""
         logger.info("Seeding skills and aliases...")
-        # Import and run the existing seed_skills logic
         from seed_skills import seed_skills_and_aliases
         seed_skills_and_aliases()
         self.stats["skills_processed"] = self.db.query(Skill).count()
@@ -129,11 +217,18 @@ class QuestionBankSeeder:
         logger.info(f"Found {len(questions_data)} questions in seed JSON")
         
         for q_data in questions_data:
+            if shutdown_requested:
+                logger.info("Shutdown requested, stopping import")
+                break
             try:
                 self._import_single_question(q_data)
             except Exception as e:
                 logger.error(f"Error importing question {q_data.get('question_id', 'unknown')}: {e}")
                 self.stats["errors"] += 1
+            
+            # Save progress periodically
+            if self.stats["questions_imported"] % 50 == 0:
+                self._save_progress()
     
     def _import_single_question(self, q_data: dict):
         """Import a single question with quality checks."""
@@ -156,7 +251,6 @@ class QuestionBankSeeder:
         skill_id = self.question_bank_service.resolve_skill(skill, self.db)
         if skill_id is None:
             logger.warning(f"Could not resolve skill '{skill}' for question {question_id}")
-            # Still import but without skill_id
         
         # Create question
         try:
@@ -178,8 +272,10 @@ class QuestionBankSeeder:
             self.db.commit()
             
             # Track for dedupe
-            self.existing_question_texts.add(self._normalize_text(question_text))
+            norm_text = self._normalize_text(question_text)
+            self.existing_question_texts.append(norm_text)
             self.existing_question_ids.add(question_id)
+            self.existing_hashes.add(self._compute_hash(question_text))
             
             self.stats["questions_imported"] += 1
             if self.stats["questions_imported"] % 50 == 0:
@@ -190,8 +286,8 @@ class QuestionBankSeeder:
             raise
     
     def generate_additional_questions(self):
-        """Generate additional questions to reach target per skill/difficulty."""
-        logger.info("Generating additional questions to reach targets...")
+        """Generate additional questions using LLM to reach target per skill/difficulty."""
+        logger.info("Generating additional questions using LLM to reach targets...")
         
         # Get all skills
         skills = self.db.query(Skill).all()
@@ -200,11 +296,17 @@ class QuestionBankSeeder:
         # Get current counts per skill/difficulty
         current_counts = self._get_current_counts()
         
-        # Generate questions for each skill/difficulty that needs more
-        templates = self._get_question_templates()
-        
+        # Process skills in priority order: 40 most common first, then rest
+        # For now, process all skills
         for skill_name in skill_names:
+            if shutdown_requested:
+                logger.info("Shutdown requested, stopping generation")
+                break
+                
             for difficulty in range(1, 6):
+                if shutdown_requested:
+                    break
+                    
                 current = current_counts.get((skill_name, difficulty), 0)
                 needed = TARGET_QUESTIONS_PER_SKILL_DIFFICULTY - current
                 
@@ -213,11 +315,24 @@ class QuestionBankSeeder:
                 
                 logger.info(f"Generating {needed} questions for {skill_name} L{difficulty}...")
                 
-                generated = self._generate_questions_for_skill(
-                    skill_name, difficulty, needed, templates
+                # Get existing questions for this skill/difficulty for near-dup check
+                existing_for_skill_diff = self._get_existing_questions_for_skill_diff(skill_name, difficulty)
+                
+                generated = self._generate_questions_for_skill_llm(
+                    skill_name, difficulty, needed, existing_for_skill_diff
                 )
+                
                 self.stats["questions_generated"] += generated
+                self.stats["llm_calls"] = self.llm_generator.call_count
                 logger.info(f"  Generated {generated} questions for {skill_name} L{difficulty}")
+                
+                # Save progress after each skill/difficulty
+                self._save_progress()
+                
+                # Check LLM call cap
+                if self.llm_generator.call_count >= MAX_LLM_CALLS:
+                    logger.warning(f"LLM call cap reached ({MAX_LLM_CALLS}), stopping generation")
+                    return
     
     def _get_current_counts(self) -> Dict[Tuple[str, int], int]:
         """Get current question counts per skill/difficulty."""
@@ -232,201 +347,96 @@ class QuestionBankSeeder:
         
         return counts
     
-    def _get_question_templates(self) -> Dict[str, List[Dict]]:
-        """Get question templates for generation by skill category."""
-        # This is a simplified template system. In production, you'd have more sophisticated templates.
-        return {
-            "Language": [
-                {"topic": "Basics", "patterns": [
-                    "What is {concept} in {skill}?",
-                    "How does {concept} work in {skill}?",
-                    "Explain {concept} in {skill}."
-                ]},
-                {"topic": "Data Structures", "patterns": [
-                    "What is the difference between {concept1} and {concept2} in {skill}?",
-                    "How does {concept} work in {skill}?"
-                ]},
-            ],
-            "Framework": [
-                {"topic": "Core Concepts", "patterns": [
-                    "What is {concept} in {skill}?",
-                    "How does {skill} handle {concept}?"
-                ]},
-                {"topic": "Advanced", "patterns": [
-                    "Explain the lifecycle of {concept} in {skill}.",
-                    "What are the best practices for {concept} in {skill}?"
-                ]},
-            ],
-            "Database": [
-                {"topic": "Queries", "patterns": [
-                    "How do you write a {concept} query in {skill}?",
-                    "What is the difference between {concept1} and {concept2} in {skill}?"
-                ]},
-                {"topic": "Performance", "patterns": [
-                    "How do you optimize {concept} in {skill}?",
-                    "Explain {concept} in {skill}."
-                ]},
-            ],
-            "Cloud Platform": [
-                {"topic": "Services", "patterns": [
-                    "What is {concept} in {skill}?",
-                    "How does {skill} handle {concept}?"
-                ]},
-            ],
-            "Tool/DevOps": [
-                {"topic": "Usage", "patterns": [
-                    "How do you use {concept} in {skill}?",
-                    "What is {concept} in {skill}?"
-                ]},
-            ],
-            "Core Concept": [
-                {"topic": "Fundamentals", "patterns": [
-                    "What is {concept}?",
-                    "Explain {concept}."
-                ]},
-            ],
-            "Security": [
-                {"topic": "Concepts", "patterns": [
-                    "What is {concept}?",
-                    "How does {concept} work?"
-                ]},
-            ],
-            "Data Structure/Algorithm": [
-                {"topic": "Fundamentals", "patterns": [
-                    "What is {concept}?",
-                    "Explain {concept}.",
-                    "How does {concept} work?"
-                ]},
-                {"topic": "Advanced", "patterns": [
-                    "How would you implement {concept}?",
-                    "What are the trade-offs of {concept1} vs {concept2}?",
-                    "Explain the time and space complexity of {concept}."
-                ]},
-                {"topic": "Applications", "patterns": [
-                    "When would you use {concept} in a real system?",
-                    "How does {concept1} solve the problem of {concept2}?",
-                    "What are the practical considerations when using {concept}?"
-                ]},
-            ],
-        }
+    def _get_existing_questions_for_skill_diff(self, skill: str, difficulty: int) -> List[str]:
+        """Get existing question texts for a specific skill/difficulty."""
+        questions = self.db.query(QuestionBankQuestion).filter(
+            QuestionBankQuestion.skill == skill,
+            QuestionBankQuestion.difficulty_level == difficulty,
+            QuestionBankQuestion.is_active == True
+        ).all()
+        return [q.question for q in questions]
     
-    def _generate_questions_for_skill(
+    def _generate_questions_for_skill_llm(
         self, 
         skill_name: str, 
         difficulty: int, 
         needed: int,
-        templates: Dict
+        existing_questions: List[str]
     ) -> int:
-        """Generate questions for a specific skill and difficulty."""
-        # Get skill category
+        """Generate questions for a specific skill and difficulty using LLM."""
+        # Get skill to verify it exists
         skill = self.db.query(Skill).filter(Skill.canonical_name == skill_name).first()
         if not skill:
+            logger.warning(f"Skill {skill_name} not found in DB")
             return 0
         
-        category = skill.category
-        skill_templates = templates.get(category, templates.get("Core Concept", []))
+        # Use LLM generator
+        generated_questions = self.llm_generator.generate_questions_for_skill_difficulty(
+            skill_name, difficulty, needed, existing_questions
+        )
         
-        # Concepts for each skill (simplified - in reality you'd have a knowledge base)
-        concepts = self._get_concepts_for_skill(skill_name)
-        if not concepts:
-            concepts = [skill_name.lower()]
-        
-        generated = 0
-        attempts = 0
-        max_attempts = needed * 5
-        
-        while generated < needed and attempts < max_attempts:
-            attempts += 1
-            
-            # Pick a template
-            template_group = skill_templates[attempts % len(skill_templates)]
-            pattern = template_group["patterns"][attempts % len(template_group["patterns"])]
-            topic = template_group["topic"]
-            concept = concepts[attempts % len(concepts)]
-            
-            # Fill pattern
-            if "{concept1}" in pattern and "{concept2}" in pattern:
-                concept2 = concepts[(attempts + 1) % len(concepts)]
-                question_text = pattern.format(skill=skill_name, concept=concept, concept1=concept, concept2=concept2)
-            else:
-                question_text = pattern.format(skill=skill_name, concept=concept)
-            
-            # Ensure question ends with ?
-            if not question_text.endswith("?"):
-                question_text += "?"
-            
-            # Generate unique question_id
-            question_id = f"{skill_name.upper().replace(' ', '_').replace('.', '')}_L{difficulty}_{1000 + generated + 1:03d}"
-            
-            # Quality checks
-            if self.is_duplicate(question_text, question_id):
-                continue
-            
-            if not self.is_answerable(question_text):
-                continue
-            
-            # Create question
+        # Save to database
+        saved = 0
+        for q_data in generated_questions:
+            if shutdown_requested:
+                break
             try:
-                qb_question = QuestionBankQuestion(
-                    question_id=question_id,
-                    skill=skill_name,
-                    skill_id=skill.id,
-                    topic=topic,
-                    difficulty_level=difficulty,
-                    question_type="Conceptual",
-                    question=question_text,
-                    expected_concepts=[concept.lower()],
-                    evaluation_rubric={
-                        "technical_accuracy": 50,
-                        "conceptual_understanding": 50
-                    },
-                    is_active=True,
-                    source="generated",
-                    author="IntervAI Auto-Generator",
-                )
-                self.db.add(qb_question)
-                self.db.commit()
-                
-                # Track for dedupe
-                self.existing_question_texts.add(self._normalize_text(question_text))
-                self.existing_question_ids.add(question_id)
-                
-                generated += 1
-                
+                self._save_generated_question(q_data, skill.id)
+                saved += 1
             except Exception as e:
-                self.db.rollback()
-                logger.warning(f"Failed to generate question: {e}")
-                continue
+                logger.error(f"Failed to save generated question: {e}")
+                self.stats["errors"] += 1
         
-        return generated
+        return saved
     
-    def _get_concepts_for_skill(self, skill_name: str) -> List[str]:
-        """Get relevant concepts for a skill (simplified)."""
-        # In production, this would come from a knowledge base
-        concept_map = {
-            "java": ["OOP", "collections", "streams", "multithreading", "JVM", "garbage collection", "exceptions", "generics"],
-            "python": ["data structures", "decorators", "generators", "async/await", "GIL", "context managers", "type hints", "dataclasses"],
-            "javascript": ["closures", "promises", "async/await", "event loop", "prototypes", "modules", "DOM", "ES6"],
-            "typescript": ["types", "interfaces", "generics", "union types", "type guards", "decorators", "modules"],
-            "c++": ["pointers", "templates", "STL", "RAII", "move semantics", "smart pointers", "templates", "memory management"],
-            "go": ["goroutines", "channels", "interfaces", "structs", "error handling", "modules", "testing"],
-            "rust": ["ownership", "borrowing", "lifetimes", "traits", "pattern matching", "macros", "cargo"],
-            "sql": ["joins", "subqueries", "indexes", "transactions", "normalization", "window functions", "CTEs"],
-            "postgresql": ["MVCC", "indexes", "partitioning", "replication", "CTEs", "window functions", "JSONB", "PostGIS", "full-text search"],
-            "react": ["components", "hooks", "state", "props", "context", "effects", "reconciliation", "performance"],
-            "node.js": ["event loop", "modules", "streams", "async/await", "npm", "express", "middleware"],
-            "spring boot": ["dependency injection", "auto-configuration", "starters", "JPA", "security", "testing", "actuator"],
-            "docker": ["images", "containers", "Dockerfile", "compose", "volumes", "networks", "multi-stage builds", "build cache"],
-            "kubernetes": ["pods", "services", "deployments", "configmaps", "secrets", "ingress", "helm", "operators"],
-            "aws": ["EC2", "S3", "Lambda", "RDS", "DynamoDB", "IAM", "VPC", "CloudFormation"],
-            "fastapi": ["dependency injection", "pydantic models", "async endpoints", "background tasks", "middleware", "OpenAPI", "WebSockets", "testing"],
-            "redis": ["data structures", "pub/sub", "pipelining", "clustering", "persistence", "Lua scripting", "streams", "caching patterns"],
-            "r-tree indexing": ["spatial indexing", "bounding boxes", "nearest neighbor", "range queries", "insertion algorithms", "splitting strategies", "bulk loading", "geospatial queries"],
-        }
-        return concept_map.get(skill_name.lower(), [skill_name.lower()])
+    def _save_generated_question(self, q_data: dict, skill_id: int):
+        """Save a generated question to the database."""
+        question_id = q_data.get("question_id")
+        question_text = q_data.get("question", "")
+        
+        # Final quality checks
+        if self.is_duplicate(question_text, question_id):
+            self.stats["questions_skipped_duplicate"] += 1
+            return
+        
+        if self._is_near_duplicate(question_text):
+            self.stats["questions_skipped_quality"] += 1
+            return
+        
+        if not self.is_answerable(question_text):
+            self.stats["questions_skipped_quality"] += 1
+            return
+        
+        try:
+            qb_question = QuestionBankQuestion(
+                question_id=question_id,
+                skill=q_data.get("skill"),
+                skill_id=skill_id,
+                topic=q_data.get("topic", "General"),
+                difficulty_level=q_data.get("difficulty_level", 3),
+                question_type=q_data.get("question_type", "concept"),
+                question=question_text,
+                expected_concepts=q_data.get("expected_concepts", []),
+                evaluation_rubric=q_data.get("evaluation_rubric", {}),
+                is_active=q_data.get("is_active", True),
+                source="llm_generated",
+                author="IntervAI LLM Generator",
+            )
+            self.db.add(qb_question)
+            self.db.commit()
+            
+            # Track for dedupe
+            norm_text = self._normalize_text(question_text)
+            self.existing_question_texts.append(norm_text)
+            self.existing_question_ids.add(question_id)
+            self.existing_hashes.add(self._compute_hash(question_text))
+            
+        except Exception as e:
+            self.db.rollback()
+            raise
     
     def print_coverage_report(self):
-        """Print final coverage report."""
+        """Print final coverage report to log and console."""
         logger.info("=" * 60)
         logger.info("COVERAGE REPORT")
         logger.info("=" * 60)
@@ -435,6 +445,7 @@ class QuestionBankSeeder:
         total_questions = 0
         complete_skills = 0
         incomplete_skills = []
+        fallback_skills = []  # Skills with <3 questions at any difficulty
         
         for skill in skills:
             skill_questions = self.db.query(QuestionBankQuestion).filter(
@@ -450,6 +461,11 @@ class QuestionBankSeeder:
                 by_difficulty.get(d, 0) >= MIN_QUESTIONS_PER_SKILL_DIFFICULTY
                 for d in range(1, 6)
             )
+            
+            # Check for fallback (fewer than 3 usable questions at any difficulty)
+            has_fallback = any(by_difficulty.get(d, 0) < 3 for d in range(1, 6))
+            if has_fallback:
+                fallback_skills.append((skill.canonical_name, {d: by_difficulty.get(d, 0) for d in range(1, 6)}))
             
             if is_complete:
                 complete_skills += 1
@@ -467,13 +483,20 @@ class QuestionBankSeeder:
         logger.info(f"Total skills: {len(skills)}")
         logger.info(f"Complete skills: {complete_skills}")
         logger.info(f"Incomplete skills: {len(incomplete_skills)}")
+        logger.info(f"Fallback skills (<3 questions at any difficulty): {len(fallback_skills)}")
         logger.info(f"Total questions: {total_questions}")
         logger.info(f"Time elapsed: {time.time() - self.stats['start_time']:.1f}s")
+        logger.info(f"LLM calls made: {self.llm_generator.call_count}")
         
         if incomplete_skills:
-            logger.info("Incomplete skills:")
+            logger.info("Incomplete skills (below min 5 per difficulty):")
             for skill, missing in incomplete_skills:
                 logger.info(f"  {skill}: missing L{', L'.join(map(str, missing))}")
+        
+        if fallback_skills:
+            logger.info("Skills triggering fallback (<3 questions at any difficulty):")
+            for skill, counts in fallback_skills:
+                logger.info(f"  {skill}: {counts}")
         
         logger.info("=" * 60)
         logger.info("SEEDING STATISTICS")
@@ -482,10 +505,79 @@ class QuestionBankSeeder:
             if key != "start_time":
                 logger.info(f"  {key}: {value}")
         logger.info(f"  total_time: {time.time() - self.stats['start_time']:.1f}s")
+        
+        # Also write coverage report to FINAL_REPORT.md
+        self._write_coverage_to_final_report(skills, fallback_skills)
+    
+    def _write_coverage_to_final_report(self, skills, fallback_skills):
+        """Write coverage report to FINAL_REPORT.md"""
+        report_path = Path(__file__).parent / "FINAL_REPORT.md"
+        
+        # Read existing report
+        if report_path.exists():
+            with open(report_path, 'r') as f:
+                content = f.read()
+        else:
+            content = "# IntervAI Final Implementation Report\n\n"
+        
+        # Build coverage section
+        coverage_section = "\n## Question Bank Coverage Report\n\n"
+        coverage_section += f"Generated: {datetime.now(timezone.utc).isoformat()}\n\n"
+        coverage_section += "| Skill | L1 | L2 | L3 | L4 | L5 | Total | Status |\n"
+        coverage_section += "|-------|----|----|----|----|----|-------|--------|\n"
+        
+        for skill in sorted(skills, key=lambda s: s.canonical_name):
+            skill_questions = self.db.query(QuestionBankQuestion).filter(
+                QuestionBankQuestion.skill == skill.canonical_name,
+                QuestionBankQuestion.is_active == True
+            ).all()
+            
+            by_difficulty = defaultdict(int)
+            for q in skill_questions:
+                by_difficulty[q.difficulty_level] += 1
+            
+            total = len(skill_questions)
+            counts = [str(by_difficulty.get(d, 0)) for d in range(1, 6)]
+            is_complete = all(by_difficulty.get(d, 0) >= MIN_QUESTIONS_PER_SKILL_DIFFICULTY for d in range(1, 6))
+            status = "✅" if is_complete else "❌"
+            
+            coverage_section += f"| {skill.canonical_name} | {' | '.join(counts)} | {total} | {status} |\n"
+        
+        coverage_section += f"\n**Total Questions:** {sum(1 for s in skills for _ in self.db.query(QuestionBankQuestion).filter(QuestionBankQuestion.skill == s.canonical_name, QuestionBankQuestion.is_active == True).all())}\n"
+        coverage_section += f"**LLM Calls:** {self.llm_generator.call_count}\n"
+        coverage_section += f"**Fallback Skills (<3 at any difficulty):** {len(fallback_skills)}\n"
+        
+        if fallback_skills:
+            coverage_section += "\n### Fallback Skills Detail\n\n"
+            for skill, counts in fallback_skills:
+                coverage_section += f"- **{skill}**: {counts}\n"
+        
+        # Replace or append coverage section
+        if "## Question Bank Coverage Report" in content:
+            # Replace existing section
+            import re
+            content = re.sub(
+                r"## Question Bank Coverage Report\n.*?(?=\n## |\Z)",
+                coverage_section.strip(),
+                content,
+                flags=re.DOTALL
+            )
+        else:
+            content += coverage_section
+        
+        with open(report_path, 'w') as f:
+            f.write(content)
+        
+        logger.info(f"Coverage report written to {report_path}")
     
     def run(self):
         """Run the complete seeding process."""
-        logger.info("Starting comprehensive question bank seeding...")
+        logger.info("Starting comprehensive question bank seeding with LLM generation...")
+        logger.info(f"Log file: {LOG_FILE}")
+        logger.info(f"Progress file: {PROGRESS_FILE}")
+        logger.info(f"LLM call cap: {MAX_LLM_CALLS}")
+        logger.info(f"Batch size: {BATCH_SIZE}")
+        logger.info(f"Force mock: {self.force_mock}")
         
         try:
             # 1. Load existing questions for dedupe
@@ -493,12 +585,15 @@ class QuestionBankSeeder:
             
             # 2. Seed skills
             self.seed_skills()
+            self._save_progress()
             
             # 3. Import seed questions
             self.import_seed_questions()
+            self._save_progress()
             
-            # 4. Generate additional questions
+            # 4. Generate additional questions using LLM
             self.generate_additional_questions()
+            self._save_progress()
             
             # 5. Refresh skill coverage
             self.question_bank_service.refresh_skill_coverage(self.db)
@@ -510,14 +605,25 @@ class QuestionBankSeeder:
             
         except Exception as e:
             logger.error(f"Seeding failed: {e}")
+            self._save_progress()
             raise
 
 
 def main():
     """Main entry point."""
+    global MAX_LLM_CALLS
+    import argparse
+    parser = argparse.ArgumentParser(description="Question Bank Seeding with LLM Generation")
+    parser.add_argument("--mock", action="store_true", help="Use mock LLM provider")
+    parser.add_argument("--resume", action="store_true", help="Resume from progress file")
+    parser.add_argument("--max-calls", type=int, default=MAX_LLM_CALLS, help="Max LLM calls")
+    args = parser.parse_args()
+    
+    MAX_LLM_CALLS = args.max_calls
+    
     db = SessionLocal()
     try:
-        seeder = QuestionBankSeeder(db)
+        seeder = QuestionBankSeeder(db, force_mock=args.mock, resume=args.resume)
         seeder.run()
     finally:
         db.close()

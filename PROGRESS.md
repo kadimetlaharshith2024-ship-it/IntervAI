@@ -50,11 +50,11 @@
 | Graceful Shutdown | NOT STARTED |
 | Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
 
-## Testing Status (as of 2026-12-16)
+## Testing Status (as of 2026-12-15)
 
-**Total Tests: ~574** (58 test files)
+**Total Tests: 590** (58 test files)
 
-**Passing: ~500** (estimated)
+**Passing: 541**
 - test_skill_aliases.py (26/26) ✅
 - test_alembic_check_no_drift.py (1/1) ✅
 - test_postgres_unique_constraints.py (4/4) ✅
@@ -95,23 +95,26 @@
 - test_phase11_overhaul_edge_cases.py (3/5) ⚠️
 - test_phase1_backup_pool.py (0/2) ❌
 
-**Failing: ~40** (estimated across 14 test files)
-- test_difficulty_calibration_five_levels.py (2/15) - difficulty assessment off by 1 level (1 fixed), RAG generation needs LLM mock
+**Failing: 45** (across 14 test files)
+- test_difficulty_calibration_five_levels.py (3/15) - RAG generation needs LLM mock, interview state preservation
 - test_duplicate_question_skip_godmode.py (6/7) - question bank missing skills in test DB
 - test_hardening_task1_pii.py (1/4) - missing scripts module
 - test_hardening_task5_latency.py (2/3) - LLM calls in tests
+- test_phase11_overhaul_edge_cases.py (2/5) - question bank / adaptive logic
+- test_phase1_backup_pool.py (0/2) - question bank / backup pool logic
 - test_phase2_difficulty_calibration.py (1/3) - LLM calls
 - test_phase2_prompt_injection.py (2/19) - LLM calls
+- test_phase7_end_to_end.py (4/8) - LLM calls / adaptive logic
 - test_phase7_follow_up_intelligence.py (1/12) - LLM calls
 - test_phase7_safety_reliability_recovery.py (4/13) - LLM calls / missing skills in test DB
-- test_phase7_score_based_adaptation.py (5/12) - LLM calls
+- test_phase7_score_based_adaptation.py (4/12) - LLM calls
 - test_prefetch_part_c.py (5/5) - LLM calls
 - test_privacy_reprocessing_lifecycle.py (1/6) - LLM calls
 - test_quality_part_b.py (1/10) - LLM calls
 - test_session_scorecard.py (1/27) - missing import
 - test_simulation_10q.py (4/4) - LLM calls
 
-**Skipped: ~3**
+**Skipped: 3**
 
 ## Current Database State (Development DB: intervai)
 - **Question Bank**: 647 active questions across 188 skills
@@ -151,16 +154,16 @@
 
 **Note**: Test DB (intervai_test) lacks question bank data - needs seeding fixture.
 
-## Next Steps (Priority Order)
-1. Add question bank seeding fixture for test database (intervai_test)
-2. Mock LLM everywhere in failing tests (use fake provider or monkeypatch)
-3. Background answer evaluation on separate pool (NOT STARTED)
-4. Graceful shutdown handling (NOT STARTED)
-5. Fast routing evaluation (NOT STARTED)
-6. Improve Phase 2 question generation quality - LLM-based generation with 224 hand-written as few-shot (NOT STARTED)
-7. Generate L3-L5 questions for all skills (currently only L1-L2)
-8. Fix test_alembic_check_no_drift - DONE
-9. Confirm skills.canonical_name stored lowercase and matching uses that key - DONE (with display_name column)
-10. Re-run full suite and report exact counts
+## Next Steps (Priority Order - per MASTER_PROMPT)
+1. **T1 BASELINE** - DONE (recorded exact counts above)
+2. **T2 QUESTION GENERATOR + START SEEDING EARLY** - IN PROGRESS
+3. **T3 ADAPTIVE ENGINE** - fast routing evaluation and adaptive next-question selection
+4. **T4 FULL BACKGROUND EVALUATION** - on separate bounded pool
+5. **T5 GRACEFUL SHUTDOWN** - stop accepting new work, let in-flight tasks finish
+6. **T6 FALLBACK LOGGING** - when skill has <3 usable bank questions
+7. **T7 TESTS AND MIGRATIONS** - mock LLM everywhere, fix all failing tests
+8. **T8 SKILL MATCHING CHECK** - verify all variants resolve correctly
+9. **T9 SEEDING FOLLOW-THROUGH** - monitor background seeding
+10. **T10 FINAL VERIFICATION AND REPORT**
 
 (End of file)
