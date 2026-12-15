@@ -477,7 +477,7 @@ class QuestionBankSeeder:
             
             logger.info(f"  {skill.canonical_name}: {len(skill_questions)} questions - " +
                        ", ".join(f"L{d}: {by_difficulty.get(d, 0)}" for d in range(1, 6)) +
-                       f" {'✅' if is_complete else '❌'}")
+                       f" {'[OK]' if is_complete else '[FAIL]'}")
         
         logger.info("-" * 60)
         logger.info(f"Total skills: {len(skills)}")
@@ -539,7 +539,7 @@ class QuestionBankSeeder:
             total = len(skill_questions)
             counts = [str(by_difficulty.get(d, 0)) for d in range(1, 6)]
             is_complete = all(by_difficulty.get(d, 0) >= MIN_QUESTIONS_PER_SKILL_DIFFICULTY for d in range(1, 6))
-            status = "✅" if is_complete else "❌"
+            status = "[OK]" if is_complete else "[FAIL]"
             
             coverage_section += f"| {skill.canonical_name} | {' | '.join(counts)} | {total} | {status} |\n"
         
@@ -565,7 +565,7 @@ class QuestionBankSeeder:
         else:
             content += coverage_section
         
-        with open(report_path, 'w') as f:
+        with open(report_path, 'w', encoding='utf-8') as f:
             f.write(content)
         
         logger.info(f"Coverage report written to {report_path}")
@@ -613,15 +613,29 @@ def main():
     """Main entry point."""
     global MAX_LLM_CALLS
     import argparse
+    import os
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base
+    
     parser = argparse.ArgumentParser(description="Question Bank Seeding with LLM Generation")
     parser.add_argument("--mock", action="store_true", help="Use mock LLM provider")
     parser.add_argument("--resume", action="store_true", help="Resume from progress file")
     parser.add_argument("--max-calls", type=int, default=MAX_LLM_CALLS, help="Max LLM calls")
+    parser.add_argument("--test-db", action="store_true", help="Use test database (intervai_test)")
     args = parser.parse_args()
     
     MAX_LLM_CALLS = args.max_calls
     
-    db = SessionLocal()
+    # Use test database if requested or if DATABASE_URL env var is set to intervai_test
+    test_db_url = os.environ.get("DATABASE_URL")
+    if args.test_db or (test_db_url and "intervai_test" in test_db_url):
+        engine = create_engine(test_db_url or "postgresql+psycopg2://postgres:postgres@localhost:5432/intervai_test")
+        TestSessionLocal = sessionmaker(bind=engine)
+        db = TestSessionLocal()
+    else:
+        db = SessionLocal()
+    
     try:
         seeder = QuestionBankSeeder(db, force_mock=args.mock, resume=args.resume)
         seeder.run()

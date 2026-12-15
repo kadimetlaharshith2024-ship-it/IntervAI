@@ -22,6 +22,7 @@ from app.schemas.session import (
 )
 from app.services.evaluation.scorecard import scorecard_aggregator
 from app.services.fallback_logging import check_session_skill_coverage
+from app.services.adaptive_selection_service import adaptive_selection_engine
 
 logger = logging.getLogger(__name__)
 

@@ -22,10 +22,12 @@ from app.services.knowledge_state_service import knowledge_state_service
 from app.services.adaptive_selection_service import (
     adaptive_selection_engine,
     AdaptiveSelectionConfig,
+    background_generate_project_question,
 )
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
+    AdaptiveQuestionSelectionRequest,
     AdaptiveNextQuestionResponse,
 )
 from app.schemas.rag import QuestionGenerationRequest, QuestionGenerationResponse, QuestionOutputSchema
@@ -76,6 +78,38 @@ def multi_topic_resume(db_session: Session) -> Resume:
 
     for sk in skills:
         db_session.add(ResumeSkill(resume_id=resume.id, skill_id=sk.id, extraction_confidence=0.92))
+
+    # Add question bank questions for each skill at each difficulty (3 per skill per difficulty)
+    from app.models.question_bank import QuestionBankQuestion
+    import itertools
+    
+    question_id_counter = 0
+    skill_names = ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"]
+    skill_ids = {sk.canonical_name: sk.id for sk in skills}
+    
+    for skill_name in skill_names:
+        skill_id = skill_ids[skill_name]
+        for difficulty in range(1, 6):
+            for i in range(3):  # 3 questions per skill per difficulty
+                question_id = f"{skill_name.upper()}_L{difficulty}_{question_id_counter:04d}"
+                question_id_counter += 1
+                
+                q = QuestionBankQuestion(
+                    question_id=question_id,
+                    skill=skill_name,
+                    skill_id=skill_id,
+                    topic=skill_name,
+                    difficulty_level=difficulty,
+                    question_type="concept" if difficulty <= 2 else ("design" if difficulty >= 4 else "scenario"),
+                    question=f"Test question {question_id_counter} for {skill_name} at difficulty {difficulty}?",
+                    expected_concepts=[skill_name.lower()],
+                    evaluation_rubric={"technical_accuracy": 50, "conceptual_understanding": 50},
+                    is_active=True,
+                    source="test_fixture",
+                    author="Test Fixture",
+                )
+                db_session.add(q)
+    db_session.flush()
 
     rel = Relationship(
         id=uuid4(),
@@ -199,10 +233,63 @@ def test_duplicate_candidate_automatically_skipped_and_different_valid_question_
     discard that candidate, exclude the rejected concept, select a different
     technical dimension, and generate and return a valid alternative question.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    # Mock background project question generation to avoid background thread issues
+    with patch('app.services.adaptive_selection_service.background_generate_project_question'):
+        session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
 
-    # Pre-existing question in session
-    existing_q = InterviewQuestion(
+    # Add pre-generated project question for Q4 to avoid prefetch wait
+    q4_prefetch_id = uuid4()
+    session.session_state = {
+        "project_prefetch_q4": {
+            "question_id": str(q4_prefetch_id),
+            "question": {
+                "question": "How would you structure database indexing and query plans in PostgreSQL for PaymentGateway?",
+                "category": "Architecture",
+                "difficulty": 3,
+                "target_project": "PaymentGateway",
+                "target_entity": "PostgreSQL",
+                "evidence_text": "Implemented distributed Redis locking preventing double payments under 10k RPS load.",
+            },
+            "state_version": "test_version",
+            "selection": {
+                "target_topic": "PostgreSQL",
+                "target_project": "PaymentGateway",
+                "category": "Architecture",
+                "difficulty": 3,
+            }
+        }
+    }
+    db_session.commit()
+
+    duplicate_candidate_text = "How did you set up distributed Redis locks in PaymentGateway under high concurrency?"
+    valid_candidate_text = "How would you structure database indexing and query plans in PostgreSQL for PaymentGateway?"
+
+    # Pre-existing questions: Q1, Q2, Q3 (skills phase complete) so next is Q4 (project phase)
+    q1 = InterviewQuestion(
+        resume_id=multi_topic_resume.id,
+        session_id=session.id,
+        question_text="What is a Python decorator and how does it work?",
+        category="Language Feature",
+        difficulty=2,
+        target_project=None,
+        target_entity="Python",
+        evidence_text="Python decorators allow modifying function behavior.",
+        slot_status="READY",
+        slot_position=1,
+    )
+    q2 = InterviewQuestion(
+        resume_id=multi_topic_resume.id,
+        session_id=session.id,
+        question_text="How do you handle database migrations in FastAPI with SQLAlchemy?",
+        category="Framework",
+        difficulty=3,
+        target_project=None,
+        target_entity="FastAPI",
+        evidence_text="FastAPI integrates with SQLAlchemy for database operations.",
+        slot_status="READY",
+        slot_position=2,
+    )
+    q3 = InterviewQuestion(
         resume_id=multi_topic_resume.id,
         session_id=session.id,
         question_text="How did you configure Redis distributed locking in PaymentGateway to handle high concurrency?",
@@ -210,14 +297,25 @@ def test_duplicate_candidate_automatically_skipped_and_different_valid_question_
         difficulty=3,
         target_project="PaymentGateway",
         target_entity="Redis",
-        evidence_text="Implemented distributed Redis locking preventing double payments under 10k RPS load."
+        evidence_text="Implemented distributed Redis locking preventing double payments under 10k RPS load.",
+        slot_status="READY",
+        slot_position=3,
     )
-    db_session.add(existing_q)
+    db_session.add_all([q1, q2, q3])
+    db_session.flush()
+    
+    # Add answers to all pre-existing questions so idempotency check doesn't return them
+    for q in [q1, q2, q3]:
+        ans = InterviewAnswer(
+            question_id=q.id,
+            session_id=session.id,
+            candidate_answer=f"Answer for {q.question_text[:30]}...",
+            overall_score=7.5,
+            status="EVALUATED"
+        )
+        db_session.add(ans)
     db_session.commit()
-
-    duplicate_candidate_text = "How did you set up distributed Redis locks in PaymentGateway under high concurrency?"
-    valid_candidate_text = "How would you structure database indexing and query plans in PostgreSQL for PaymentGateway?"
-
+    
     call_count = 0
     generated_targets = []
 

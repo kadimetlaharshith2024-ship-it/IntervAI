@@ -1,0 +1,76 @@
+2026-12-16 02:26:55,276 - INFO - Starting comprehensive question bank seeding with LLM generation...
+2026-12-16 02:26:55,276 - INFO - Log file: C:\Users\kadim\OneDrive\Desktop\IntervAI\backend\logs\seeding_20261216_022655.log
+2026-12-16 02:26:55,276 - INFO - Progress file: C:\Users\kadim\OneDrive\Desktop\IntervAI\backend\logs\seeding_progress.json
+2026-12-16 02:26:55,277 - INFO - LLM call cap: 4000
+2026-12-16 02:26:55,277 - INFO - Batch size: 12
+2026-12-16 02:26:55,277 - INFO - Force mock: False
+2026-12-16 02:26:55,319 - INFO - Loaded 181 existing questions for dedupe
+2026-12-16 02:26:55,321 - INFO - Seeding skills and aliases...
+2026-12-16 02:26:55,956 - INFO - Skills seeded: 124
+2026-12-16 02:26:55,960 - INFO - Importing questions from seed JSON...
+2026-12-16 02:26:55,963 - INFO - Found 224 questions in seed JSON
+2026-12-16 02:26:55,997 - WARNING - Skipping unanswerable question: JAVA_L2_014
+2026-12-16 02:26:56,000 - WARNING - Skipping unanswerable question: JAVA_L3_015
+2026-12-16 02:26:56,017 - WARNING - Skipping unanswerable question: JAVA_L4_021
+2026-12-16 02:26:56,029 - WARNING - Skipping unanswerable question: JAVA_L4_025
+2026-12-16 02:26:56,033 - WARNING - Skipping unanswerable question: JAVA_L4_026
+2026-12-16 02:26:56,037 - WARNING - Skipping unanswerable question: JAVA_L5_028
+2026-12-16 02:26:56,042 - WARNING - Skipping unanswerable question: JAVA_L5_030
+2026-12-16 02:26:56,047 - WARNING - Skipping unanswerable question: JAVA_L5_032
+2026-12-16 02:26:56,103 - WARNING - Skipping unanswerable question: PYTHON_L4_053
+2026-12-16 02:26:56,110 - WARNING - Skipping unanswerable question: PYTHON_L4_056
+2026-12-16 02:26:56,114 - WARNING - Skipping unanswerable question: PYTHON_L4_058
+2026-12-16 02:26:56,117 - WARNING - Skipping unanswerable question: PYTHON_L5_059
+2026-12-16 02:26:56,127 - WARNING - Skipping unanswerable question: PYTHON_L5_062
+2026-12-16 02:26:56,129 - WARNING - Skipping unanswerable question: PYTHON_L5_063
+2026-12-16 02:26:56,132 - WARNING - Skipping unanswerable question: PYTHON_L5_064
+2026-12-16 02:26:56,165 - WARNING - Skipping unanswerable question: JAVASCRIPT_L2_074
+2026-12-16 02:26:56,172 - WARNING - Skipping unanswerable question: JAVASCRIPT_L2_076
+2026-12-16 02:26:56,179 - WARNING - Skipping unanswerable question: JAVASCRIPT_L3_079
+2026-12-16 02:26:56,193 - WARNING - Skipping unanswerable question: JAVASCRIPT_L4_085
+2026-12-16 02:26:56,197 - WARNING - Skipping unanswerable question: JAVASCRIPT_L4_086
+2026-12-16 02:26:56,206 - WARNING - Skipping unanswerable question: JAVASCRIPT_L4_089
+2026-12-16 02:26:56,209 - WARNING - Skipping unanswerable question: JAVASCRIPT_L4_090
+2026-12-16 02:26:56,212 - WARNING - Skipping unanswerable question: JAVASCRIPT_L5_091
+2026-12-16 02:26:56,219 - WARNING - Skipping unanswerable question: JAVASCRIPT_L5_093
+2026-12-16 02:26:56,222 - WARNING - Skipping unanswerable question: JAVASCRIPT_L5_094
+2026-12-16 02:26:56,253 - WARNING - Skipping unanswerable question: TYPESCRIPT_L1_103
+2026-12-16 02:26:56,303 - WARNING - Skipping unanswerable question: TYPESCRIPT_L4_117
+2026-12-16 02:26:56,310 - WARNING - Skipping unanswerable question: TYPESCRIPT_L4_119
+2026-12-16 02:26:56,324 - WARNING - Skipping unanswerable question: TYPESCRIPT_L5_123
+2026-12-16 02:26:56,332 - WARNING - Skipping unanswerable question: TYPESCRIPT_L5_125
+2026-12-16 02:26:56,372 - WARNING - Skipping unanswerable question: SQL_L2_137
+2026-12-16 02:26:56,382 - WARNING - Skipping unanswerable question: SQL_L2_140
+2026-12-16 02:26:56,426 - WARNING - Skipping unanswerable question: SQL_L5_156
+2026-12-16 02:26:56,431 - WARNING - Skipping unanswerable question: SQL_L5_158
+2026-12-16 02:26:56,453 - WARNING - Skipping unanswerable question: SPRINGBOOT_L1_164
+2026-12-16 02:26:56,528 - WARNING - Skipping unanswerable question: SPRINGBOOT_L4_181
+2026-12-16 02:26:56,542 - WARNING - Skipping unanswerable question: SPRINGBOOT_L4_183
+2026-12-16 02:26:56,569 - WARNING - Skipping unanswerable question: SPRINGBOOT_L5_187
+2026-12-16 02:26:56,579 - WARNING - Skipping unanswerable question: SPRINGBOOT_L5_189
+2026-12-16 02:26:56,587 - WARNING - Skipping unanswerable question: SPRINGBOOT_L5_190
+2026-12-16 02:26:56,689 - WARNING - Skipping unanswerable question: REACT_L4_213
+2026-12-16 02:26:56,709 - WARNING - Skipping unanswerable question: REACT_L5_219
+2026-12-16 02:26:56,719 - WARNING - Skipping unanswerable question: REACT_L5_222
+2026-12-16 02:26:56,728 - INFO - Generating additional questions using LLM to reach targets...
+2026-12-16 02:26:56,752 - INFO - Generating 22 questions for Java L1...
+2026-12-16 02:27:12,607 - INFO -   Generated 22 questions for Java L1
+2026-12-16 02:27:12,609 - INFO - Generating 25 questions for Java L2...
+2026-12-16 02:27:19,251 - INFO -   Generated 0 questions for Java L2
+2026-12-16 02:27:19,253 - INFO - Generating 24 questions for Java L3...
+2026-12-16 02:27:27,533 - INFO -   Generated 0 questions for Java L3
+2026-12-16 02:27:27,535 - INFO - Generating 27 questions for Java L4...
+2026-12-16 02:27:35,208 - INFO -   Generated 0 questions for Java L4
+2026-12-16 02:27:35,210 - INFO - Generating 27 questions for Java L5...
+2026-12-16 02:27:43,707 - INFO -   Generated 0 questions for Java L5
+2026-12-16 02:27:43,711 - INFO - Generating 22 questions for Python L1...
+2026-12-16 02:27:58,234 - INFO -   Generated 22 questions for Python L1
+2026-12-16 02:27:58,236 - INFO - Generating 24 questions for Python L2...
+2026-12-16 02:28:05,463 - INFO -   Generated 0 questions for Python L2
+2026-12-16 02:28:05,464 - INFO - Generating 24 questions for Python L3...
+2026-12-16 02:28:21,344 - INFO -   Generated 12 questions for Python L3
+2026-12-16 02:28:21,345 - INFO - Generating 27 questions for Python L4...
+2026-12-16 02:28:28,697 - INFO -   Generated 0 questions for Python L4
+2026-12-16 02:28:28,701 - INFO - Generating 28 questions for Python L5...
+2026-12-16 02:28:40,191 - INFO -   Generated 0 questions for Python L5
+2026-12-16 02:28:40,195 - INFO - Generating 22 questions for JavaScript L1...

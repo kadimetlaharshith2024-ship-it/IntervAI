@@ -10,6 +10,7 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
+from uuid import UUID
 from pathlib import Path
 from threading import Lock
 
@@ -139,7 +140,10 @@ def check_session_skill_coverage(
     from app.models.interview import InterviewSession
     from app.models.skill import ResumeSkill
     
-    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    # Convert string session_id to UUID for database query
+    session_uuid = UUID(session_id) if isinstance(session_id, str) else session_id
+    
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_uuid).first()
     if not session:
         return []
     
