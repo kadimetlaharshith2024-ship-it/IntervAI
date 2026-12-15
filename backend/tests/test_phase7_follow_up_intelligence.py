@@ -78,11 +78,11 @@ def test_resume(db_session: Session) -> Resume:
     db_session.flush()
 
     # Skills
-    sk1 = Skill(id=301, name="Python", category="Language")
-    sk2 = Skill(id=302, name="FastAPI", category="Framework")
-    sk3 = Skill(id=303, name="PostgreSQL", category="Database")
-    sk4 = Skill(id=304, name="Docker", category="Tool/DevOps")
-    sk5 = Skill(id=305, name="Redis", category="Database")
+    sk1 = Skill(id=301, canonical_name="Python", category="Language")
+    sk2 = Skill(id=302, canonical_name="FastAPI", category="Framework")
+    sk3 = Skill(id=303, canonical_name="PostgreSQL", category="Database")
+    sk4 = Skill(id=304, canonical_name="Docker", category="Tool/DevOps")
+    sk5 = Skill(id=305, canonical_name="Redis", category="Database")
     db_session.add_all([sk1, sk2, sk3, sk4, sk5])
     db_session.flush()
 

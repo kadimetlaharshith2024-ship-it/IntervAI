@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, Index, ARRAY, JSON, func
+from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, Index, JSON, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -117,8 +117,8 @@ class InterviewAnswer(Base):
 
     # Reused existing field: evaluation_feedback (Text summary)
     evaluation_feedback = Column(Text, nullable=True)
-    # Reused existing field: identified_gaps (ARRAY(Text) / JSON)
-    identified_gaps = Column(ARRAY(Text), nullable=True)
+    # Reused existing field: identified_gaps (JSON list)
+    identified_gaps = Column(JSON, nullable=True, default=list)
 
     strengths = Column(JSON, nullable=True, default=list)
     weaknesses = Column(JSON, nullable=True, default=list)

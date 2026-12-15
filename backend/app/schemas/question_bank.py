@@ -1,11 +1,11 @@
 from uuid import UUID
 from datetime import datetime
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Annotated
 from pydantic import BaseModel, Field, ConfigDict
 from enum import Enum
 
 
-class SlotStatus(str, Enum):
+class SlotStatus(Enum):
     """Status of a question slot in the selection result."""
     FILLED = "filled"
     MISSING_SKILL = "missing_skill"
@@ -15,10 +15,12 @@ class SlotStatus(str, Enum):
 
 class QuestionSlotResult(BaseModel):
     """Result for a single question slot."""
+    model_config = ConfigDict(use_enum_values=False, from_attributes=True)
+    
     slot_index: int = Field(..., ge=0, description="0-based index of the slot")
     target_difficulty: int = Field(..., ge=1, le=5, description="Target difficulty for this slot")
     target_skill: Optional[str] = Field(default=None, description="Target skill for this slot (if specified)")
-    status: SlotStatus = Field(..., description="Status of this slot")
+    status: Annotated[SlotStatus, Field(..., description="Status of this slot", strict=True)]
     reason: Optional[str] = Field(default=None, description="Reason if slot not filled ideally")
     question: Optional[Any] = Field(default=None, description="Selected question (if filled)")
     fallback_details: Optional[Dict[str, Any]] = Field(default=None, description="Details if fallback was used")

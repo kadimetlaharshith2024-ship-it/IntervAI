@@ -67,7 +67,7 @@ def rich_candidate_resume(db_session: Session) -> Resume:
         ("Kubernetes", "DevOps"),
     ]
     for idx, (name, cat) in enumerate(skills_data, start=500):
-        sk = Skill(id=idx, name=name, category=cat)
+        sk = Skill(id=idx, canonical_name=name, category=cat)
         db_session.add(sk)
         db_session.flush()
         rsk = ResumeSkill(resume_id=resume.id, skill_id=sk.id, extraction_confidence=0.95)

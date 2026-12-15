@@ -65,11 +65,11 @@ def multi_topic_resume(db_session: Session) -> Resume:
     db_session.flush()
 
     skills = [
-        Skill(id=501, name="Python", category="Language"),
-        Skill(id=502, name="FastAPI", category="Framework"),
-        Skill(id=503, name="PostgreSQL", category="Database"),
-        Skill(id=504, name="Docker", category="Tool/DevOps"),
-        Skill(id=505, name="Redis", category="Database"),
+        Skill(id=501, canonical_name="Python", category="Language"),
+        Skill(id=502, canonical_name="FastAPI", category="Framework"),
+        Skill(id=503, canonical_name="PostgreSQL", category="Database"),
+        Skill(id=504, canonical_name="Docker", category="Tool/DevOps"),
+        Skill(id=505, canonical_name="Redis", category="Database"),
     ]
     db_session.add_all(skills)
     db_session.flush()

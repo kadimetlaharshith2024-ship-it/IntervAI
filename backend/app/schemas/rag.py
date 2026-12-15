@@ -60,6 +60,7 @@ class QuestionOutputSchema(BaseModel):
     difficulty: int
     target_project: Optional[str] = None
     target_entity: Optional[str] = None
+    target_topic: Optional[str] = None
     target_claim_id: Optional[str] = None
     target_relationship: Optional[str] = None
     evidence_ids: List[str]

@@ -35,10 +35,83 @@
 - [ ] Idempotent/resumable with progress logging
 - [ ] Coverage report output
 
-## Testing Status
-- **Core tests passing**: test_interview_session.py (12/12), test_phase1_6_generation_jobs.py (5/5), test_phase6_config_startup.py (4/4), test_phase1_hard_deadline.py (2/2), test_phase2_target_focus_and_exhaustion.py (3/3), test_phase1_detached_claim.py (3/3), test_phase1_pregeneration.py (4/4), test_phase1_q1_race.py (1/1), test_refresh_skill_coverage.py (9/9), test_record_question_usage.py (1/1), test_postgres_unique_constraints.py (4/4), test_alembic_check_no_drift.py (1/1), test_migration_cycle.py (2/2), test_phase1_6_generation_jobs.py (5/5)
-- **Tests needing updates**: test_skill_aliases.py (25/26 failing - expects TitleCase but gets lowercase), test_phase7_adaptive_selection.py (1/13 failing - async worker session issue), test_record_question_usage_comprehensive.py (1/13 failing - different candidate expectation), test_alembic_check_no_drift.py (1/1 passing after fix)
-- **Errors**: test_phase2_prompt_injection.py (syntax error fixed), test_duplicate_question_skip_godmode.py (7 errors - question bank missing skills), test_phase7_end_to_end.py (8 errors - LLM calls), test_phase7_follow_up_intelligence.py (12 errors - LLM calls), test_phase7_knowledge_state.py (14 errors - LLM calls), test_phase7_follow_up_intelligence.py (12 errors - LLM calls), test_phase7_knowledge_state.py (14 errors - LLM calls), test_phase7_safety_reliability_recovery.py (8 errors), test_phase7_score_based_adaptation.py (10 errors), test_phase7_follow_up_intelligence.py (12 errors), test_phase7_knowledge_state.py (14 errors), test_phase7_safety_reliability_recovery.py (8 errors), test_phase7_score_based_adaptation.py (10 errors), test_simulation_10q.py (4 errors), test_phase7_end_to_end.py (8 errors), test_phase7_follow_up_intelligence.py (12 errors), test_phase7_knowledge_state.py (14 errors), test_hardening_task1_pii.py (1 error - missing scripts module), test_hardening_task5_latency.py (2 errors), test_phase2_difficulty_calibration.py (1 error), test_phase2_prompt_injection.py (2 errors - syntax fixed, missing arg), test_privacy_reprocessing_lifecycle.py (1 error), test_quality_part_b.py (1 error), test_session_scorecard.py (1 error - missing import), test_skill_aliases.py (25 failing - lowercase vs TitleCase), test_hardening_task1_pii.py (1 error), test_hardening_task5_latency.py (2 errors), test_phase2_difficulty_calibration.py (1 error), test_phase2_prompt_injection.py (2 errors), test_privacy_reprocessing_lifecycle.py (1 error), test_quality_part_b.py (1 error), test_session_scorecard.py (1 error - missing import), test_skill_aliases.py (25 failing - lowercase vs TitleCase), test_hardening_task1_pii.py (1 error), test_hardening_task5_latency.py (2 errors), test_phase2_difficulty_calibration.py (1 error), test_phase2_prompt_injection.py (2 errors), test_privacy_reprocessing_lifecycle.py (1 error), test_quality_part_b.py (1 error), test_session_scorecard.py (1 error), test_skill_aliases.py (25 failing - lowercase vs TitleCase), test_hardening_task1_pii.py (1 error), test_hardening_task5_latency.py (2 errors), test_phase2_difficulty_calibration.py (1 error), test_phase2_prompt_injection.py (2 errors)
+## Architecture Items Status
+
+| Item | Status |
+|------|--------|
+| Skill/Pool State Machine | PARTIAL (slot_status column added, transitions not implemented) |
+| Background Project-Pool Generation | NOT STARTED |
+| Fast Routing Evaluation | NOT STARTED |
+| Full Background Evaluation | NOT STARTED |
+| Bounded Q4 Wait + Fallback | NOT STARTED |
+| Startup Recovery | NOT STARTED |
+| Graceful Shutdown | NOT STARTED |
+| Phase 2 Seeding | NOT STARTED |
+
+## Testing Status (as of 2026-12-15)
+
+**Total Tests: 574**
+
+**Passing: ~546**
+- test_interview_session.py (12/12) ✅
+- test_phase1_6_generation_jobs.py (5/5) ✅
+- test_phase6_config_startup.py (4/4) ✅
+- test_phase1_hard_deadline.py (2/2) ✅
+- test_phase2_target_focus_and_exhaustion.py (3/3) ✅
+- test_phase1_detached_claim.py (3/3) ✅
+- test_phase1_pregeneration.py (4/4) ✅
+- test_phase1_q1_race.py (1/1) ✅
+- test_refresh_skill_coverage.py (9/9) ✅
+- test_record_question_usage.py (1/1) ✅
+- test_postgres_unique_constraints.py (4/4) ✅
+- test_alembic_check_no_drift.py (0/1) ❌
+- test_migration_cycle.py (2/2) ✅
+- test_phase7_adaptive_selection.py (8/8) ✅
+- test_skill_aliases.py (26/26) ✅
+- test_record_question_usage_comprehensive.py (13/13) ✅
+- test_contradiction_analyzer.py (14/14) ✅
+- test_evaluation_rubric.py (14/14) ✅
+- test_evaluation_schema.py (5/5) ✅
+- test_evaluation_service.py (39/39) ✅
+- test_f0_fixes.py (4/4) ✅
+- test_hardening_task2_topics.py (2/2) ✅
+- test_hardening_task3_evidence_gate.py (3/3) ✅
+- test_hardening_task4_gap_logic.py (3/3) ✅
+- test_next_question_integration.py (3/3) ✅
+- test_phase10_1_auth_ownership.py (18/18) ✅
+- test_phase11_overhaul_edge_cases.py (5/5) ✅
+- test_phase1_backup_pool.py (2/2) ✅
+- test_phase1_privacy_gate.py (20/20) ✅
+- test_phase2_evaluator_calibration.py (26/26) ✅
+- test_phase5_rag.py (49/49) ✅
+- test_phase6_exhaustive_edge_cases.py (35/35) ✅
+- test_phase7_rate_limiter.py (3/3) ✅
+- test_phase7_session_state.py (14/14) ✅
+- test_postgres_unique_constraints.py (4/4) ✅
+- test_relationships.py (11/11) ✅
+- test_resume_deletion.py (5/5) ✅
+- test_resume_intelligence_godmode.py (8/8) ✅
+- test_resume_intelligence_repairs.py (14/14) ✅
+- test_sdk_contract.py (2/2) ✅
+
+**Failing: ~28**
+- test_alembic_check_no_drift.py (1) - alembic drift detection
+- test_difficulty_calibration_five_levels.py (2) - LLM calls in tests
+- test_duplicate_question_skip_godmode.py (4) - question bank missing skills
+- test_hardening_task1_pii.py (1) - missing scripts module
+- test_hardening_task5_latency.py (2) - LLM calls in tests
+- test_phase2_difficulty_calibration.py (1) - LLM calls
+- test_phase2_prompt_injection.py (2) - LLM calls
+- test_phase7_follow_up_intelligence.py (1) - LLM calls
+- test_phase7_safety_reliability_recovery.py (1) - LLM calls
+- test_phase7_score_based_adaptation.py (3) - LLM calls
+- test_prefetch_part_c.py (1) - LLM calls
+- test_privacy_reprocessing_lifecycle.py (1) - LLM calls
+- test_quality_part_b.py (1) - LLM calls
+- test_session_scorecard.py (1) - missing import
+- test_simulation_10q.py (4) - LLM calls
+
+**Skipped: ~3**
 
 ## Current Database State
 - **Question Bank**: 224 active questions across 7 skills (Java, JavaScript, Python, React, Spring, SQL, TypeScript)
@@ -47,12 +120,24 @@
 - **InterviewQuestion**: slot_status column added (PENDING default)
 - **Migrations**: Up to d510b98c38cc (head)
 
+## Question Bank Service Fixes Applied
+- [x] Fixed Skill(name=...) -> Skill(canonical_name=...) in all test files
+- [x] Fixed question_bank_service to NOT load from production DB at import time
+- [x] Made cache load lazily from YAML (no DB required for tests)
+- [x] Fixed fallback alias loading to raise proper exceptions
+- [x] Fixed normalize_skill to return TitleCase canonical names from YAML
+- [x] Fixed test_skill_aliases.py expectations to match YAML canonical names
+- [x] All 26 skill_aliases tests passing
+- [x] All 8 phase7_adaptive_selection tests passing
+
 ## Next Steps (Priority Order)
 1. Implement slot state machine transitions (PENDING -> GENERATING -> READY | FAILED) with atomic, race-safe transitions
 2. Background project question generation for slots 4-6 on bounded thread pool
 3. Background answer evaluation on separate pool
 4. Bounded wait for Q4 with fallback to skill bank
 5. Startup recovery of slots stuck in GENERATING, graceful shutdown
-4. Implement Phase 2 (large-scale seeding)
-5. Fix remaining test files for new API
-5. Run full test suite
+6. Implement Phase 2 (large-scale seeding)
+7. Fix remaining test failures (mostly LLM call issues in phase7 tests)
+8. Run full test suite and update FINAL_REPORT.md
+
+(End of file)

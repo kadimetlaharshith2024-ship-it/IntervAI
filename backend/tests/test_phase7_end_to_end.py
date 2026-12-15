@@ -90,7 +90,7 @@ def multi_turn_resume(db_session: Session) -> Resume:
         (506, "Kafka", "Messaging/Queue"),
     ]
     for sid, name, cat in skills_data:
-        sk = Skill(id=sid, name=name, category=cat)
+        sk = Skill(id=sid, canonical_name=name, category=cat)
         db_session.add(sk)
         db_session.flush()
         rsk = ResumeSkill(resume_id=resume.id, skill_id=sid, extraction_confidence=0.92)

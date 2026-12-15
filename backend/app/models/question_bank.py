@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Text, Integer, DateTime, ForeignKey, Index, JSON, ARRAY, Boolean, func, Enum, BigInteger
+from sqlalchemy import Column, String, Text, Integer, DateTime, ForeignKey, Index, JSON, Boolean, func, Enum, BigInteger
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -45,13 +45,13 @@ class QuestionBankQuestion(Base):
     question = Column(Text, nullable=False)
     
     # Expected concepts for evaluation
-    expected_concepts = Column(ARRAY(Text), nullable=False, default=list)
+    expected_concepts = Column(JSON, nullable=False, default=list)
     
     # Evaluation rubric (weights for different dimensions)
     evaluation_rubric = Column(JSON, nullable=True)
     
     # Key points for evaluation (short list of what a good answer covers)
-    key_points = Column(ARRAY(Text), nullable=False, default=list)
+    key_points = Column(JSON, nullable=False, default=list)
     
     # Active/inactive status for soft deletion
     is_active = Column(Boolean, nullable=False, default=True, index=True)

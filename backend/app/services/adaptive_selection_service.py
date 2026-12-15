@@ -2031,8 +2031,11 @@ class AdaptiveSelectionEngine:
                             latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "question_bank": 1.0}
                         )
                 except Exception as qb_err:
-                    logger.warning(f"Question bank selection failed, falling back to RAG: {qb_err}")
-                    # Fall through to RAG generation
+                    logger.error(f"Question bank selection failed for skills phase: {qb_err}")
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"Question bank unavailable for skills phase: {str(qb_err)}"
+                    )
             
             # ============================================================
             # PHASE 4-6: PROJECTS PHASE - Use RAG Generation

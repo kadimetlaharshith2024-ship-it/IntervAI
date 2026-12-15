@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Set
+from typing import List, Dict, Any, Optional, Set, Tuple
 from uuid import UUID
 
 import yaml
@@ -45,60 +45,115 @@ class QuestionBankService:
     """Manages the centralized Technical Skills Question Bank."""
     
     # Class-level cache for alias index (shared across instances)
-    _alias_index: Dict[str, int] = {}  # alias (lowercase) -> skill_id
-    _canonical_index: Dict[str, int] = {}  # canonical_name (normalized) -> skill_id
+    # Maps normalized alias -> canonical_name (TitleCase from YAML/DB)
+    _alias_index: Dict[str, str] = {}
+    # Maps normalized canonical_name -> canonical_name (TitleCase from YAML/DB)
+    _canonical_index: Dict[str, str] = {}
+    # Maps canonical_name -> skill_id
+    _skill_id_index: Dict[str, int] = {}
     _cache_loaded: bool = False
+    _db_session_used: Optional[Session] = None  # Track which session was used for loading
     
-    def __init__(self):
-        # Load alias index from database on first initialization
-        self._ensure_cache_loaded()
+    def __init__(self, db: Optional[Session] = None):
+        """
+        Initialize the service.
+        
+        Args:
+            db: Optional database session to load cache from. If not provided,
+                cache will be loaded from YAML file on first use.
+        """
+        # Always load from YAML as baseline (tests use this without DB)
+        # Force reload if cache not loaded or if we're in a test context without DB
+        if not self._cache_loaded or db is None:
+            self._load_fallback_aliases()
+        # If DB provided, upgrade cache with DB data
+        if db is not None:
+            self._ensure_cache_loaded(db)
     
     @classmethod
-    def _ensure_cache_loaded(cls):
-        """Load alias and canonical indexes from database into memory."""
-        if cls._cache_loaded:
+    def _ensure_cache_loaded(cls, db: Session):
+        """Load alias and canonical indexes from database into memory.
+        
+        Args:
+            db: Database session to load from. Must be provided.
+        """
+        if cls._cache_loaded and cls._db_session_used is db:
             return
         
-        from app.core.database import SessionLocal
-        db = SessionLocal()
         try:
-            # Load canonical skills index (normalized canonical_name -> skill_id)
+            # Load canonical skills index (normalized canonical_name -> canonical_name)
             skills = db.query(Skill.id, Skill.canonical_name).all()
             for skill_id, canonical_name in skills:
                 norm = cls._normalize_text(canonical_name)
-                cls._canonical_index[norm] = skill_id
+                cls._canonical_index[norm] = canonical_name
+                cls._skill_id_index[canonical_name] = skill_id
             
-            # Load aliases index (alias -> skill_id)
-            aliases = db.query(SkillAlias.alias, SkillAlias.skill_id).all()
-            for alias, skill_id in aliases:
-                cls._alias_index[alias.lower()] = skill_id
+            # Load aliases index (alias -> canonical_name)
+            aliases = db.query(SkillAlias.alias, Skill.canonical_name).join(
+                Skill, SkillAlias.skill_id == Skill.id
+            ).all()
+            for alias, canonical_name in aliases:
+                cls._alias_index[alias.lower()] = canonical_name
             
             cls._cache_loaded = True
+            cls._db_session_used = db
             logger.info(f"Loaded skill cache: {len(cls._canonical_index)} canonical skills, {len(cls._alias_index)} aliases")
         except Exception as e:
-            logger.warning(f"Failed to load skill cache from database: {e}. Falling back to YAML.")
-            cls._load_fallback_aliases()
-        finally:
-            db.close()
+            logger.warning(f"Failed to load skill cache from database: {e}. Keeping YAML fallback.")
     
     @classmethod
     def _load_fallback_aliases(cls):
-        """Load aliases from YAML file as fallback."""
+        """Load aliases from YAML file as fallback.
+        
+        Raises:
+            FileNotFoundError: If the skill aliases file is not found.
+            yaml.YAMLError: If the YAML file is malformed.
+            ValueError: If the YAML structure is invalid (missing 'skill_aliases' key,
+                       or 'skill_aliases' is not a dict, or aliases are not lists/strings).
+        """
         if not SKILL_ALIASES_PATH.exists():
-            return
+            raise FileNotFoundError(f"Skill aliases file not found at {SKILL_ALIASES_PATH}")
         
         try:
             with open(SKILL_ALIASES_PATH, 'r', encoding='utf-8') as f:
                 data = yaml.safe_load(f)
-            skill_aliases = data.get('skill_aliases', {})
-            
-            for canonical, aliases_list in skill_aliases.items():
-                if isinstance(aliases_list, list):
-                    for alias in aliases_list:
-                        if isinstance(alias, str):
-                            cls._alias_index[alias.lower()] = canonical
-        except Exception as e:
-            logger.warning(f"Failed to load fallback aliases: {e}")
+        except yaml.YAMLError as e:
+            raise yaml.YAMLError(f"Failed to parse skill aliases YAML at {SKILL_ALIASES_PATH}: {e}")
+        
+        if not isinstance(data, dict):
+            raise ValueError(f"Skill aliases YAML must be a dictionary, got {type(data).__name__}")
+        
+        skill_aliases = data.get('skill_aliases')
+        if skill_aliases is None:
+            raise ValueError(f"Skill aliases YAML missing required 'skill_aliases' key at {SKILL_ALIASES_PATH}")
+        
+        if not isinstance(skill_aliases, dict):
+            raise ValueError(f"'skill_aliases' must be a dictionary, got {type(skill_aliases).__name__}")
+        
+        for canonical, aliases_list in skill_aliases.items():
+            if not isinstance(aliases_list, list):
+                raise ValueError(f"Aliases for '{canonical}' must be a list, got {type(aliases_list).__name__}")
+            for alias in aliases_list:
+                if not isinstance(alias, str):
+                    raise ValueError(f"Alias must be a string, got {type(alias).__name__} in '{canonical}'")
+                cls._alias_index[alias.lower()] = canonical
+        
+        # Also populate canonical index from YAML keys
+        for canonical in skill_aliases.keys():
+            norm = cls._normalize_text(canonical)
+            cls._canonical_index[norm] = canonical
+        
+        cls._cache_loaded = True
+        logger.info(f"Loaded fallback aliases: {len(cls._alias_index)} aliases, {len(cls._canonical_index)} canonical skills")
+    
+    @classmethod
+    def clear_cache(cls):
+        """Clear the cache and force reload on next use."""
+        cls._alias_index.clear()
+        cls._canonical_index.clear()
+        cls._skill_id_index.clear()
+        cls._cache_loaded = False
+        cls._db_session_used = None
     
     @staticmethod
     def _normalize_text(text: str) -> str:
@@ -111,17 +166,17 @@ class QuestionBankService:
         return cleaned
     
     def normalize_skill(self, skill: str) -> str:
-        """Normalize a skill name to its canonical form using database-backed lookup.
+        """Normalize a skill name to its canonical form (TitleCase from YAML/DB).
         
         Matching order:
         1. Exact alias match (case-insensitive, normalized)
         2. Exact canonical name match (case-insensitive, normalized)
-        3. Fall through - return normalized skill name (lowercase)
+        3. Fall through - return original skill name (preserving case for unknown skills)
         
         Single-letter skills (C, R, Go) are protected by the alias definitions
         which use space-padded tokens for whole-token matching.
         
-        Returns: lowercase normalized skill name (e.g., "javascript", "react")
+        Returns: TitleCase canonical skill name for known skills, original case for unknown
         """
         if not skill:
             return skill
@@ -130,20 +185,16 @@ class QuestionBankService:
         
         # 1. Check alias index (exact match)
         if normalized in self._alias_index:
-            skill_id = self._alias_index[normalized]
-            # Return the canonical name for this skill_id (lowercase)
-            canonical = self._get_canonical_by_id(skill_id)
-            if canonical:
-                return canonical.lower()
+            return self._alias_index[normalized]
         
         # 2. Check canonical index (exact match)
         if normalized in self._canonical_index:
-            return self._get_canonical_by_id(self._canonical_index[normalized]).lower()
+            return self._canonical_index[normalized]
         
-        # 3. Fall through - return normalized (lowercase) skill name
-        return normalized
+        # 3. Fall through - return original skill name (preserving case for unknown skills)
+        return skill
     
-    def resolve_skill(self, raw_skill: str) -> Optional[int]:
+    def resolve_skill(self, raw_skill: str, db: Optional[Session] = None) -> Optional[int]:
         """Resolve a raw skill string to a skill_id.
         
         Resolution order:
@@ -156,42 +207,32 @@ class QuestionBankService:
         if not raw_skill:
             return None
         
+        # Ensure cache is loaded if db provided
+        if db is not None:
+            self._ensure_cache_loaded(db)
+        
         normalized = self._normalize_text(raw_skill)
         
         # 1. Check alias index
         if normalized in self._alias_index:
-            return self._alias_index[normalized]
+            canonical = self._alias_index[normalized]
+            return self._skill_id_index.get(canonical)
         
         # 2. Check canonical index
         if normalized in self._canonical_index:
-            return self._canonical_index[normalized]
+            canonical = self._canonical_index[normalized]
+            return self._skill_id_index.get(canonical)
         
         # 3. Optional fuzzy match (high threshold) - log for review
-        fuzzy_match = self._fuzzy_match(normalized)
+        fuzzy_match = self._fuzzy_match(normalized, db)
         if fuzzy_match:
             logger.info(f"Fuzzy skill match: '{raw_skill}' -> '{fuzzy_match[0]}' (score: {fuzzy_match[1]:.2f})")
             return fuzzy_match[0][1]  # Return skill_id
         
         return None
     
-    def _get_canonical_by_id(self, skill_id: int) -> Optional[str]:
-        """Get canonical name by skill_id from cache (lowercase)."""
-        for canonical, sid in self._canonical_index.items():
-            if sid == skill_id:
-                # Find the original canonical name (not normalized)
-                # We need to query for this since we only store normalized in index
-                from app.core.database import SessionLocal
-                from app.models.skill import Skill
-                db = SessionLocal()
-                try:
-                    skill = db.query(Skill).filter(Skill.id == skill_id).first()
-                    return skill.canonical_name.lower() if skill else None
-                finally:
-                    db.close()
-        return None
-    
-    def _fuzzy_match(self, normalized: str) -> Optional[tuple]:
-        """Optional fuzzy match with high threshold. Returns (canonical_name, skill_id, score) or None."""
+    def _fuzzy_match(self, normalized: str, db: Optional[Session] = None) -> Optional[Tuple[Tuple[str, int], float]]:
+        """Optional fuzzy match with high threshold. Returns ((canonical_name, skill_id), score) or None."""
         if len(normalized) < 3:
             return None
         
@@ -199,7 +240,7 @@ class QuestionBankService:
         best_score = 0.0
         
         # Check against canonical names
-        for canonical_norm, skill_id in self._canonical_index.items():
+        for canonical_norm, canonical in self._canonical_index.items():
             # Simple substring match as fuzzy
             if normalized in canonical_norm or canonical_norm in normalized:
                 # Calculate similarity
@@ -208,22 +249,15 @@ class QuestionBankService:
                 score = shorter / longer if longer > 0 else 0
                 
                 if score > 0.8 and score > best_score:
-                    # Get canonical name
-                    from app.core.database import SessionLocal
-                    from app.models.skill import Skill
-                    db = SessionLocal()
-                    try:
-                        skill = db.query(Skill).filter(Skill.id == skill_id).first()
-                        if skill:
-                            best_match = (skill.canonical_name.lower(), skill_id, score)
-                            best_score = score
-                    finally:
-                        db.close()
+                    skill_id = self._skill_id_index.get(canonical)
+                    if skill_id:
+                        best_match = ((canonical, skill_id), score)
+                        best_score = score
         
         if best_match and best_score > 0.85:
             return best_match
         return None
-
+    
     def create_question(self, db: Session, data: QuestionBankQuestionCreate) -> QuestionBankQuestionResponse:
         """Create a new question bank entry."""
         # Check for duplicate question_id
@@ -232,9 +266,9 @@ class QuestionBankService:
         ).first()
         if existing:
             raise HTTPException(status_code=409, detail=f"Question ID '{data.question_id}' already exists.")
-
+        
         # Resolve skill to skill_id
-        skill_id = self.resolve_skill(data.skill)
+        skill_id = self.resolve_skill(data.skill, db)
         if skill_id is None:
             # Use provided skill as fallback, but warn
             logger.warning(f"Could not resolve skill '{data.skill}' to skill_id, storing without skill_id")
@@ -260,8 +294,6 @@ class QuestionBankService:
         # Automatically refresh skill coverage after creation
         self.refresh_skill_coverage(db)
         return QuestionBankQuestionResponse.model_validate(question)
-
-    # ... rest of the methods remain the same
     
     def bulk_import_from_json(self, db: Session, request: QuestionBankImportRequest) -> QuestionBankImportResponse:
         """Import questions from a JSON file."""
@@ -297,7 +329,7 @@ class QuestionBankService:
                     review_status = "pending" if validation_warnings else "draft"
 
                     # Resolve skill to skill_id
-                    skill_id = self.resolve_skill(q_data.get("skill", ""))
+                    skill_id = self.resolve_skill(q_data.get("skill", ""), db)
                     
                     # Check for existing
                     existing = db.query(QuestionBankQuestion).filter(
@@ -425,9 +457,6 @@ class QuestionBankService:
         
         return errors, warnings
 
-    # ... keep the rest of the existing methods (coverage, selection, etc.)
-    # They should work with the new skill_id field
-    
     def select_questions_for_candidate(
         self,
         db: Session,
@@ -440,23 +469,22 @@ class QuestionBankService:
         Fallback logic: (a) another covered skill, (b) adjacent difficulty, (c) report missing.
         History is recorded when question is shown (not at selection time).
         """
+        # Ensure cache is loaded
+        self._ensure_cache_loaded(db)
+        
         # Normalize candidate skills via resolve_skill
         normalized_skills = []
+        resolved_skill_names = set()  # Track skills that were successfully resolved to skill_id
         for s in request.candidate_skills:
-            skill_id = self.resolve_skill(s)
+            skill_id = self.resolve_skill(s, db)
             if skill_id:
                 # Get canonical name for this skill_id
-                from app.core.database import SessionLocal
-                from app.models.skill import Skill
-                db2 = SessionLocal()
-                try:
-                    skill = db2.query(Skill).filter(Skill.id == skill_id).first()
-                    if skill:
-                        normalized_skills.append(skill.canonical_name)
-                    else:
-                        normalized_skills.append(s)
-                finally:
-                    db2.close()
+                canonical = next((k for k, v in self._skill_id_index.items() if v == skill_id), None)
+                if canonical:
+                    normalized_skills.append(canonical)
+                    resolved_skill_names.add(canonical)
+                else:
+                    normalized_skills.append(s)
             else:
                 normalized_skills.append(s)
 
@@ -513,6 +541,7 @@ class QuestionBankService:
                 target_skill=target_skill,
                 target_difficulty=target_difficulty,
                 normalized_skills=normalized_skills,
+                resolved_skill_names=resolved_skill_names,
                 excluded_ids=excluded_ids,
                 selected=selected,
                 selected_topics=set(),
@@ -570,6 +599,7 @@ class QuestionBankService:
         target_skill: Optional[str],
         target_difficulty: int,
         normalized_skills: List[str],
+        resolved_skill_names: set,
         excluded_ids: set,
         selected: List,
         selected_topics: set,
@@ -583,7 +613,7 @@ class QuestionBankService:
         # Try exact match first (using skill_id for better performance)
         if target_skill:
             # Get skill_id for target_skill
-            target_skill_id = self.resolve_skill(target_skill)
+            target_skill_id = self.resolve_skill(target_skill, db)
             
             if target_skill_id:
                 questions = db.query(QuestionBankQuestion).filter(
@@ -612,7 +642,7 @@ class QuestionBankService:
             for skill in normalized_skills:
                 if skill == target_skill:
                     continue
-                skill_id = self.resolve_skill(skill)
+                skill_id = self.resolve_skill(skill, db)
                 if skill_id:
                     questions = db.query(QuestionBankQuestion).filter(
                         QuestionBankQuestion.skill_id == skill_id,
@@ -638,7 +668,7 @@ class QuestionBankService:
 
         # Fallback 2: Try adjacent difficulty levels for same skill
         if fallback_to_adjacent and target_skill:
-            target_skill_id = self.resolve_skill(target_skill)
+            target_skill_id = self.resolve_skill(target_skill, db)
             if target_skill_id:
                 for delta in range(1, 3):  # max 2 levels up/down
                     for direction in [-1, 1]:
@@ -671,8 +701,8 @@ class QuestionBankService:
                                     )
 
         # No question found
-        reason = "Skill not in question bank" if target_skill and target_skill not in normalized_skills else f"No questions at difficulty {target_difficulty} for skill '{target_skill}'"
-        status = SlotStatus.MISSING_SKILL if target_skill and target_skill not in normalized_skills else SlotStatus.MISSING_LEVEL
+        reason = "Skill not in question bank" if target_skill and target_skill not in resolved_skill_names else f"No questions at difficulty {target_difficulty} for skill '{target_skill}'"
+        status = SlotStatus.MISSING_SKILL if target_skill and target_skill not in resolved_skill_names else SlotStatus.MISSING_LEVEL
         
         return QuestionSlotResult(
             slot_index=slot_index,
@@ -682,7 +712,6 @@ class QuestionBankService:
             reason=reason,
         )
 
-    # Keep the rest of the methods (coverage, etc.) - they should work with skill_id
     def refresh_skill_coverage(self, db: Session) -> None:
         """Recalculate skill_coverage table from current question bank data."""
         from app.models.question_bank import SkillCoverage

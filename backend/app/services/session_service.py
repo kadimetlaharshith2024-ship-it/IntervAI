@@ -115,6 +115,37 @@ class InterviewSessionService:
         db.commit()
         db.refresh(session)
 
+        # Dispatch background project question generation for slots 4-6 (Q4-Q6)
+        # These run in parallel on a bounded thread pool while candidate answers Q1-Q3
+        try:
+            from app.services.adaptive_selection_service import adaptive_selection_engine
+            from app.core.config import settings
+            import threading
+            
+            # Trigger background generation for Q4, Q5, Q6 (indices 0, 1, 2)
+            for project_question_index in range(3):
+                # Dispatch background generation with expected state version
+                expected_version = adaptive_selection_engine._get_state_version(session, db)
+                # Use FastAPI BackgroundTasks-like pattern but with thread pool
+                def _bg_gen(idx, version):
+                    try:
+                        from app.services.adaptive_selection_service import adaptive_selection_engine
+                        from app.core.database import SessionLocal
+                        db_bg = SessionLocal()
+                        try:
+                            adaptive_selection_engine.background_generate_project_question(session.id, version, idx)
+                        finally:
+                            db_bg.close()
+                    except Exception as e:
+                        logger.warning(f"Background project question {idx} generation failed: {e}")
+                
+                # Use a simple thread pool for background generation
+                thread = threading.Thread(target=_bg_gen, args=(project_question_index, expected_version), daemon=True)
+                thread.start()
+                logger.info(f"Dispatched background project question generation for Q{project_question_index + 4} (session {session.id})")
+        except Exception as e:
+            logger.warning(f"Failed to dispatch background project question generation: {e}")
+
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
         return session
 
