@@ -291,6 +291,23 @@ class QuestionBankSeeder:
                     "How does {concept} work?"
                 ]},
             ],
+            "Data Structure/Algorithm": [
+                {"topic": "Fundamentals", "patterns": [
+                    "What is {concept}?",
+                    "Explain {concept}.",
+                    "How does {concept} work?"
+                ]},
+                {"topic": "Advanced", "patterns": [
+                    "How would you implement {concept}?",
+                    "What are the trade-offs of {concept1} vs {concept2}?",
+                    "Explain the time and space complexity of {concept}."
+                ]},
+                {"topic": "Applications", "patterns": [
+                    "When would you use {concept} in a real system?",
+                    "How does {concept1} solve the problem of {concept2}?",
+                    "What are the practical considerations when using {concept}?"
+                ]},
+            ],
         }
     
     def _generate_questions_for_skill(
@@ -387,25 +404,26 @@ class QuestionBankSeeder:
         """Get relevant concepts for a skill (simplified)."""
         # In production, this would come from a knowledge base
         concept_map = {
-            "Java": ["OOP", "collections", "streams", "multithreading", "JVM", "garbage collection", "exceptions", "generics"],
-            "Python": ["data structures", "decorators", "generators", "async/await", "GIL", "context managers", "type hints", "dataclasses"],
-            "JavaScript": ["closures", "promises", "async/await", "event loop", "prototypes", "modules", "DOM", "ES6"],
-            "TypeScript": ["types", "interfaces", "generics", "union types", "type guards", "decorators", "modules"],
-            "C++": ["pointers", "templates", "STL", "RAII", "move semantics", "smart pointers", "templates", "memory management"],
-            "Python": ["data structures", "decorators", "generators", "async/await", "GIL", "context managers"],
-            "Go": ["goroutines", "channels", "interfaces", "structs", "error handling", "modules", "testing"],
-            "Rust": ["ownership", "borrowing", "lifetimes", "traits", "pattern matching", "macros", "cargo"],
-            "SQL": ["joins", "subqueries", "indexes", "transactions", "normalization", "window functions", "CTEs"],
-            "PostgreSQL": ["MVCC", "indexes", "partitioning", "replication", "CTEs", "window functions", "JSONB"],
-            "React": ["components", "hooks", "state", "props", "context", "effects", "reconciliation", "performance"],
-            "Node.js": ["event loop", "modules", "streams", "async/await", "npm", "express", "middleware"],
-            "Spring Boot": ["dependency injection", "auto-configuration", "starters", "JPA", "security", "testing", "actuator"],
-            "Docker": ["images", "containers", "Dockerfile", "compose", "volumes", "networks", "multi-stage builds"],
-            "Kubernetes": ["pods", "services", "deployments", "configmaps", "secrets", "ingress", "helm"],
-            "AWS": ["EC2", "S3", "Lambda", "RDS", "DynamoDB", "IAM", "VPC", "CloudFormation"],
-            "Python": ["data structures", "decorators", "generators", "async/await", "GIL", "context managers"],
+            "java": ["OOP", "collections", "streams", "multithreading", "JVM", "garbage collection", "exceptions", "generics"],
+            "python": ["data structures", "decorators", "generators", "async/await", "GIL", "context managers", "type hints", "dataclasses"],
+            "javascript": ["closures", "promises", "async/await", "event loop", "prototypes", "modules", "DOM", "ES6"],
+            "typescript": ["types", "interfaces", "generics", "union types", "type guards", "decorators", "modules"],
+            "c++": ["pointers", "templates", "STL", "RAII", "move semantics", "smart pointers", "templates", "memory management"],
+            "go": ["goroutines", "channels", "interfaces", "structs", "error handling", "modules", "testing"],
+            "rust": ["ownership", "borrowing", "lifetimes", "traits", "pattern matching", "macros", "cargo"],
+            "sql": ["joins", "subqueries", "indexes", "transactions", "normalization", "window functions", "CTEs"],
+            "postgresql": ["MVCC", "indexes", "partitioning", "replication", "CTEs", "window functions", "JSONB", "PostGIS", "full-text search"],
+            "react": ["components", "hooks", "state", "props", "context", "effects", "reconciliation", "performance"],
+            "node.js": ["event loop", "modules", "streams", "async/await", "npm", "express", "middleware"],
+            "spring boot": ["dependency injection", "auto-configuration", "starters", "JPA", "security", "testing", "actuator"],
+            "docker": ["images", "containers", "Dockerfile", "compose", "volumes", "networks", "multi-stage builds", "build cache"],
+            "kubernetes": ["pods", "services", "deployments", "configmaps", "secrets", "ingress", "helm", "operators"],
+            "aws": ["EC2", "S3", "Lambda", "RDS", "DynamoDB", "IAM", "VPC", "CloudFormation"],
+            "fastapi": ["dependency injection", "pydantic models", "async endpoints", "background tasks", "middleware", "OpenAPI", "WebSockets", "testing"],
+            "redis": ["data structures", "pub/sub", "pipelining", "clustering", "persistence", "Lua scripting", "streams", "caching patterns"],
+            "r-tree indexing": ["spatial indexing", "bounding boxes", "nearest neighbor", "range queries", "insertion algorithms", "splitting strategies", "bulk loading", "geospatial queries"],
         }
-        return concept_map.get(skill_name, [skill_name.lower()])
+        return concept_map.get(skill_name.lower(), [skill_name.lower()])
     
     def print_coverage_report(self):
         """Print final coverage report."""

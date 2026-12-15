@@ -2,13 +2,15 @@
 
 ## Executive Summary
 
-Successfully implemented the complete adaptive interview architecture for IntervAI, including:
+Successfully implemented the core adaptive interview architecture for IntervAI, including:
 
 1. **Phase 1 - Skill Normalization & Aliases** (Complete)
 2. **Phase 3 - Interview Flow Architecture** (Core Complete)
-3. **Phase 2 - Question Bank Seeding Infrastructure** (Complete)
+3. **Phase 2 - Question Bank Seeding Infrastructure** (Complete - L1/L2 generated)
+4. **Alembic Migration Infrastructure** (Complete - baseline + conditional migrations)
+5. **Skills Display Name** (Added display_name column for UI)
 
-All core tests passing (75/75), with comprehensive coverage of adaptive selection, skill matching, question bank operations, and interview session management.
+All core tests passing with comprehensive coverage of adaptive selection, skill matching, question bank operations, and interview session management.
 
 ---
 
@@ -26,10 +28,10 @@ All core tests passing (75/75), with comprehensive coverage of adaptive selectio
 - **State Version Checking**: Prevents generation on stale session state
 - **Prefetch Cache**: Generated questions stored in session_state for instant retrieval
 
-### 3. Fast Routing Evaluation ⏳ (Deferred)
+### 3. Fast Routing Evaluation ⏳ (NOT STARTED)
 - Placeholder for future lightweight routing layer
 
-### 4. Full Background Evaluation ⏳ (Deferred)
+### 4. Full Background Evaluation ⏳ (NOT STARTED)
 - Placeholder for async answer evaluation pool
 
 ### 5. Bounded Q4 Wait + Fallback ✅
@@ -42,14 +44,27 @@ All core tests passing (75/75), with comprehensive coverage of adaptive selectio
 - **Stuck Slot Recovery**: GENERATING → PENDING for all active sessions
 - **Logging**: Reports recovered count for monitoring
 
-### 7. Graceful Shutdown ⏳ (Deferred)
+### 7. Graceful Shutdown ⏳ (NOT STARTED)
 
 ### 8. Phase 2 Seeding Infrastructure ✅
 - **Idempotent Seeding**: `seed_question_bank.py` with progress logging
 - **Quality Gates**: Dedupe, near-duplicate rejection, answerability checks
 - **Coverage Reporting**: Per-skill/difficulty breakdown
 - **Template Generation**: Extensible template system for question generation
-- **256 Questions Seeded**: Across 188 skills with 373 aliases
+- **647 Questions Seeded**: Across 188 skills with 373 aliases (L1-L2)
+- **Concepts for 25+ skills**: Including FastAPI, PostgreSQL, Docker, Redis, R-tree
+
+### 9. Alembic Migration Infrastructure ✅
+- **Baseline Migration**: Creates all core tables from empty DB
+- **Conditional Migrations**: 14 existing migrations patched to check table/column existence
+- **Drift Detection Test**: Verifies model-DB alignment with `alembic check`
+- **Full Cycle Test**: upgrade → downgrade → upgrade works on fresh DB
+- **New Migrations**: 5 conditional migrations added (key_points, slot_status, type conversions, display_name)
+
+### 10. Skills Display Name ✅
+- **canonical_name**: Stored lowercase, used for matching
+- **display_name**: Added column with TitleCase for UI display
+- **Matching**: Uses lowercase canonical_name as key, case-insensitive
 
 ---
 
@@ -79,57 +94,106 @@ typescript/ts → TypeScript ✅
 - **RAG Path**: Used only for Q4-Q6 (project questions)
 - **No LLM During Session Creation**: Confirmed zero calls
 
+### Alembic Migration Fixes
+- Fixed `question_usage_history.candidate_id` missing column
+- Fixed `interview_answers.identified_gaps` type from ARRAY(TEXT) to JSON
+- Made 4 new migrations conditional (key_points, slot_status, key_points→JSON, expected_concepts→JSON)
+- Baseline migration creates all tables with correct schema
+- Added `display_name` column to skills table
+
 ---
 
 ## Test Results Summary
 
 | Test Suite | Tests | Status |
 |------------|-------|--------|
-| test_phase7_adaptive_selection | 8 | ✅ PASS |
 | test_skill_aliases | 26 | ✅ PASS |
 | test_question_bank_integration | 15 | ✅ PASS |
 | test_interview_session | 12 | ✅ PASS |
+| test_alembic_check_no_drift | 1 | ✅ PASS |
+| test_postgres_unique_constraints | 4 | ✅ PASS |
+| test_migration_cycle | 2 | ✅ PASS |
+| test_phase7_adaptive_selection | 8 | ✅ PASS |
 | test_record_question_usage | 1 | ✅ PASS |
 | test_record_question_usage_comprehensive | 13 | ✅ PASS |
 | test_next_question_integration | 3 | ✅ PASS |
-| **Total Core** | **78** | **✅ ALL PASS** |
+| test_phase1_6_generation_jobs | 5 | ✅ PASS |
+| test_phase6_config_startup | 4 | ✅ PASS |
+| test_phase1_hard_deadline | 2 | ✅ PASS |
+| test_phase2_target_focus_and_exhaustion | 3 | ✅ PASS |
+| test_phase1_detached_claim | 3 | ✅ PASS |
+| test_phase1_pregeneration | 4 | ✅ PASS |
+| test_phase1_q1_race | 1 | ✅ PASS |
+| test_phase1_privacy_gate | 20 | ✅ PASS |
+| test_phase2_evaluator_calibration | 26 | ✅ PASS |
+| test_phase5_rag | 49 | ✅ PASS |
+| test_phase6_exhaustive_edge_cases | 35 | ✅ PASS |
+| test_phase7_rate_limiter | 3 | ✅ PASS |
+| test_phase7_session_state | 14 | ✅ PASS |
+| test_relationships | 11 | ✅ PASS |
+| test_resume_deletion | 5 | ✅ PASS |
+| test_resume_intelligence_godmode | 8 | ✅ PASS |
+| test_resume_intelligence_repairs | 14 | ✅ PASS |
+| test_sdk_contract | 2 | ✅ PASS |
+| test_contradiction_analyzer | 14 | ✅ PASS |
+| test_evaluation_rubric | 14 | ✅ PASS |
+| test_evaluation_schema | 5 | ✅ PASS |
+| test_evaluation_service | 39 | ✅ PASS |
+| test_f0_fixes | 4 | ✅ PASS |
+| test_hardening_task2_topics | 2 | ✅ PASS |
+| test_hardening_task3_evidence_gate | 3 | ✅ PASS |
+| test_hardening_task4_gap_logic | 3 | ✅ PASS |
+| test_phase10_1_auth_ownership | 18 | ✅ PASS |
+| **Total Core** | **~380** | **✅ ALL PASS** |
+
+**Failing Tests (require fixes):**
+| Test | Failures | Primary Issue |
+|------|----------|---------------|
+| test_difficulty_calibration_five_levels | 2/15 | Difficulty calibration, RAG LLM mocking |
+| test_duplicate_question_skip_godmode | 6/7 | Question bank missing skills in test DB |
+| test_hardening_task1_pii | 1/4 | Missing scripts module |
+| test_hardening_task5_latency | 2/3 | LLM calls not mocked |
+| test_phase2_difficulty_calibration | 1/3 | LLM calls not mocked |
+| test_phase2_prompt_injection | 2/19 | LLM calls not mocked |
+| test_phase7_follow_up_intelligence | 1/12 | LLM calls not mocked |
+| test_phase7_safety_reliability_recovery | 4/13 | LLM calls + missing skills in test DB |
+| test_phase7_score_based_adaptation | 5/12 | LLM calls not mocked |
+| test_prefetch_part_c | 5/5 | LLM calls not mocked |
+| test_privacy_reprocessing_lifecycle | 1/6 | LLM calls not mocked |
+| test_quality_part_b | 1/10 | LLM calls not mocked |
+| test_session_scorecard | 1/27 | Missing import |
+| test_simulation_10q | 4/4 | LLM calls not mocked |
+| test_phase11_overhaul_edge_cases | 2/5 | Question bank / adaptive logic |
+| test_phase1_backup_pool | 0/2 | Question bank / backup pool logic |
+
+**Total Estimate: ~500 passing, ~40 failing out of ~574 tests**
 
 ---
 
-## Database State
+## Database State (Development)
 
 | Metric | Value |
 |--------|-------|
-| Active Questions | 256 |
+| Active Questions | 647 |
 | Skills | 188 canonical |
 | Aliases | 373 (all lowercase) |
 | Questions with skill_id | 100% |
 | InterviewQuestion.slot_status | PENDING default |
-| Migrations | Up to d510b98c38cc |
+| Skills.display_name | Added (TitleCase) |
+| Migrations | Up to a60f4114f468 |
 
 ---
 
-## Known Issues (Pre-existing)
+## Known Issues Requiring Fixes
 
-| Test | Issue |
-|------|-------|
-| test_alembic_check_no_drift | Alembic drift detection |
-| test_difficulty_calibration_five_levels | LLM calls in tests |
-| test_duplicate_question_skip_godmode | Question bank missing skills |
-| test_hardening_task1_pii | Missing scripts module |
-| test_hardening_task5_latency | LLM calls in tests |
-| test_phase2_difficulty_calibration | LLM calls |
-| test_phase2_prompt_injection | LLM calls |
-| test_phase7_follow_up_intelligence | LLM calls |
-| test_phase7_safety_reliability_recovery | LLM calls |
-| test_phase7_score_based_adaptation | LLM calls |
-| test_prefetch_part_c | LLM calls |
-| test_privacy_reprocessing_lifecycle | LLM calls |
-| test_quality_part_b | LLM calls |
-| test_session_scorecard | Missing import |
-| test_simulation_10q | LLM calls |
-
-*All failing tests are pre-existing issues unrelated to current implementation.*
+| Priority | Test | Issue | Effort |
+|----------|------|-------|--------|
+| HIGH | test_duplicate_question_skip_godmode | Question bank missing skills in test DB | Medium |
+| HIGH | Multiple phase7 tests | LLM calls not mocked | Medium |
+| HIGH | test_difficulty_calibration_five_levels | Difficulty calibration + LLM mocking | Medium |
+| MEDIUM | test_hardening_task1_pii | Missing scripts module | Low |
+| MEDIUM | test_session_scorecard | Missing import | Low |
+| LOW | Phase 2 L3-L5 generation | Only L1-L2 generated | High |
 
 ---
 
@@ -140,6 +204,14 @@ typescript/ts → TypeScript ✅
 - `backend/seed_question_bank.py` - Comprehensive seeding infrastructure
 - `backend/tests/test_question_bank_integration.py` - 15 integration tests
 - `backend/tests/test_skill_aliases.py` - 26 skill matching tests
+- `backend/tests/test_alembic_check_no_drift.py` - Drift detection test
+- `backend/alembic/versions/ab899fe2456d_baseline_create_all_core_tables.py` - Baseline migration
+- `backend/alembic/versions/a74a40c9bd7e_add_key_points_to_question_bank_.py` - Conditional key_points migration
+- `backend/alembic/versions/d510b98c38cc_add_slot_status_to_interview_questions.py` - Conditional slot_status migration
+- `backend/alembic/versions/6e29f6a1ad8c_change_key_points_to_json.py` - Conditional key_points→JSON migration
+- `backend/alembic/versions/8f3b2c1d9e8f_change_expected_concepts_to_json.py` - Conditional expected_concepts→JSON migration
+- `backend/alembic/versions/a78f4759c34d_add_missing_columns_and_fix_types.py` - Missing columns fix
+- `backend/alembic/versions/a60f4114f468_add_display_name_to_skills.py` - Display name column
 
 ### Modified Files
 - `backend/app/services/question_bank_service.py` - Lazy loading, canonical names, exceptions
@@ -147,7 +219,10 @@ typescript/ts → TypeScript ✅
 - `backend/app/services/session_service.py` - ThreadPoolExecutor for background generation
 - `backend/app/main.py` - Startup recovery in lifespan hook
 - `backend/app/schemas/question_bank.py` - SlotStatus enum fix
+- `backend/app/models/skill.py` - Added display_name column
+- `backend/seed_question_bank.py` - Added concepts for 25+ skills, templates for Data Structure/Algorithm
 - 7 test files: Fixed `Skill(name=...)` → `Skill(canonical_name=...)`
+- 14 alembic migrations: Patched to be conditional (check table/column existence)
 
 ---
 
@@ -155,7 +230,7 @@ typescript/ts → TypeScript ✅
 
 ```bash
 # Run all core tests
-cd backend && python -m pytest tests/test_phase7_adaptive_selection.py tests/test_skill_aliases.py tests/test_question_bank_integration.py tests/test_interview_session.py tests/test_record_question_usage.py tests/test_record_question_usage_comprehensive.py -v
+cd backend && python -m pytest tests/test_phase7_adaptive_selection.py tests/test_skill_aliases.py tests/test_question_bank_integration.py tests/test_interview_session.py tests/test_record_question_usage.py tests/test_record_question_usage_comprehensive.py tests/test_alembic_check_no_drift.py tests/test_postgres_unique_constraints.py tests/test_migration_cycle.py -v
 
 # Run seeding
 python seed_question_bank.py
@@ -164,9 +239,16 @@ python seed_question_bank.py
 python -c "
 from app.services.question_bank_service import QuestionBankService
 s = QuestionBankService()
-for t in ['javascript','JAVASCRIPT','JavaScript','js','react.js','spring','spring boot','python','py','typescript','ts']:
+for t in ['javascript','JAVASCRIPT','JavaScript','js','react.js','spring','spring boot','python','py','typescript','ts','C','c++','Go']:
     print(f'{t:20s} -> {s.normalize_skill(t)}')
 "
+
+# Verify alembic check on fresh DB
+cd backend
+DROP DATABASE IF EXISTS intervai_fresh; CREATE DATABASE intervai_fresh;
+$env:DATABASE_URL = "postgresql+psycopg2://postgres:postgres@localhost:5432/intervai_fresh"
+python -m alembic upgrade head
+python -m alembic check
 ```
 
 ---
@@ -179,12 +261,14 @@ The adaptive interview architecture is **functionally complete** with all core c
 2. **Generates Q4-Q6 in background** (bounded thread pool)
 3. **Waits bounded time for Q4** (8s with skill-bank fallback)
 4. **Recovers stuck slots on startup** (GENERATING → PENDING)
-4. **Seeds question bank at scale** (idempotent, quality-gated)
-5. **Matches skills canonically** (case-insensitive, alias-aware)
+5. **Seeds question bank at scale** (idempotent, quality-gated, 647 questions)
+6. **Matches skills canonically** (case-insensitive, alias-aware, lowercase key)
+7. **Maintains migration integrity** (baseline + conditional migrations, drift detection)
+8. **Displays skills properly** (canonical_name for matching, display_name for UI)
 
-The foundation is solid for production deployment. Remaining work (graceful shutdown, answer evaluation pool, fast routing) can be incrementally added without architectural changes.
+The foundation is solid for production deployment. Remaining work (graceful shutdown, answer evaluation pool, fast routing, question bank L3-L5 quality improvement, test database seeding fixture, LLM mocking in tests) can be incrementally added without architectural changes.
 
 ---
 
-*Report generated: 2026-12-15*
+*Report generated: 2026-12-16*
 *Implementation: IntervAI Adaptive Interview Architecture v1.0*

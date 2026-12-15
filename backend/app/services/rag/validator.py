@@ -154,13 +154,8 @@ class IndependentGroundingValidator:
         has_tradeoffs = bool(re.search(r"\b(?:architectural\s+trade-?offs?|trade-?offs?\s+govern|trade-?offs?\s+would\s+you\s+evaluate|what\s+trade-?offs?\s+exist|trade-?offs?\s+between)\b", q_lower))
         has_sys_boundaries = bool(re.search(r"\b(?:component\s+boundaries|security\s+boundary|horizontal\s+auto-scaling|distributed\s+session\s+management)\b", q_lower))
 
-        if has_l3 and not has_tradeoffs and not has_sys_boundaries:
-            return 3
-
-        if has_l2 and not has_tradeoffs and not has_sys_boundaries:
-            return 2
-
         # 5. Level 4: Architecture (Design & Evaluate System Boundaries, Scalability, Trade-offs)
+        # Check L4 BEFORE L3 because "how would you design" matches both but L4 is more specific for system design
         l4_patterns = [
             r"\b(?:architectural\s+trade-?offs?|trade-?offs?\s+govern|trade-?offs?\s+would\s+you\s+evaluate|what\s+trade-?offs?\s+exist|trade-?offs?\s+between)\b",
             r"\bhow\s+(?:would|do|did)\s+you\s+(?:design|architect)\b",
@@ -173,6 +168,13 @@ class IndependentGroundingValidator:
             if re.search(r"\b(?:design\s+cache\s+invalidation\s+and\s+manage\s+transaction\s+boundaries)\b", q_lower):
                 return 3
             return 4
+
+        # 3. Level 3: Implementation, algorithms, debugging, transactions
+        if has_l3 and not has_tradeoffs and not has_sys_boundaries:
+            return 3
+
+        if has_l2 and not has_tradeoffs and not has_sys_boundaries:
+            return 2
 
         # 6. Level 1: Fundamentals, core concepts, definitions
         l1_patterns = [

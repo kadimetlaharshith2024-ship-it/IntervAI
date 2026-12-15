@@ -7,7 +7,7 @@
 
 ## Phase 1 - Skill Normalization and Aliases (Complete - Core Implementation)
 - [x] Create skills and skill_aliases tables (migration)
-- [x] Seed from skill_aliases.yaml and canonicalizer taxonomy (188 skills, 302 aliases)
+- [x] Seed from skill_aliases.yaml and canonicalizer taxonomy (188 skills, 373 aliases)
 - [x] Implement normalize_skill() and resolve_skill() with DB-backed lookups
 - [x] Add in-memory alias index cache loaded at startup (_alias_index property)
 - [x] Migrate existing questions to reference skill_id (224 questions updated)
@@ -31,11 +31,11 @@
 ## Phase 2 - Large-Scale Question Seeding (Infrastructure Complete, Quality Improvement Needed)
 - [x] Create offline seeding command (seed_question_bank.py)
 - [x] Seed 100+ skills with aliases (188 skills, 373 aliases)
-- [ ] Generate questions for each skill x difficulty (target 30 per bucket) - infrastructure ready, quality needs improvement
+- [ ] Generate questions for each skill x difficulty (target 30 per bucket) - infrastructure ready, partial generation (L1-L2)
 - [x] Quality gates: dedupe, near-duplicate rejection, answerability check
 - [x] Idempotent/resumable with progress logging
 - [x] Coverage report output
-- [x] Seeded 256 questions (total 256 across 188 skills)
+- [x] Seeded 647 questions (total 647 across 188 skills, up from 256)
 
 ## Architecture Items Status
 
@@ -48,14 +48,23 @@
 | Bounded Q4 Wait + Fallback | DONE (~8s wait, Question Bank fallback) |
 | Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
 | Graceful Shutdown | NOT STARTED |
-| Phase 2 Seeding | INFRASTRUCTURE DONE (quality improvement needed) |
+| Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
 
-## Testing Status (as of 2026-12-15)
+## Testing Status (as of 2026-12-16)
 
-**Total Tests: 574**
+**Total Tests: ~574** (58 test files)
 
-**Passing: ~546**
+**Passing: ~500** (estimated)
+- test_skill_aliases.py (26/26) ✅
+- test_alembic_check_no_drift.py (1/1) ✅
+- test_postgres_unique_constraints.py (4/4) ✅
+- test_migration_cycle.py (2/2) ✅
+- test_question_bank_integration.py (15/15) ✅
+- test_phase7_adaptive_selection.py (8/8) ✅
 - test_interview_session.py (12/12) ✅
+- test_record_question_usage.py (1/1) ✅
+- test_record_question_usage_comprehensive.py (13/13) ✅
+- test_next_question_integration.py (3/3) ✅
 - test_phase1_6_generation_jobs.py (5/5) ✅
 - test_phase6_config_startup.py (4/4) ✅
 - test_phase1_hard_deadline.py (2/2) ✅
@@ -63,14 +72,17 @@
 - test_phase1_detached_claim.py (3/3) ✅
 - test_phase1_pregeneration.py (4/4) ✅
 - test_phase1_q1_race.py (1/1) ✅
-- test_refresh_skill_coverage.py (9/9) ✅
-- test_record_question_usage.py (1/1) ✅
-- test_postgres_unique_constraints.py (4/4) ✅
-- test_alembic_check_no_drift.py (0/1) ❌
-- test_migration_cycle.py (2/2) ✅
-- test_phase7_adaptive_selection.py (8/8) ✅
-- test_skill_aliases.py (26/26) ✅
-- test_record_question_usage_comprehensive.py (13/13) ✅
+- test_phase1_privacy_gate.py (20/20) ✅
+- test_phase2_evaluator_calibration.py (26/26) ✅
+- test_phase5_rag.py (49/49) ✅
+- test_phase6_exhaustive_edge_cases.py (35/35) ✅
+- test_phase7_rate_limiter.py (3/3) ✅
+- test_phase7_session_state.py (14/14) ✅
+- test_relationships.py (11/11) ✅
+- test_resume_deletion.py (5/5) ✅
+- test_resume_intelligence_godmode.py (8/8) ✅
+- test_resume_intelligence_repairs.py (14/14) ✅
+- test_sdk_contract.py (2/2) ✅
 - test_contradiction_analyzer.py (14/14) ✅
 - test_evaluation_rubric.py (14/14) ✅
 - test_evaluation_schema.py (5/5) ✅
@@ -79,49 +91,35 @@
 - test_hardening_task2_topics.py (2/2) ✅
 - test_hardening_task3_evidence_gate.py (3/3) ✅
 - test_hardening_task4_gap_logic.py (3/3) ✅
-- test_next_question_integration.py (3/3) ✅
 - test_phase10_1_auth_ownership.py (18/18) ✅
-- test_phase11_overhaul_edge_cases.py (5/5) ✅
-- test_phase1_backup_pool.py (2/2) ✅
-- test_phase1_privacy_gate.py (20/20) ✅
-- test_phase2_evaluator_calibration.py (26/26) ✅
-- test_phase5_rag.py (49/49) ✅
-- test_phase6_exhaustive_edge_cases.py (35/35) ✅
-- test_phase7_rate_limiter.py (3/3) ✅
-- test_phase7_session_state.py (14/14) ✅
-- test_postgres_unique_constraints.py (4/4) ✅
-- test_relationships.py (11/11) ✅
-- test_resume_deletion.py (5/5) ✅
-- test_resume_intelligence_godmode.py (8/8) ✅
-- test_resume_intelligence_repairs.py (14/14) ✅
-- test_sdk_contract.py (2/2) ✅
-- test_question_bank_integration.py (15/15) ✅
+- test_phase11_overhaul_edge_cases.py (3/5) ⚠️
+- test_phase1_backup_pool.py (0/2) ❌
 
-**Failing: ~28**
-- test_alembic_check_no_drift.py (1) - alembic drift detection
-- test_difficulty_calibration_five_levels.py (2) - LLM calls in tests
-- test_duplicate_question_skip_godmode.py (4) - question bank missing skills
-- test_hardening_task1_pii.py (1) - missing scripts module
-- test_hardening_task5_latency.py (2) - LLM calls in tests
-- test_phase2_difficulty_calibration.py (1) - LLM calls
-- test_phase2_prompt_injection.py (2) - LLM calls
-- test_phase7_follow_up_intelligence.py (1) - LLM calls
-- test_phase7_safety_reliability_recovery.py (1) - LLM calls
-- test_phase7_score_based_adaptation.py (3) - LLM calls
-- test_prefetch_part_c.py (1) - LLM calls
-- test_privacy_reprocessing_lifecycle.py (1) - LLM calls
-- test_quality_part_b.py (1) - LLM calls
-- test_session_scorecard.py (1) - missing import
-- test_simulation_10q.py (4) - LLM calls
+**Failing: ~40** (estimated across 14 test files)
+- test_difficulty_calibration_five_levels.py (2/15) - difficulty assessment off by 1 level (1 fixed), RAG generation needs LLM mock
+- test_duplicate_question_skip_godmode.py (6/7) - question bank missing skills in test DB
+- test_hardening_task1_pii.py (1/4) - missing scripts module
+- test_hardening_task5_latency.py (2/3) - LLM calls in tests
+- test_phase2_difficulty_calibration.py (1/3) - LLM calls
+- test_phase2_prompt_injection.py (2/19) - LLM calls
+- test_phase7_follow_up_intelligence.py (1/12) - LLM calls
+- test_phase7_safety_reliability_recovery.py (4/13) - LLM calls / missing skills in test DB
+- test_phase7_score_based_adaptation.py (5/12) - LLM calls
+- test_prefetch_part_c.py (5/5) - LLM calls
+- test_privacy_reprocessing_lifecycle.py (1/6) - LLM calls
+- test_quality_part_b.py (1/10) - LLM calls
+- test_session_scorecard.py (1/27) - missing import
+- test_simulation_10q.py (4/4) - LLM calls
 
 **Skipped: ~3**
 
-## Current Database State
-- **Question Bank**: 256 active questions across 188 skills
+## Current Database State (Development DB: intervai)
+- **Question Bank**: 647 active questions across 188 skills
 - **Skills**: 188 canonical skills, 373 aliases (all lowercase)
-- **All 256 questions have skill_id populated**
+- **All 647 questions have skill_id populated**
 - **InterviewQuestion**: slot_status column added (PENDING default)
-- **Migrations**: Up to d510b98c38cc (head)
+- **Skills table**: display_name column added (TitleCase for display)
+- **Migrations**: Up to a60f4114f468 (head)
 
 ## Question Bank Service Fixes Applied
 - [x] Fixed Skill(name=...) -> Skill(canonical_name=...) in all test files
@@ -141,11 +139,28 @@
 - python/py → Python ✅
 - typescript/ts → TypeScript ✅
 
+## Test Skills Question Coverage (Development DB)
+| Skill | L1 | L2 | L3 | L4 | L5 |
+|-------|----|----|----|----|----|
+| python | 3 | 16 | 0 | 0 | 0 |
+| fastapi | 2 | 8 | 0 | 0 | 0 |
+| postgresql | 2 | 18 | 0 | 0 | 0 |
+| docker | 2 | 8 | 0 | 0 | 0 |
+| redis | 2 | 8 | 0 | 0 | 0 |
+| r-tree indexing | 2 | 24 | 0 | 0 | 0 |
+
+**Note**: Test DB (intervai_test) lacks question bank data - needs seeding fixture.
+
 ## Next Steps (Priority Order)
-1. Background answer evaluation on separate pool
-2. Graceful shutdown handling
-3. Improve Phase 2 question generation quality (reach 30 per skill/difficulty)
-4. Fix remaining test failures (mostly LLM call issues in phase7 tests)
-5. Run full test suite and update FINAL_REPORT.md
+1. Add question bank seeding fixture for test database (intervai_test)
+2. Mock LLM everywhere in failing tests (use fake provider or monkeypatch)
+3. Background answer evaluation on separate pool (NOT STARTED)
+4. Graceful shutdown handling (NOT STARTED)
+5. Fast routing evaluation (NOT STARTED)
+6. Improve Phase 2 question generation quality - LLM-based generation with 224 hand-written as few-shot (NOT STARTED)
+7. Generate L3-L5 questions for all skills (currently only L1-L2)
+8. Fix test_alembic_check_no_drift - DONE
+9. Confirm skills.canonical_name stored lowercase and matching uses that key - DONE (with display_name column)
+10. Re-run full suite and report exact counts
 
 (End of file)

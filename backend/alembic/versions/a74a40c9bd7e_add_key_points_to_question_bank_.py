@@ -9,6 +9,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 
 # revision identifiers, used by Alembic.
@@ -18,14 +19,32 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _has_table(table_name: str) -> bool:
+    """Check if a table exists."""
+    conn = op.get_bind()
+    inspector = inspect(conn)
+    return table_name in inspector.get_table_names()
+
+
+def _has_column(table_name: str, column_name: str) -> bool:
+    """Check if a column exists in a table."""
+    conn = op.get_bind()
+    inspector = inspect(conn)
+    columns = [col['name'] for col in inspector.get_columns(table_name)]
+    return column_name in columns
+
+
 def upgrade() -> None:
     """Upgrade schema."""
-    op.add_column(
-        'question_bank_questions',
-        sa.Column('key_points', sa.ARRAY(sa.Text()), nullable=False, server_default='{}')
-    )
+    # Only add column if table exists and column doesn't exist
+    if _has_table('question_bank_questions') and not _has_column('question_bank_questions', 'key_points'):
+        op.add_column(
+            'question_bank_questions',
+            sa.Column('key_points', sa.ARRAY(sa.Text()), nullable=False, server_default='{}')
+        )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
-    op.drop_column('question_bank_questions', 'key_points')
+    if _has_table('question_bank_questions') and _has_column('question_bank_questions', 'key_points'):
+        op.drop_column('question_bank_questions', 'key_points')

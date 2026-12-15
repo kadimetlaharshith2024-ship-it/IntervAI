@@ -339,6 +339,13 @@ class TestResumeGroundingAndIsolation:
 # ==============================================================================
 
 class TestEndToEndPipelineIntegration:
+    """Integration tests using the full RAG pipeline with mocked LLM."""
+
+    @pytest.fixture(autouse=True)
+    def setup_fake_llm(self, monkeypatch):
+        """Use fake LLM provider for deterministic question generation."""
+        from app.core.config import settings
+        monkeypatch.setattr(settings, "LLM_PROVIDER", "fake")
     """Verifies that RAG generation, question contract persistence, and adaptive selection operate seamlessly across all 5 levels."""
 
     def test_rag_pipeline_generates_and_persists_contract_metadata(self, db_session, candidate_resumes):

@@ -9,6 +9,7 @@ class Skill(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     canonical_name = Column(String(100), unique=True, nullable=False, index=True)
+    display_name = Column(String(100), nullable=True)
     category = Column(String(50), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
