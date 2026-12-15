@@ -12,6 +12,7 @@ from app.models.project import Project
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim
+from app.models.skill import Skill, ResumeSkill
 from app.schemas.session import (
     AskedQuestionState,
     KnowledgeGapItem,
@@ -20,6 +21,7 @@ from app.schemas.session import (
     SessionQuestionPlanItem,
 )
 from app.services.evaluation.scorecard import scorecard_aggregator
+from app.services.fallback_logging import check_session_skill_coverage
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +173,13 @@ class InterviewSessionService:
             logger.warning(f"Failed to dispatch background project question generation: {e}")
 
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
+        
+        # T6: Fallback Logging - Check skill coverage and log skills with <3 questions
+        try:
+            check_session_skill_coverage(str(session.id), db, min_questions=3)
+        except Exception as e:
+            logger.warning(f"Fallback logging check failed for session {session.id}: {e}")
+        
         return session
 
     def _generate_question_plan(

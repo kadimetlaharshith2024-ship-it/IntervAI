@@ -19,6 +19,7 @@ from app.models.project import Project
 from app.services.question_bank_service import question_bank_service
 from app.services.slot_state_machine import SlotStateMachine, SlotStatus
 from app.services.fast_routing_evaluator import FastRoutingEvaluator, RoutingAction, RoutingResult, create_fast_routing_evaluator
+from app.services.fallback_logging import check_session_skill_coverage, log_fallback_skill
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
