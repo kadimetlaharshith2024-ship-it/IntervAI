@@ -17,6 +17,7 @@ from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim, ResumeChunk
 from app.models.project import Project
 from app.services.question_bank_service import question_bank_service
+from app.services.slot_state_machine import SlotStateMachine, SlotStatus
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
@@ -1812,7 +1813,11 @@ class AdaptiveSelectionEngine:
                             rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level")
                         )
                         db.add(new_q)
-
+                    
+                    # Prefetched project questions are pre-generated
+                    # Transition directly to READY
+                    SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
+                    
                     try:
                         db.commit()
                         db.refresh(session)
@@ -1820,7 +1825,7 @@ class AdaptiveSelectionEngine:
                         db.rollback()
                         logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
                         raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
-
+                    
                     # Record question usage for the consumed project prefetched question
                     question_bank_service.record_question_usage(
                         db=db,
@@ -1981,6 +1986,10 @@ class AdaptiveSelectionEngine:
                             }
                         )
                         db.add(interview_question)
+                        
+                        # Skills phase questions are pre-generated from Question Bank
+                        # Transition directly to READY
+                        SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
                         
                         # Update knowledge state
                         k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
@@ -2233,6 +2242,10 @@ class AdaptiveSelectionEngine:
                         rubric_version=b_q.get("rubric_version", "v2.0-canonical-5level")
                     )
                     db.add(q_row)
+                
+                # Backup pool questions are pre-generated and pre-validated
+                # Transition directly to READY
+                SlotStateMachine.transition(db, b_qid, SlotStatus.PENDING, SlotStatus.READY)
 
                 # Update knowledge state
                 k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
