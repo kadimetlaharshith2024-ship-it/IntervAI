@@ -23,6 +23,32 @@ async def lifespan(app: FastAPI):
         import logging
         logging.getLogger(__name__).warning(f"spaCy warmup warning: {spacy_err}")
 
+    # Startup Recovery: Recover InterviewQuestion slots stuck in GENERATING state
+    try:
+        from app.core.database import SessionLocal
+        from app.services.slot_state_machine import recover_stuck_generating
+        from app.models.interview import InterviewSession
+        db = SessionLocal()
+        try:
+            # Find all sessions that are IN_PROGRESS
+            active_sessions = db.query(InterviewSession).filter(
+                InterviewSession.status == "IN_PROGRESS"
+            ).all()
+            
+            total_recovered = 0
+            for session in active_sessions:
+                recovered = recover_stuck_generating(db, session.id)
+                total_recovered += recovered
+            
+            if total_recovered > 0:
+                import logging
+                logging.getLogger(__name__).info(f"Startup recovery: reset {total_recovered} stuck GENERATING slots to PENDING")
+        finally:
+            db.close()
+    except Exception as recovery_err:
+        import logging
+        logging.getLogger(__name__).warning(f"Startup recovery warning: {recovery_err}")
+
     yield
 
 app = FastAPI(
