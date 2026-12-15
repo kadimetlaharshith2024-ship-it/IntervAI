@@ -129,13 +129,26 @@ class GeminiProvider(BaseLLMProvider):
         cleaned = re.sub(r"\s*```$", "", cleaned)
         cleaned = cleaned.strip()
         try:
-            return json.loads(cleaned)
+            parsed = json.loads(cleaned)
+            # Handle both object and array responses
+            if isinstance(parsed, list):
+                return {"candidates": parsed}
+            return parsed
         except json.JSONDecodeError:
-            match = re.search(r"(\{.*\})", cleaned, re.DOTALL)
+            match = re.search(r"(\{.*\}|\[.*\])", cleaned, re.DOTALL)
             if match:
                 try:
-                    return json.loads(match.group(1))
+                    parsed = json.loads(match.group(1))
+                    if isinstance(parsed, list):
+                        return {"candidates": parsed}
+                    return parsed
                 except json.JSONDecodeError:
                     pass
             sanitized = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", cleaned)
-            return json.loads(sanitized)
+            try:
+                parsed = json.loads(sanitized)
+                if isinstance(parsed, list):
+                    return {"candidates": parsed}
+                return parsed
+            except json.JSONDecodeError:
+                return {"candidates": []}

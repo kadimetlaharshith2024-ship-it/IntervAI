@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 from uuid import UUID
 from fastapi import HTTPException
@@ -480,6 +481,49 @@ class AnswerEvaluatorService:
                 )
             except Exception as e:
                 logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
+
+            # --- FAST ROUTING EVALUATION ---
+            # Run immediately after evaluation to drive adaptive next-question selection
+            try:
+                from app.services.adaptive_selection_service import adaptive_selection_service
+                from app.services.fast_routing_evaluator import create_fast_routing_evaluator
+                
+                question_obj = db.query(InterviewQuestion).filter(InterviewQuestion.id == question_id).first()
+                if question_obj:
+                    routing_evaluator = create_fast_routing_evaluator(force_mock=False)
+                    routing_result = routing_evaluator.evaluate(
+                        question={
+                            "question": question_obj.question_text,
+                            "expected_concepts": question_obj.expected_concepts or [],
+                            "key_points": question_obj.expected_concepts or [],
+                            "evaluation_rubric": {},
+                            "difficulty": question_obj.difficulty,
+                            "category": question_obj.category,
+                        },
+                        answer=answer.candidate_answer or ""
+                    )
+                    
+                    # Store routing result in session_state for next question selection
+                    sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
+                    if sess:
+                        sess_state = dict(sess.session_state or {})
+                        sess_state["last_routing_result"] = {
+                            "score": routing_result.score,
+                            "key_points_covered": routing_result.key_points_covered,
+                            "key_points_missed": routing_result.key_points_missed,
+                            "action": routing_result.action.value,
+                            "confidence": routing_result.confidence,
+                            "reasoning": routing_result.reasoning,
+                            "latency_ms": routing_result.latency_ms,
+                            "fallback_used": routing_result.fallback_used,
+                            "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        sess.session_state = sess_state
+                        flag_modified(sess, "session_state")
+                        db.commit()
+                        logger.info(f"Fast routing evaluation for session {answer.session_id}: action={routing_result.action.value}, score={routing_result.score}, fallback={routing_result.fallback_used}, latency_ms={routing_result.latency_ms}")
+            except Exception as routing_e:
+                logger.warning(f"Fast routing evaluation failed for session {answer.session_id}: {routing_e}")
 
             try:
                 from app.services.adaptive_selection_service import adaptive_selection_service

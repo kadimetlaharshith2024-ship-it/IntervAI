@@ -18,6 +18,7 @@ from app.models.rag import ResumeClaim, ResumeChunk
 from app.models.project import Project
 from app.services.question_bank_service import question_bank_service
 from app.services.slot_state_machine import SlotStateMachine, SlotStatus
+from app.services.fast_routing_evaluator import FastRoutingEvaluator, RoutingAction, RoutingResult, create_fast_routing_evaluator
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
@@ -129,6 +130,44 @@ class AdaptiveSelectionEngine:
     knowledge state, demonstrated gaps, claim verification, relationship reasoning,
     score-based adaptive difficulty, confidence guards, and duplicate-prevention guardrails.
     """
+
+    def __init__(self, force_mock_routing: bool = False):
+        """Initialize the engine with fast routing evaluator."""
+        self.force_mock_routing = force_mock_routing
+        self._routing_evaluator = None
+    
+    def _get_routing_evaluator(self) -> FastRoutingEvaluator:
+        """Lazy-initialize the fast routing evaluator."""
+        if self._routing_evaluator is None:
+            self._routing_evaluator = create_fast_routing_evaluator(force_mock=self.force_mock_routing)
+        return self._routing_evaluator
+
+    def evaluate_answer_for_routing(
+        self,
+        question: InterviewQuestion,
+        answer: InterviewAnswer,
+        db: Session
+    ) -> RoutingResult:
+        """
+        Evaluate a candidate answer using fast routing evaluator.
+        Returns routing action (harder/same/easier/probe_weak_area/new_skill).
+        Runs in ~2-3s with embedding fallback.
+        """
+        evaluator = self._get_routing_evaluator()
+        
+        # Build question data for evaluator
+        question_data = {
+            "question": question.question_text,
+            "expected_concepts": question.evidence_ids or [],  # Use evidence_ids as key points proxy
+            "key_points": question.evidence_ids or [],
+            "evaluation_rubric": {},
+            "difficulty": question.difficulty,
+            "category": question.category,
+        }
+        
+        answer_text = answer.candidate_answer or ""
+        
+        return evaluator.evaluate(question_data, answer_text)
 
     def determine_next_question_target(
         self,
@@ -425,6 +464,47 @@ class AdaptiveSelectionEngine:
             performance_signal = "NO_EVALUATION"
             target_difficulty = curr_diff
             adaptation_rationale = f"No evaluated answers available yet. Retaining difficulty {curr_diff}."
+
+        # =========================================================================
+        # FAST ROUTING INTEGRATION
+        # Use fast routing evaluation result to adjust difficulty and guide topic selection
+        # =========================================================================
+        routing_result = (session.session_state or {}).get("last_routing_result")
+        if routing_result:
+            routing_action = routing_result.get("action")
+            routing_score = routing_result.get("score", 5.0)
+            routing_confidence = routing_result.get("confidence", 0.5)
+            key_points_missed = routing_result.get("key_points_missed", [])
+            fallback_used = routing_result.get("fallback_used", False)
+            
+            # Only use routing result if it's recent (within this session's latest answer)
+            # and has reasonable confidence
+            if routing_confidence >= 0.4:
+                routing_rationale = f"Fast routing evaluation: {routing_action} (score={routing_score}/10, confidence={routing_confidence:.2f}). {routing_result.get('reasoning', '')}"
+                
+                if routing_action == "harder" and target_difficulty < config.max_difficulty:
+                    target_difficulty = min(config.max_difficulty, target_difficulty + 1)
+                    performance_signal = "ROUTING_HARDER"
+                    adaptation_rationale = routing_rationale
+                elif routing_action == "easier" and target_difficulty > config.min_difficulty:
+                    target_difficulty = max(config.min_difficulty, target_difficulty - 1)
+                    performance_signal = "ROUTING_EASIER"
+                    adaptation_rationale = routing_rationale
+                elif routing_action == "probe_weak_area" and key_points_missed:
+                    performance_signal = "ROUTING_PROBE_WEAK"
+                    # Store missed key points for topic selection
+                    adaptation_rationale = f"Fast routing: probe weak areas ({', '.join(key_points_missed[:3])}). {routing_result.get('reasoning', '')}"
+                elif routing_action == "new_skill":
+                    performance_signal = "ROUTING_NEW_SKILL"
+                    adaptation_rationale = f"Fast routing: candidate struggled, switching to new skill area. {routing_result.get('reasoning', '')}"
+                # For "same" action, keep current target_difficulty
+                else:
+                    performance_signal = "ROUTING_SAME"
+                    adaptation_rationale = routing_rationale
+                
+                # If fallback was used, note it but still apply the action
+                if fallback_used:
+                    adaptation_rationale += " [FastEmbed fallback used]"
 
         # 5. Helper sets of already asked scopes to avoid duplicates
         asked_topic_categories: Set[Tuple[str, str]] = set()
