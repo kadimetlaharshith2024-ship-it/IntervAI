@@ -28,13 +28,14 @@
 - [x] Q1-3 selection: spread across skills, difficulty ramp, exclude seen questions
 - [x] Add question_type column (exists), key_points column (ADDED)
 
-## Phase 2 - Large-Scale Question Seeding (Not Started)
-- [ ] Create offline seeding command
-- [ ] Seed 100+ skills with aliases (most common skills first)
-- [ ] Generate questions for each skill x difficulty (target 30 per bucket)
-- [ ] Quality gates: dedupe, near-duplicate rejection, answerability check
-- [ ] Idempotent/resumable with progress logging
-- [ ] Coverage report output
+## Phase 2 - Large-Scale Question Seeding (Infrastructure Complete, Quality Improvement Needed)
+- [x] Create offline seeding command (seed_question_bank.py)
+- [x] Seed 100+ skills with aliases (188 skills, 373 aliases)
+- [ ] Generate questions for each skill x difficulty (target 30 per bucket) - infrastructure ready, quality needs improvement
+- [x] Quality gates: dedupe, near-duplicate rejection, answerability check
+- [x] Idempotent/resumable with progress logging
+- [x] Coverage report output
+- [x] Seeded 256 questions (total 256 across 188 skills)
 
 ## Architecture Items Status
 
@@ -47,7 +48,7 @@
 | Bounded Q4 Wait + Fallback | DONE (~8s wait, Question Bank fallback) |
 | Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
 | Graceful Shutdown | NOT STARTED |
-| Phase 2 Seeding | NOT STARTED |
+| Phase 2 Seeding | INFRASTRUCTURE DONE (quality improvement needed) |
 
 ## Testing Status (as of 2026-12-15)
 
@@ -116,9 +117,9 @@
 **Skipped: ~3**
 
 ## Current Database State
-- **Question Bank**: 224 active questions across 7 skills (Java, JavaScript, Python, React, Spring, SQL, TypeScript)
-- **Skills**: 188 canonical skills, 302 aliases (all lowercase)
-- **All 224 questions have skill_id populated**
+- **Question Bank**: 256 active questions across 188 skills
+- **Skills**: 188 canonical skills, 373 aliases (all lowercase)
+- **All 256 questions have skill_id populated**
 - **InterviewQuestion**: slot_status column added (PENDING default)
 - **Migrations**: Up to d510b98c38cc (head)
 
@@ -143,7 +144,7 @@
 ## Next Steps (Priority Order)
 1. Background answer evaluation on separate pool
 2. Graceful shutdown handling
-3. Implement Phase 2 (large-scale seeding)
+3. Improve Phase 2 question generation quality (reach 30 per skill/difficulty)
 4. Fix remaining test failures (mostly LLM call issues in phase7 tests)
 5. Run full test suite and update FINAL_REPORT.md
 
