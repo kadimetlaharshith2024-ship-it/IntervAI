@@ -37,16 +37,20 @@ from app.services.question_bank_service import question_bank_service
 @pytest.fixture(scope="function")
 def pg_db_session():
     """Provides a fresh PostgreSQL database session for each test."""
-    # Create tables
+    # Create tables (if not exist)
     Base.metadata.create_all(test_engine)
     
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
     session = TestingSessionLocal()
     try:
+        # Clean up any existing data from seeding
+        from sqlalchemy import text
+        session.execute(text("TRUNCATE TABLE skills, question_bank_questions, question_usage_history, candidate_question_history, resume_skills, resumes, interview_sessions, interview_questions, interview_answers, users, projects, relationships, resume_claims, resume_chunks, retrieval_traces RESTART IDENTITY CASCADE"))
+        session.commit()
         yield session
     finally:
         session.close()
-        Base.metadata.drop_all(test_engine)
+        # Don't drop tables - let session-scoped fixture manage schema
 
 
 def create_test_setup(db_session):
