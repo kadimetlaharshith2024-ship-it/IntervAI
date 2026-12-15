@@ -19,11 +19,12 @@
 - [x] Add slot_status column (PENDING, GENERATING, READY, FAILED) with atomic transitions
 - [x] Add slot_position column for Q1-Q6 tracking
 - [x] Add generation_error column for error tracking
-- [ ] Implement slot state machine transitions (PENDING -> GENERATING -> READY | FAILED) with atomic, race-safe transitions
-- [ ] Background project question generation for slots 4-6 on bounded thread pool, 3 in parallel
+- [x] Implement slot state machine transitions (PENDING -> GENERATING -> READY | FAILED) with atomic, race-safe transitions
+- [x] Background project question generation for slots 4-6 on bounded thread pool, 3 in parallel
 - [ ] Background answer evaluation on separate pool
-- [ ] Bounded wait (~8s) for Q4 with retry, then skill-bank fallback
-- [ ] Startup recovery of slots stuck in GENERATING, graceful shutdown
+- [x] Bounded wait (~8s) for Q4 with retry, then skill-bank fallback
+- [x] Startup recovery of slots stuck in GENERATING
+- [ ] Graceful shutdown
 - [x] Q1-3 selection: spread across skills, difficulty ramp, exclude seen questions
 - [x] Add question_type column (exists), key_points column (ADDED)
 
@@ -39,12 +40,12 @@
 
 | Item | Status |
 |------|--------|
-| Skill/Pool State Machine | PARTIAL (slot_status column added, transitions not implemented) |
-| Background Project-Pool Generation | NOT STARTED |
+| Skill/Pool State Machine | DONE (atomic compare-and-swap transitions) |
+| Background Project-Pool Generation | DONE (ThreadPoolExecutor, 3 workers) |
 | Fast Routing Evaluation | NOT STARTED |
 | Full Background Evaluation | NOT STARTED |
-| Bounded Q4 Wait + Fallback | NOT STARTED |
-| Startup Recovery | NOT STARTED |
+| Bounded Q4 Wait + Fallback | DONE (~8s wait, Question Bank fallback) |
+| Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
 | Graceful Shutdown | NOT STARTED |
 | Phase 2 Seeding | NOT STARTED |
 
@@ -93,6 +94,7 @@
 - test_resume_intelligence_godmode.py (8/8) ✅
 - test_resume_intelligence_repairs.py (14/14) ✅
 - test_sdk_contract.py (2/2) ✅
+- test_question_bank_integration.py (15/15) ✅
 
 **Failing: ~28**
 - test_alembic_check_no_drift.py (1) - alembic drift detection
@@ -129,15 +131,20 @@
 - [x] Fixed test_skill_aliases.py expectations to match YAML canonical names
 - [x] All 26 skill_aliases tests passing
 - [x] All 8 phase7_adaptive_selection tests passing
+- [x] Added 15 integration tests for question-bank service (selection, adaptive difficulty, exclusion, Q1-3 never project)
+
+## Canonical Skill Matching Verified
+- javascript/JAVASCRIPT/JavaScript/JAvaScript/js → JavaScript ✅
+- react.js → React ✅
+- spring/spring boot/springboot → Spring ✅
+- python/py → Python ✅
+- typescript/ts → TypeScript ✅
 
 ## Next Steps (Priority Order)
-1. Implement slot state machine transitions (PENDING -> GENERATING -> READY | FAILED) with atomic, race-safe transitions
-2. Background project question generation for slots 4-6 on bounded thread pool
-3. Background answer evaluation on separate pool
-4. Bounded wait for Q4 with fallback to skill bank
-5. Startup recovery of slots stuck in GENERATING, graceful shutdown
-6. Implement Phase 2 (large-scale seeding)
-7. Fix remaining test failures (mostly LLM call issues in phase7 tests)
-8. Run full test suite and update FINAL_REPORT.md
+1. Background answer evaluation on separate pool
+2. Graceful shutdown handling
+3. Implement Phase 2 (large-scale seeding)
+4. Fix remaining test failures (mostly LLM call issues in phase7 tests)
+5. Run full test suite and update FINAL_REPORT.md
 
 (End of file)
