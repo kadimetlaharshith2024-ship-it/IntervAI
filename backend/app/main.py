@@ -1,11 +1,28 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import signal
+import sys
 from app.core.config import settings
 from app.api.v1.endpoints import auth, resumes, skills, relationships, rag, evaluation, sessions, question_bank
 
+# Global flag for shutdown
+_shutdown_requested = False
+
+def _signal_handler(signum, frame):
+    global _shutdown_requested
+    import logging
+    logging.getLogger(__name__).info(f"Received signal {signum}, initiating graceful shutdown...")
+    _shutdown_requested = True
+
+# Register signal handlers
+signal.signal(signal.SIGINT, _signal_handler)
+signal.signal(signal.SIGTERM, _signal_handler)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _shutdown_requested
     settings.validate_startup_configuration()
     # Task 5: Warm FastEmbed and spaCy models at startup to eliminate runtime latency
     try:
@@ -49,7 +66,89 @@ async def lifespan(app: FastAPI):
         import logging
         logging.getLogger(__name__).warning(f"Startup recovery warning: {recovery_err}")
 
+    # Start background evaluation pool
+    try:
+        from app.services.background_evaluation import get_background_evaluation_pool
+        get_background_evaluation_pool()
+        import logging
+        logging.getLogger(__name__).info("Background evaluation pool started")
+    except Exception as pool_err:
+        import logging
+        logging.getLogger(__name__).warning(f"Background evaluation pool startup warning: {pool_err}")
+
     yield
+
+    # Graceful Shutdown
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info("Graceful shutdown initiated...")
+    _shutdown_requested = True
+    
+    # 1. Stop accepting new work - set shutdown flag
+    # The signal handler already sets this
+    
+    # 2. Shutdown background evaluation pool (wait for in-flight evaluations)
+    try:
+        from app.services.background_evaluation import shutdown_background_evaluation_pool
+        shutdown_background_evaluation_pool(wait=True)
+        logger.info("Background evaluation pool shutdown complete")
+    except Exception as e:
+        logger.warning(f"Background evaluation pool shutdown warning: {e}")
+    
+    # 3. Shutdown project question generation pool
+    try:
+        from app.services.session_service import shutdown_session_service_pools
+        shutdown_session_service_pools()
+        logger.info("Session service pools shutdown complete")
+    except Exception as e:
+        logger.warning(f"Session service pools shutdown warning: {e}")
+    
+    # 4. Persist any in-flight InterviewQuestion slots to PENDING for recovery
+    try:
+        from app.core.database import SessionLocal
+        from app.models.interview import InterviewQuestion, InterviewSession
+        from app.services.slot_state_machine import SlotStatus
+        db = SessionLocal()
+        try:
+            # Find all IN_PROGRESS sessions
+            active_sessions = db.query(InterviewSession).filter(
+                InterviewSession.status == "IN_PROGRESS"
+            ).all()
+            
+            total_persisted = 0
+            for session in active_sessions:
+                # Find questions in GENERATING state and mark as PENDING for recovery
+                stuck_questions = db.query(InterviewQuestion).filter(
+                    InterviewQuestion.session_id == session.id,
+                    InterviewQuestion.slot_status == SlotStatus.GENERATING.value
+                ).all()
+                
+                for q in stuck_questions:
+                    q.slot_status = SlotStatus.PENDING.value
+                    q.generation_error = "Graceful shutdown: persisted for recovery"
+                    total_persisted += 1
+                
+                # Also persist PENDING questions that were being generated
+                pending_questions = db.query(InterviewQuestion).filter(
+                    InterviewQuestion.session_id == session.id,
+                    InterviewQuestion.slot_status == SlotStatus.PENDING.value,
+                    InterviewQuestion.generation_error.isnot(None)
+                ).all()
+                
+                for q in pending_questions:
+                    # Keep as PENDING but clear error for clean retry
+                    q.generation_error = None
+                    total_persisted += 1
+            
+            if total_persisted > 0:
+                db.commit()
+                logger.info(f"Graceful shutdown: persisted {total_persisted} in-flight slots to PENDING for recovery")
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"Graceful shutdown slot persistence warning: {e}")
+    
+    logger.info("Graceful shutdown complete")
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

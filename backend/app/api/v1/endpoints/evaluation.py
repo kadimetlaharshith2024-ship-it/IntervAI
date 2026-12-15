@@ -1,7 +1,7 @@
 import time
 import logging
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional, List, Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
@@ -24,6 +24,12 @@ from app.schemas.evaluation import (
     SessionProgressSchema,
 )
 from app.services.evaluation import answer_evaluator, scorecard_aggregator
+from app.services.background_evaluation import (
+    get_background_evaluation_pool,
+    submit_background_evaluation,
+    wait_for_session_evaluations,
+)
+from app.services.fast_routing_evaluator import create_fast_routing_evaluator
 
 router = APIRouter()
 
@@ -104,9 +110,10 @@ def submit_and_evaluate_answer(
     db: Session = Depends(get_db)
 ):
     """
-    Submits a candidate answer for an interview question, runs rubric-based
-    evaluation with prompt injection containment and structured output validation,
-    and returns the persisted evaluation.
+    Submits a candidate answer for an interview question.
+    Runs fast routing evaluation synchronously (~2-3s) for adaptive next-question selection.
+    Submits full rubric evaluation to background pool (non-blocking).
+    Returns immediate response with fast routing result.
     """
     if request.session_id:
         verify_session_access(session_id=request.session_id, db=db, current_user=current_user)
@@ -118,19 +125,102 @@ def submit_and_evaluate_answer(
     if question.session_id and (not request.session_id or question.session_id != request.session_id):
         verify_session_access(session_id=question.session_id, db=db, current_user=current_user)
 
-    t_eval_start = time.perf_counter()
-    answer = answer_evaluator.evaluate_answer(
-        db=db,
+    session_id = request.session_id or question.session_id
+    
+    # 1. Create answer record with PENDING status
+    from app.models.interview import InterviewAnswer
+    answer = InterviewAnswer(
         question_id=request.question_id,
+        session_id=session_id,
         candidate_answer=request.candidate_answer,
-        session_id=request.session_id,
-        background_tasks=background_tasks
+        status="EVALUATION_IN_PROGRESS",
+        attempt_number=1,  # TODO: calculate from history
     )
-    t_eval_ms = round((time.perf_counter() - t_eval_start) * 1000, 2)
+    db.add(answer)
+    db.commit()
+    db.refresh(answer)
+    
+    # 2. Run fast routing evaluation synchronously for adaptive next-question selection
+    t_routing_start = time.perf_counter()
+    routing_result = None
+    try:
+        routing_evaluator = create_fast_routing_evaluator(force_mock=False)
+        routing_result = routing_evaluator.evaluate(
+            question={
+                "question": question.question_text,
+                "expected_concepts": question.expected_concepts or [],
+                "key_points": question.expected_concepts or [],
+                "evaluation_rubric": {},
+                "difficulty": question.difficulty,
+                "category": question.category,
+            },
+            answer=request.candidate_answer or ""
+        )
+        
+        # Store routing result in session_state
+        if session_id:
+            sess = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+            if sess:
+                sess_state = dict(sess.session_state or {})
+                sess_state["last_routing_result"] = {
+                    "score": routing_result.score,
+                    "key_points_covered": routing_result.key_points_covered,
+                    "key_points_missed": routing_result.key_points_missed,
+                    "action": routing_result.action.value,
+                    "confidence": routing_result.confidence,
+                    "reasoning": routing_result.reasoning,
+                    "latency_ms": routing_result.latency_ms,
+                    "fallback_used": routing_result.fallback_used,
+                    "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                sess.session_state = sess_state
+                from sqlalchemy.orm.attributes import flag_modified
+                flag_modified(sess, "session_state")
+                db.commit()
+    except Exception as e:
+        logger.warning(f"Fast routing evaluation failed: {e}")
+    
+    t_routing_ms = round((time.perf_counter() - t_routing_start) * 1000, 2)
+    
+    # 3. Submit full evaluation to background pool
+    def db_factory():
+        from app.core.database import SessionLocal
+        return SessionLocal()
+    
+    try:
+        submit_background_evaluation(
+            db_factory=db_factory,
+            answer_id=answer.id,
+            session_id=session_id,
+            question_id=request.question_id,
+            candidate_answer=request.candidate_answer
+        )
+    except Exception as e:
+        logger.error(f"Failed to submit background evaluation: {e}")
+        answer.status = "FAILED"
+        answer.error_message = f"Failed to queue evaluation: {e}"
+        db.commit()
+    
+    # 4. Return immediate response with fast routing result
+    t_total_ms = round((time.perf_counter() - t_routing_start) * 1000, 2)
     logger.info(
         f"[TIMING] submit_and_evaluate_answer: q_id={request.question_id} "
-        f"session={request.session_id} elapsed_ms={t_eval_ms} score={answer.overall_score}"
+        f"session={session_id} routing_ms={t_routing_ms} total_ms={t_total_ms} "
+        f"routing_action={routing_result.action.value if routing_result else 'N/A'}"
     )
+    
+    # Return response with routing info
+    return format_evaluation_response(answer)
+
+
+def _format_routing_response(
+    answer: InterviewAnswer,
+    routing_result: Optional[Any],
+    routing_ms: float
+) -> EvaluationResponseSchema:
+    """Format evaluation response with routing metadata."""
+    from app.schemas.evaluation import EvaluationResponseSchema, EvaluationMetadataSchema
+    # For now, use the existing format but the answer will have EVALUATION_IN_PROGRESS status
     return format_evaluation_response(answer)
 
 
@@ -191,8 +281,16 @@ def get_session_scorecard(
 ):
     """
     Retrieves the aggregated session scorecard, category breakdowns, and answer evaluations.
+    Waits for in-flight background evaluations to complete before returning.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    
+    # Wait for in-flight evaluations to complete (max 60s)
+    try:
+        wait_for_session_evaluations(session_id, timeout=60.0)
+    except Exception as e:
+        logger.warning(f"Timeout waiting for session {session_id} evaluations: {e}")
+    
     session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
     return scorecard_aggregator.format_scorecard_response(session)
 

@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any, Set
 from uuid import UUID, uuid4
@@ -21,6 +22,27 @@ from app.schemas.session import (
 from app.services.evaluation.scorecard import scorecard_aggregator
 
 logger = logging.getLogger(__name__)
+
+# Track active executors for graceful shutdown
+_active_executors: List[ThreadPoolExecutor] = []
+
+
+def register_executor(executor: ThreadPoolExecutor):
+    """Register an executor for graceful shutdown tracking."""
+    _active_executors.append(executor)
+
+
+def shutdown_session_service_pools():
+    """Gracefully shutdown all tracked executors."""
+    global _active_executors
+    logger.info(f"Shutting down {len(_active_executors)} session service executors...")
+    for executor in _active_executors:
+        try:
+            executor.shutdown(wait=True)
+        except Exception as e:
+            logger.warning(f"Executor shutdown warning: {e}")
+    _active_executors.clear()
+    logger.info("Session service pools shutdown complete")
 
 
 class InterviewSessionService:
@@ -125,6 +147,10 @@ class InterviewSessionService:
             # Bounded thread pool for background project question generation (max 3 workers)
             max_workers = getattr(settings, "BACKGROUND_GENERATION_MAX_WORKERS", 3)
             
+            # Create executor and register for graceful shutdown
+            executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="bg-proj-gen")
+            register_executor(executor)
+            
             # Trigger background generation for Q4, Q5, Q6 (indices 0, 1, 2)
             def _bg_gen(idx, version):
                 try:
@@ -137,11 +163,10 @@ class InterviewSessionService:
                 except Exception as e:
                     logger.warning(f"Background project question {idx} generation failed: {e}")
             
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                for project_question_index in range(3):
-                    expected_version = adaptive_selection_engine._get_state_version(session, db)
-                    executor.submit(_bg_gen, project_question_index, expected_version)
-                    logger.info(f"Dispatched background project question generation for Q{project_question_index + 4} (session {session.id})")
+            for project_question_index in range(3):
+                expected_version = adaptive_selection_engine._get_state_version(session, db)
+                executor.submit(_bg_gen, project_question_index, expected_version)
+                logger.info(f"Dispatched background project question generation for Q{project_question_index + 4} (session {session.id})")
         except Exception as e:
             logger.warning(f"Failed to dispatch background project question generation: {e}")
 
