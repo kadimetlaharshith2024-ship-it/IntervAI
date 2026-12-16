@@ -19,3 +19,4 @@ class User(Base):
     # Ownership relationships
     resumes = relationship("Resume", back_populates="user", cascade="all, delete-orphan")
     interview_sessions = relationship("InterviewSession", back_populates="user", cascade="all, delete-orphan")
+    skill_levels = relationship("UserSkillLevel", back_populates="user", cascade="all, delete-orphan")

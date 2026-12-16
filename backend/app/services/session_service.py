@@ -23,6 +23,7 @@ from app.schemas.session import (
 from app.services.evaluation.scorecard import scorecard_aggregator
 from app.services.fallback_logging import check_session_skill_coverage
 from app.services.adaptive_selection_service import adaptive_selection_engine
+from app.services.user_skill_level_service import get_user_skill_level_service
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ class InterviewSessionService:
     ) -> InterviewSession:
         """
         Creates a new interview session for an existing candidate resume.
+        Uses user's skill levels for Q1-3 difficulty ramp and overall level for Q4-6.
         """
         resume = db.query(Resume).filter(Resume.id == resume_id).first()
         if not resume:
@@ -84,6 +86,20 @@ class InterviewSessionService:
 
         resolved_user_id = user_id or resume.user_id
 
+        # Get user's skill levels for this resume's skills
+        if resolved_user_id:
+            skill_service = get_user_skill_level_service(db)
+            levels = skill_service.get_session_start_levels(resolved_user_id, resume_id)
+            
+            # Use overall level for initial_difficulty if not explicitly provided
+            if initial_difficulty == 3:  # Default value, use user's level
+                initial_difficulty = levels["overall_level"]
+            
+            # Store skill levels in session state for question selection
+            skill_levels = levels["skill_levels"]
+        else:
+            skill_levels = {}
+        
         if initial_difficulty < 1 or initial_difficulty > 5:
             raise HTTPException(status_code=400, detail="initial_difficulty must be between 1 and 5.")
 
@@ -96,6 +112,7 @@ class InterviewSessionService:
             "tested_projects": [],
             "knowledge_gaps": [],
             "metadata": session_metadata or {},
+            "user_skill_levels": skill_levels,
         }
 
         session = InterviewSession(
@@ -126,7 +143,7 @@ class InterviewSessionService:
 
         # Generate and store the fixed 6-question plan
         try:
-            question_plan = self._generate_question_plan(resume_id, db, initial_difficulty)
+            question_plan = self._generate_question_plan(resume_id, db, initial_difficulty, resolved_user_id, skill_levels)
             # Store in session_state for retrieval
             session_state = dict(session.session_state or {})
             session_state["question_plan"] = [item.model_dump() for item in question_plan]
@@ -187,7 +204,9 @@ class InterviewSessionService:
         self,
         resume_id: UUID,
         db: Session,
-        initial_difficulty: int = 3
+        initial_difficulty: int = 3,
+        user_id: Optional[UUID] = None,
+        skill_levels: Optional[Dict[str, int]] = None
     ) -> List[SessionQuestionPlanItem]:
         """
         Generates a fixed 6-question plan for the interview session:
@@ -196,11 +215,15 @@ class InterviewSessionService:
         
         The plan is generated based on the resume's extracted skills and projects.
         Q1-Q3 are ALWAYS skill-based from the Question Bank. NEVER fall back to project questions.
+        
+        Q1-3 difficulties follow a ramp around the user's base level per skill (base-1, base, base+1).
+        Q4-6 use the user's overall level.
         """
         from app.core.canonicalizer import canonicalize_entity
         from app.models.skill import ResumeSkill, Skill
         from app.services.question_bank_service import question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
+        from app.services.user_skill_level_service import get_user_skill_level_service
         from uuid import UUID
         
         plan: List[SessionQuestionPlanItem] = []
@@ -221,28 +244,50 @@ class InterviewSessionService:
         
         # 3. Generate Q1-Q3: Skills-based questions from Question Bank (ALWAYS)
         # Q1-Q3 MUST be skill-based from the Question Bank - NEVER fall back to project questions
+        # Use user's skill levels for difficulty ramp
+        if skill_levels is None:
+            skill_levels = {}
+        
+        # Calculate Q1-3 difficulties per skill (ramp: base-1, base, base+1)
+        q1_q3_difficulties = {}
+        for skill_name in skill_names:
+            base_level = skill_levels.get(skill_name, initial_difficulty)
+            q1_q3_difficulties[skill_name] = [
+                max(1, min(5, base_level - 1)),
+                base_level,
+                max(1, min(5, base_level + 1)),
+            ]
+        
         skills_question_count = 0
         if skill_names:
             try:
+                # Use the first skill's difficulties for selection (will be spread across skills)
+                first_skill = skill_names[0]
+                difficulties = q1_q3_difficulties.get(first_skill, [initial_difficulty] * 3)
+                
                 selection_result = question_bank_service.select_questions_for_candidate(
                     db,
                     QuestionBankSelectionRequest(
                         candidate_skills=skill_names,
-                        difficulties=[initial_difficulty] * 3,
+                        difficulties=difficulties,
                         count=3,
-                        candidate_id=None  # Will be set when session starts
+                        candidate_id=user_id
                     )
                 )
                 
                 for i, slot in enumerate(selection_result.slots, 1):
                     q = slot.question
                     if q:
+                        # Use the skill-specific difficulty for this question
+                        skill_difficulties = q1_q3_difficulties.get(q.skill, [initial_difficulty] * 3)
+                        difficulty = skill_difficulties[(i - 1) % 3]
+                        
                         plan.append(SessionQuestionPlanItem(
                             position=i,
                             question_type="skills",
                             target_entity=q.skill,
                             category=q.topic,
-                            difficulty=q.difficulty_level,
+                            difficulty=difficulty,
                             target_project=f"QB:{q.id}"
                         ))
                     else:
@@ -267,16 +312,24 @@ class InterviewSessionService:
                 position = skills_question_count
                 # Use a skill from resume if available, otherwise generic
                 target_entity = skill_names[skills_question_count - 1] if skill_names else "General"
+                base_level = skill_levels.get(target_entity, initial_difficulty)
+                difficulty = max(1, min(5, base_level - 1 + (position - 1)))
                 
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="skills",
                     target_entity=target_entity,
                     category="Fundamentals",
-                    difficulty=initial_difficulty
+                    difficulty=difficulty
                 ))
         
         # 4. Generate Q4-Q6: Project-based questions
+        # Use overall level for project questions
+        overall_level = initial_difficulty
+        if user_id:
+            skill_service = get_user_skill_level_service(db)
+            overall_level = skill_service.get_user_overall_level(user_id) or initial_difficulty
+        
         project_question_count = 0
         for proj in projects:
             if project_question_count >= 3:
@@ -305,7 +358,7 @@ class InterviewSessionService:
                     target_project=proj.name,
                     target_entity=proj.technologies[0] if proj.technologies else None,
                     category=category,
-                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                    difficulty=overall_level
                 ))
         
         # If not enough projects, fill with remaining projects or general project questions
@@ -325,7 +378,7 @@ class InterviewSessionService:
                     target_project=proj.name,
                     target_entity=proj.technologies[0] if proj.technologies else None,
                     category=category,
-                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                    difficulty=overall_level
                 ))
                 proj_idx += 1
         elif project_question_count < 3:
@@ -340,7 +393,7 @@ class InterviewSessionService:
                     target_project="Candidate Experience",
                     target_entity=None,
                     category=focus_areas[i % len(focus_areas)],
-                    difficulty=max(3, min(5, initial_difficulty + (1 if position > 5 else 0)))
+                    difficulty=overall_level
                 ))
         
         return plan
@@ -448,6 +501,8 @@ class InterviewSessionService:
         Ends an interview session, calculates final scorecard aggregation,
         and transitions the status to COMPLETED (if all questions evaluated) or ENDED.
         Idempotent: Repeated end calls return the already ended session safely.
+        
+        Also updates user skill levels based on the session results (if COMPLETED).
         """
         session = self.get_session(session_id, db)
 
@@ -483,6 +538,22 @@ class InterviewSessionService:
 
         db.commit()
         db.refresh(session)
+        
+        # Update user skill levels if session was COMPLETED
+        if session.status == "COMPLETED" and session.user_id:
+            try:
+                from app.services.user_skill_level_service import get_user_skill_level_service
+                skill_service = get_user_skill_level_service(db)
+                result = skill_service.update_levels_from_session(session_id)
+                if result.get("success"):
+                    logger.info(f"Updated user skill levels for session {session_id}: {result}")
+                elif result.get("skipped"):
+                    logger.info(f"Skipped level update for session {session_id}: {result.get('reason')}")
+                else:
+                    logger.warning(f"Failed to update skill levels for session {session_id}: {result.get('error')}")
+            except Exception as e:
+                logger.warning(f"Error updating skill levels for session {session_id}: {e}")
+
         logger.info(f"Interview session {session_id} concluded with status '{session.status}' (reason={reason})")
         return session
 
@@ -859,6 +930,13 @@ class InterviewSessionService:
         """
         Selects next adaptive question target and executes grounded RAG generation (Phase 7.3).
         """
+        from app.core.config import settings
+        if not settings.ADAPTIVE_SELECTION_ENABLED:
+            # Per-question adaptive selection is disabled - return a simple fallback
+            # This will be replaced by the new interview-level adaptation logic
+            logger.info(f"ADAPTIVE_SELECTION_ENABLED is False, using simple selection for session {session_id}")
+            return self._simple_next_question_selection(session_id, db, request_override)
+        
         from app.services.adaptive_selection_service import adaptive_selection_engine
         return adaptive_selection_engine.select_and_generate_next_question(
             session_id=session_id,
@@ -866,6 +944,86 @@ class InterviewSessionService:
             request_override=request_override,
             background_tasks=background_tasks
         )
+    
+    def _simple_next_question_selection(self, session_id: UUID, db: Session, request_override=None):
+        """Simple question selection without per-question adaptation."""
+        from app.services.question_bank_service import question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from app.schemas.rag import QuestionGenerationResponse, QuestionOutputSchema
+        from app.models.interview import InterviewSession, InterviewQuestion
+        from uuid import UUID, uuid4
+        from datetime import datetime, timezone
+        
+        session = self.get_session(session_id, db)
+        
+        # Get the question plan from session_state
+        plan = (session.session_state or {}).get("question_plan", [])
+        if not plan:
+            return {"status": "ERROR", "message": "No question plan available"}
+        
+        # Find the next unanswered question in the plan
+        questions = self.get_session_questions(session_id, db)
+        answered_count = len(questions)
+        
+        if answered_count >= len(plan):
+            return {"status": "BUDGET_EXHAUSTED", "message": "All questions answered"}
+        
+        next_plan_item = plan[answered_count]
+        
+        if next_plan_item["question_type"] == "skills":
+            # Select from question bank
+            skill_names = [next_plan_item.get("target_entity")] if next_plan_item.get("target_entity") else []
+            difficulties = [next_plan_item.get("difficulty", 3)]
+            
+            selection_result = question_bank_service.select_questions_for_candidate(
+                db,
+                QuestionBankSelectionRequest(
+                    candidate_skills=skill_names if skill_names else ["General"],
+                    difficulties=difficulties,
+                    count=1,
+                    candidate_id=session.user_id
+                )
+            )
+            
+            if selection_result.slots and selection_result.slots[0].question:
+                q = selection_result.slots[0].question
+                # Create InterviewQuestion from question bank question
+                interview_q = InterviewQuestion(
+                    id=uuid4(),
+                    session_id=session_id,
+                    resume_id=session.resume_id,
+                    question_text=q.question,
+                    difficulty=q.difficulty_level,
+                    category=q.topic,
+                    question_type="skills",
+                    target_entity=q.skill,
+                    target_project=f"QB:{q.id}",
+                    slot_status="READY",
+                    slot_position=answered_count + 1,
+                    evidence_ids=q.expected_concepts or [],
+                    expected_concepts=q.expected_concepts or [],
+                    rationale="Selected from question bank",
+                    created_at=datetime.now(timezone.utc)
+                )
+                db.add(interview_q)
+                db.commit()
+                db.refresh(interview_q)
+                
+                return {
+                    "status": "GENERATED",
+                    "question_id": str(interview_q.id),
+                    "question_text": interview_q.question_text,
+                    "category": interview_q.category,
+                    "difficulty": interview_q.difficulty,
+                    "target_entity": interview_q.target_entity,
+                    "target_project": interview_q.target_project,
+                    "evidence_ids": interview_q.evidence_ids,
+                    "expected_concepts": interview_q.expected_concepts,
+                    "rationale": interview_q.rationale,
+                }
+        
+        # For project questions or fallback
+        return {"status": "PENDING_GENERATION", "message": "Project question will be generated in background"}
 
     def preview_next_question_selection(
         self,
@@ -876,12 +1034,99 @@ class InterviewSessionService:
         """
         Previews deterministic next question selection target and rationale without generating or persisting.
         """
+        from app.core.config import settings
+        if not settings.ADAPTIVE_SELECTION_ENABLED:
+            logger.info(f"ADAPTIVE_SELECTION_ENABLED is False, using simple preview for session {session_id}")
+            return self._simple_next_question_preview(session_id, db, request_override)
+        
         from app.services.adaptive_selection_service import adaptive_selection_engine
         return adaptive_selection_engine.determine_next_question_target(
             session_id=session_id,
             db=db,
             request_override=request_override
         )
+    
+    def _simple_next_question_preview(self, session_id: UUID, db: Session, request_override=None):
+        """Simple question preview without per-question adaptation."""
+        from app.services.question_bank_service import question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from app.models.interview import InterviewSession
+        from app.schemas.adaptive_selection import NextQuestionSelectionResult, AdaptiveStrategyType
+        
+        session = self.get_session(session_id, db)
+        
+        # Get the question plan from session_state
+        plan = (session.session_state or {}).get("question_plan", [])
+        if not plan:
+            return NextQuestionSelectionResult(
+                strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                target_topic="General",
+                target_entity="General",
+                target_project=None,
+                target_claim_id=None,
+                target_relationship=None,
+                category="Fundamentals",
+                difficulty=session.current_difficulty,
+                rationale="No question plan available, using default",
+                is_follow_up=False,
+                parent_question_id=None,
+                consecutive_followup_count=0,
+            )
+        
+        # Find the next unanswered question in the plan
+        questions = self.get_session_questions(session_id, db)
+        answered_count = len(questions)
+        
+        if answered_count >= len(plan):
+            return NextQuestionSelectionResult(
+                strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                target_topic="General",
+                target_entity="General",
+                target_project=None,
+                target_claim_id=None,
+                target_relationship=None,
+                category="Fundamentals",
+                difficulty=session.current_difficulty,
+                rationale="All questions answered",
+                is_follow_up=False,
+                parent_question_id=None,
+                consecutive_followup_count=0,
+            )
+        
+        next_plan_item = plan[answered_count]
+        
+        if next_plan_item["question_type"] == "skills":
+            target_entity = next_plan_item.get("target_entity", "General")
+            return NextQuestionSelectionResult(
+                strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                target_topic=target_entity,
+                target_entity=target_entity,
+                target_project=None,
+                target_claim_id=None,
+                target_relationship=None,
+                category=next_plan_item.get("category", "Fundamentals"),
+                difficulty=next_plan_item.get("difficulty", session.current_difficulty),
+                rationale=f"Next skill question from plan (Q{answered_count + 1})",
+                is_follow_up=False,
+                parent_question_id=None,
+                consecutive_followup_count=0,
+            )
+        else:
+            # Project question
+            return NextQuestionSelectionResult(
+                strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                target_topic=next_plan_item.get("target_project", "Project"),
+                target_entity=next_plan_item.get("target_entity"),
+                target_project=next_plan_item.get("target_project"),
+                target_claim_id=None,
+                target_relationship=None,
+                category=next_plan_item.get("category", "Architecture"),
+                difficulty=next_plan_item.get("difficulty", session.current_difficulty),
+                rationale=f"Next project question from plan (Q{answered_count + 1})",
+                is_follow_up=False,
+                parent_question_id=None,
+                consecutive_followup_count=0,
+            )
 
 
 session_service = InterviewSessionService()

@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # Feature Flags (Part C)
     PREFETCH_ENABLED: bool = True
+    ADAPTIVE_SELECTION_ENABLED: bool = False  # Per-question adaptive selection (Phase 7.4) - DISABLED by default
+    PROJECT_POOL_TIERS_ENABLED: bool = False  # Project pool tiers - DISABLED by default
 
     # LLM Settings
     LLM_PROVIDER: Literal["gemini", "openai", "mock", "fake", "fake_contract"] = Field(

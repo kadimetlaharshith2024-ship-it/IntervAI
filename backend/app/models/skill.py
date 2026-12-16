@@ -35,3 +35,21 @@ class ResumeSkill(Base):
 
     resume = relationship("Resume", back_populates="skills")
     skill = relationship("Skill", back_populates="resumes")
+
+class UserSkillLevel(Base):
+    __tablename__ = "user_skill_levels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    level = Column(Integer, nullable=False, default=2)
+    overall_level = Column(Integer, nullable=True)  # For project questions
+    last_score = Column(Float, nullable=True)
+    ewma_score = Column(Float, nullable=True)  # Exponentially weighted moving average (per-skill)
+    overall_ewma_score = Column(Float, nullable=True)  # EWMA for overall level (project questions)
+    interviews_count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="skill_levels")
+    skill = relationship("Skill")

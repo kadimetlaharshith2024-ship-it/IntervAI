@@ -2,7 +2,7 @@ from app.core.database import Base
 from app.models.user import User
 from app.models.resume import Resume
 from app.models.project import Project
-from app.models.skill import Skill, ResumeSkill
+from app.models.skill import Skill, ResumeSkill, UserSkillLevel
 from app.models.relationship import Relationship
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.rag import ResumeChunk, ResumeClaim, RetrievalTrace
@@ -15,6 +15,7 @@ __all__ = [
     "Project",
     "Skill",
     "ResumeSkill",
+    "UserSkillLevel",
     "Relationship",
     "InterviewSession",
     "InterviewQuestion",
