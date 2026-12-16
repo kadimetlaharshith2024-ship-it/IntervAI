@@ -27,6 +27,7 @@ from app.schemas.adaptive_selection import (
     AdaptiveNextQuestionResponse,
 )
 from app.schemas.rag import QuestionGenerationRequest, QuestionGenerationResponse
+from app.schemas.question_bank import QuestionBankSelectionRequest
 from app.schemas.knowledge_state import (
     TopicCoverageStatus,
     ClaimVerificationStatus,
@@ -1735,11 +1736,12 @@ class AdaptiveSelectionEngine:
                     db.rollback()
                     logger.error(f"Persistence error while consuming prefetch for session {session_id}: {c_err}", exc_info=True)
                     raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
-
-                # Record question usage for the consumed prefetched question
+                
+                # Record question usage for the question bank question
+                # The question bank question ID is stored in consumed_data["question_id"]
                 question_bank_service.record_question_usage(
                     db=db,
-                    question_id=q_id,
+                    question_id=consumed_data["question_id"],
                     session_id=session.id,
                     candidate_id=session.user_id,
                 )
@@ -1907,14 +1909,8 @@ class AdaptiveSelectionEngine:
                         logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
                         raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
                     
-                    # Record question usage for the consumed project prefetched question
-                    question_bank_service.record_question_usage(
-                        db=db,
-                        question_id=q_id,
-                        session_id=session.id,
-                        candidate_id=session.user_id,
-                    )
-
+                    # Project question - do not record in question bank usage
+                    
                     t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                     resp = AdaptiveNextQuestionResponse(
                         session_id=session.id,
@@ -2012,7 +2008,6 @@ class AdaptiveSelectionEngine:
             
             if is_skills_phase and selection.target_entity:
                 # Use Question Bank for Skills phase questions
-                from app.schemas.question_bank import QuestionBankSelectionRequest
                 
                 # Get skill name from target_entity (already canonicalized)
                 skill_name = selection.target_entity
@@ -2223,13 +2218,7 @@ class AdaptiveSelectionEngine:
                     logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
                     raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
                 
-                # Record question usage
-                question_bank_service.record_question_usage(
-                    db=db,
-                    question_id=q_id,
-                    session_id=session.id,
-                    candidate_id=session.user_id,
-                )
+                # Project question - do not record in question bank usage
                 
                 t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                 return AdaptiveNextQuestionResponse(
@@ -2584,15 +2573,15 @@ class AdaptiveSelectionEngine:
                 db.commit()
                 db.refresh(session)
                 
-                # Record question usage
+                # Record question usage for the question bank fallback question
                 question_bank_service.record_question_usage(
                     db=db,
-                    question_id=b_qid,
+                    question_id=qb_question.id,
                     session_id=session.id,
                     candidate_id=session.user_id,
                 )
-                
-                return AdaptiveNextQuestionResponse(
+            
+            return AdaptiveNextQuestionResponse(
                     session_id=session.id,
                     resume_id=session.resume_id,
                     status="GENERATED",
@@ -2679,13 +2668,7 @@ class AdaptiveSelectionEngine:
             db.commit()
             db.refresh(session)
             
-            # Record question usage
-            question_bank_service.record_question_usage(
-                db=db,
-                question_id=rag_resp.question_id,
-                session_id=session.id,
-                candidate_id=session.user_id,
-            )
+            # Project question generated via RAG - do not record in question bank usage
             
             logger.info(
                 f"[TIMING] select_and_generate_next_question: session={session.id} "
@@ -3030,19 +3013,32 @@ def _execute_project_question_generation(
             # Store the generated project question in session state for later retrieval
             sess_state = dict(session.session_state or {})
             project_prefetch_key = f"project_prefetch_q{project_question_index + 4}"  # Q4, Q5, Q6
+            q_obj = rag_resp.question
             sess_state[project_prefetch_key] = {
                 "question_id": str(uuid4()),
-                "question": rag_resp.question.question,
-                "category": rag_resp.question.category,
-                "difficulty": rag_resp.question.difficulty,
-                "target_project": rag_resp.question.target_project,
-                "target_entity": rag_resp.question.target_entity,
-                "evidence_ids": rag_resp.question.evidence_ids,
-                "evidence_text": rag_resp.question.evidence_text,
-                "grounding_score": rag_resp.question.grounding_score,
-                "rationale": rag_resp.question.rationale,
-                "assessed_difficulty": rag_resp.question.assessed_difficulty,
-                "rubric_version": rag_resp.question.rubric_version,
+                "question": {
+                    "question": q_obj.question,
+                    "category": q_obj.category,
+                    "difficulty": q_obj.difficulty,
+                    "target_project": q_obj.target_project,
+                    "target_entity": q_obj.target_entity,
+                    "evidence_ids": q_obj.evidence_ids,
+                    "evidence_text": q_obj.evidence_text,
+                    "grounding_score": q_obj.grounding_score,
+                    "rationale": q_obj.rationale,
+                    "assessed_difficulty": q_obj.assessed_difficulty,
+                    "rubric_version": q_obj.rubric_version,
+                },
+                "category": q_obj.category,
+                "difficulty": q_obj.difficulty,
+                "target_project": q_obj.target_project,
+                "target_entity": q_obj.target_entity,
+                "evidence_ids": q_obj.evidence_ids,
+                "evidence_text": q_obj.evidence_text,
+                "grounding_score": q_obj.grounding_score,
+                "rationale": q_obj.rationale,
+                "assessed_difficulty": q_obj.assessed_difficulty,
+                "rubric_version": q_obj.rubric_version,
                 "grounding_status": "VERIFIED",
                 "project_question_index": project_question_index,
                 "generated_at": time.time(),
