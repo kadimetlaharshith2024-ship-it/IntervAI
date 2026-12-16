@@ -2031,6 +2031,14 @@ class AdaptiveSelectionEngine:
                     if qb_selection.slots:
                         qb_question = qb_selection.slots[0].question
                         
+                        if qb_question is None:
+                            # No question available in question bank for this skill/difficulty
+                            logger.error(f"Question bank selection returned no question for skill '{skill_name}' at difficulty {target_difficulty}")
+                            raise HTTPException(
+                                status_code=503,
+                                detail=f"Question bank unavailable for skills phase: No questions available for skill '{skill_name}' at difficulty {target_difficulty}"
+                            )
+                        
                         # Create InterviewQuestion from Question Bank question
                         q_id = uuid4()
                         interview_question = InterviewQuestion(
