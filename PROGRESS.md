@@ -29,21 +29,22 @@
 - [x] Experience level NOT extracted (default starting level = 2, recorded in DECISIONS.md)
 - [x] Existing privacy-gate tests still pass
 
-## Phase 3 - Interview Flow (3 skill + 3 project) (Core Complete)
-- [x] Fix session creation to make ZERO LLM calls (removed execute_prefetch, ensure_backup_pool_populated)
-- [x] Fix Q1-3 selection to NEVER use project questions (removed fallback logic)
-- [x] Add slot_status column (PENDING, GENERATING, READY, FAILED) with atomic transitions
-- [x] Add slot_position column for Q1-Q6 tracking
-- [x] Add generation_error column for error tracking
-- [x] Implement slot state machine transitions (PENDING -> GENERATING -> READY | FAILED) with atomic, race-safe transitions
-- [x] Background project question generation for slots 4-6 on bounded thread pool, 3 in parallel
-- [x] Background answer evaluation on separate bounded pool
-- [x] Bounded wait (~8s) for Q4 with retry, then skill-bank fallback
-- [x] Startup recovery of slots stuck in GENERATING
-- [x] Graceful shutdown
-- [x] Q1-3 selection: spread across skills, difficulty ramp, exclude seen questions
-- [x] Add question_type column (exists), key_points column (ADDED)
-- [x] **Interview Start Regression Fix**: Q1-3 now created as distinct skill questions at session creation with slot_status READY; fallback to nearest available level of same skill when requested level missing; questions never repeat in a session; project questions for Q4-6 return "preparing" status while generating
+## P2 - Data Model (additive) - interview_questions P2 columns (Complete)
+- [x] Migration 5b69cb740ee0: added slot_type (skill|project), served_at, source (bank|baseline|llm), source_question_id, version columns to interview_questions
+- [x] Unique indexes: (session_id, slot_position) and (session_id, source_question_id) partial unique index
+- [x] Migrated existing QB: rows in target_project to source_question_id, cleared target_project for bank questions
+- [x] Updated session creation to create InterviewQuestion records for all 6 slots at startup
+- [x] Q1-Q3: skill questions from bank (READY with text), Q4-Q6: project baseline (PENDING)
+- [x] Stop storing "QB:<uuid>" in target_project (migrated existing rows)
+- [x] Skill questions show topic/level in UI; "Project" and "Resume-Grounded" chips only for project questions
+
+## Phase 3 - Session Creation (skill slots Q1-Q3) (Complete)
+- [x] In ONE transaction with ZERO LLM calls: resolve candidate skills, read user per-skill level (default 2), select 3 distinct skill questions
+- [x] Save session, slots 1-3 (READY, non-empty text) AND slots 4-6 (baseline PENDING)
+- [x] On any failure roll back and return clear error; session never exists without its 6 slots
+- [x] Selection widens: ramp around user's level (base-1, base, base+1 clipped 1-5) on candidate skills -> nearest level of same skill (lower first) -> other candidate skills -> related taxonomy skills -> most common skills in bank
+- [x] Exclusion: HARD within session; SOFT across sessions (prefer unseen, then least recently seen)
+- [x] Log every widening step (skill, requested level, served level)
 
 ## Phase 2 - Large-Scale Question Seeding (Infrastructure Complete, Partial Generation)
 - [x] Create offline seeding command (seed_question_bank.py)
@@ -112,6 +113,8 @@
 | CORS Error Handling | DONE (global exception handlers, frontend error display, e2e tests) |
 | Interview Start Regression | FIXED (Q1-3 distinct skill questions, fallback logic, no repeats) |
 | Strict Scope Enforcement | DONE (only skills/tech + projects stored, verified) |
+| P2 Data Model (interview_questions) | DONE (slot_type, served_at, source, source_question_id, version, unique indexes) |
+| P3 Session Creation | DONE (slots 1-3 READY, 4-6 baseline PENDING, zero LLM, fallback logging) |
 
 ## Testing Status (as of 2026-12-17)
 
@@ -128,6 +131,8 @@
 - Resume Analysis Fix: Stage 2 extract-entities working, projects extracted with technologies
 - Full interview flow verified: 6 distinct questions (Q1-3 skill-based, Q4-6 project-based)
 - Strict Scope: Verified - only skills/tech + projects stored, no personal info
+- P2 Data Model: Migration applied, unique indexes created, existing data migrated
+- P3 Session Creation: 6 slots created at session start (Q1-3 READY, Q4-6 PENDING)
 
 **Pre-existing Failures (124 across 14 test files):**
 - LLM calls not mocked in tests
