@@ -160,11 +160,16 @@ def extract_and_store_resume_entities(resume_id, db: Session) -> List[ExtractedE
     # Identify target skill records
     active_skill_ids = set()
     for entity in extracted:
-        skill = db.query(Skill).filter(Skill.name.ilike(entity.name)).first()
+        skill = db.query(Skill).filter(Skill.canonical_name.ilike(entity.name)).first()
         if not skill:
-            skill = Skill(name=entity.name, category=entity.category)
+            skill = Skill(canonical_name=entity.name, category=entity.category)
             db.add(skill)
             db.flush()
+        else:
+            # Ensure the skill has the proper canonical casing from taxonomy
+            if skill.canonical_name.lower() == entity.name.lower() and skill.canonical_name != entity.name:
+                skill.canonical_name = entity.name
+                db.flush()
         active_skill_ids.add(skill.id)
 
         existing_link = db.query(ResumeSkill).filter(

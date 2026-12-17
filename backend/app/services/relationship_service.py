@@ -184,7 +184,15 @@ def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks
         if header_line:
             header_entities = extract_non_overlapping_entities(header_line, known_skills)
             for canon_ent, _, _ in header_entities:
-                if canon_ent.lower() not in ["github", "gitlab", "general", "unknown", "redacted"] and not clean_project_title(canon_ent):
+                # Skip if it's the project title itself, a blocked entity, or a valid project title
+                # BUT allow known skills/technologies (in ALIAS_INDEX) even if they pass project title validation
+                is_known_skill = canon_ent.lower() in known_skills
+                is_valid_project_title = clean_project_title(canon_ent) is not None
+                if (
+                    not is_same_entity(canon_ent, context_title)
+                    and canon_ent.lower() not in ["github", "gitlab", "general", "unknown", "redacted"]
+                    and (is_known_skill or not is_valid_project_title)
+                ):
                     if canon_ent not in technologies:
                         technologies.append(canon_ent)
         

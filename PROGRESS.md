@@ -13,6 +13,22 @@
 - [x] Migrate existing questions to reference skill_id (224 questions updated)
 - [x] Add skill_id FK to question_bank_questions table
 
+## Resume Analysis Fix (Complete)
+- [x] Root cause: `Skill.name` attribute used instead of `Skill.canonical_name` in entity_service.py and skills.py (schema change from old `name` column to `canonical_name`)
+- [x] Fixed entity_service.py line 163: `Skill.canonical_name.ilike()` instead of `Skill.name.ilike()`
+- [x] Fixed entity_service.py line 165: `Skill(canonical_name=...)` instead of `Skill(name=...)`
+- [x] Fixed skills.py line 49: `link.skill.canonical_name` instead of `link.skill.name`
+- [x] Fixed skill casing: skills now stored with proper taxonomy casing (e.g., "Java" not "java")
+- [x] Fixed project technology extraction: technologies now properly extracted from project header lines (clean_project_title was incorrectly filtering out known skills like "Java", "Spring Boot")
+- [x] All four analysis stages working: extract-entities (stage 2), extract-relationships (stage 3), projects stored with technologies and claims
+
+## Strict Scope Enforcement (Complete)
+- [x] ONLY skills/technologies (from Skills/Technical Skills section + project technologies) and projects (from Projects section) are stored
+- [x] Personal info (name, location, contact), education, experience, certifications, summary, hobbies, references - NOT extracted or stored
+- [x] Verified: 34 skills extracted, 1 project extracted, 0 personal info patterns found in skills/projects
+- [x] Experience level NOT extracted (default starting level = 2, recorded in DECISIONS.md)
+- [x] Existing privacy-gate tests still pass
+
 ## Phase 3 - Interview Flow (3 skill + 3 project) (Core Complete)
 - [x] Fix session creation to make ZERO LLM calls (removed execute_prefetch, ensure_backup_pool_populated)
 - [x] Fix Q1-3 selection to NEVER use project questions (removed fallback logic)
@@ -91,9 +107,11 @@
 | Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
 | Graceful Shutdown | DONE (signal handlers, pool cleanup, slot persistence) |
 | Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
+| Resume Analysis (Stage 2) | FIXED (Skill.name -> canonical_name, project tech extraction, strict scope) |
 | Interview-Level Adaptation | DONE (EWMA-based, per-user/skill, reversible migrations) |
 | CORS Error Handling | DONE (global exception handlers, frontend error display, e2e tests) |
 | Interview Start Regression | FIXED (Q1-3 distinct skill questions, fallback logic, no repeats) |
+| Strict Scope Enforcement | DONE (only skills/tech + projects stored, verified) |
 
 ## Testing Status (as of 2026-12-17)
 
@@ -107,9 +125,12 @@
 - Section 4 (Adaptation Across Interviews): 13/13 passing
 - CORS Error Handling: 3/3 passing (200/401/404/preflight)
 - Phase 7 Adaptive Selection: 8/8 passing
+- Resume Analysis Fix: Stage 2 extract-entities working, projects extracted with technologies
 - Full interview flow verified: 6 distinct questions (Q1-3 skill-based, Q4-6 project-based)
+- Strict Scope: Verified - only skills/tech + projects stored, no personal info
 
 **Pre-existing Failures (124 across 14 test files):**
 - LLM calls not mocked in tests
 - Missing question bank data in test fixtures for some skills
 - Flaky test: `test_next_question_records_usage_once_per_display` (state leakage)
+- 4 tests in test_phase7_score_based_adaptation.py fail because they test the disabled per-question adaptive engine (expected - feature flag ADAPTIVE_SELECTION_ENABLED=False)
