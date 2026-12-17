@@ -949,9 +949,9 @@ class InterviewSessionService:
         """Simple question selection without per-question adaptation."""
         from app.services.question_bank_service import question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
-        from app.schemas.rag import QuestionGenerationResponse, QuestionOutputSchema
+        from app.schemas.adaptive_selection import AdaptiveNextQuestionResponse, NextQuestionSelectionResult, AdaptiveStrategyType
         from app.models.interview import InterviewSession, InterviewQuestion
-        from uuid import UUID, uuid4
+        from uuid import UUID as UUIDType, uuid4
         from datetime import datetime, timezone
         
         session = self.get_session(session_id, db)
@@ -959,14 +959,24 @@ class InterviewSessionService:
         # Get the question plan from session_state
         plan = (session.session_state or {}).get("question_plan", [])
         if not plan:
-            return {"status": "ERROR", "message": "No question plan available"}
+            return AdaptiveNextQuestionResponse(
+                session_id=session_id,
+                resume_id=session.resume_id,
+                status="ERROR",
+                message="No question plan available"
+            )
         
         # Find the next unanswered question in the plan
         questions = self.get_session_questions(session_id, db)
         answered_count = len(questions)
         
         if answered_count >= len(plan):
-            return {"status": "BUDGET_EXHAUSTED", "message": "All questions answered"}
+            return AdaptiveNextQuestionResponse(
+                session_id=session_id,
+                resume_id=session.resume_id,
+                status="BUDGET_EXHAUSTED",
+                message="All questions answered"
+            )
         
         next_plan_item = plan[answered_count]
         
@@ -1009,21 +1019,49 @@ class InterviewSessionService:
                 db.commit()
                 db.refresh(interview_q)
                 
-                return {
-                    "status": "GENERATED",
-                    "question_id": str(interview_q.id),
-                    "question_text": interview_q.question_text,
-                    "category": interview_q.category,
-                    "difficulty": interview_q.difficulty,
-                    "target_entity": interview_q.target_entity,
-                    "target_project": interview_q.target_project,
-                    "evidence_ids": interview_q.evidence_ids,
-                    "expected_concepts": interview_q.expected_concepts,
-                    "rationale": interview_q.rationale,
-                }
+                selection = NextQuestionSelectionResult(
+                    strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                    target_topic=q.skill,
+                    target_entity=q.skill,
+                    target_project=None,
+                    target_claim_id=None,
+                    target_relationship=None,
+                    category=q.topic,
+                    difficulty=q.difficulty_level,
+                    rationale=f"Selected from question bank for skill {q.skill}",
+                    is_follow_up=False,
+                    parent_question_id=None,
+                    consecutive_followup_count=0,
+                )
+                
+                return AdaptiveNextQuestionResponse(
+                    session_id=session_id,
+                    resume_id=session.resume_id,
+                    status="GENERATED",
+                    selection=selection,
+                    question_id=interview_q.id,
+                    question_text=interview_q.question_text,
+                    category=interview_q.category,
+                    difficulty=interview_q.difficulty,
+                    target_project=interview_q.target_project,
+                    target_entity=interview_q.target_entity,
+                    evidence_ids=interview_q.evidence_ids or [],
+                    expected_concepts=interview_q.expected_concepts or [],
+                    evidence_text=None,
+                    grounding_score=None,
+                    assessed_difficulty=interview_q.difficulty,
+                    difficulty_rationale=interview_q.rationale,
+                    rubric_version="v2.0-canonical-5level",
+                    grounding_status="PASSED",
+                )
         
         # For project questions or fallback
-        return {"status": "PENDING_GENERATION", "message": "Project question will be generated in background"}
+        return AdaptiveNextQuestionResponse(
+            session_id=session_id,
+            resume_id=session.resume_id,
+            status="PENDING_GENERATION",
+            message="Project question will be generated in background"
+        )
 
     def preview_next_question_selection(
         self,

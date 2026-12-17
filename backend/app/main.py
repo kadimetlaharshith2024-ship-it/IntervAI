@@ -1,19 +1,23 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import signal
 import sys
+import uuid
+import logging
 from app.core.config import settings
 from app.api.v1.endpoints import auth, resumes, skills, relationships, rag, evaluation, sessions, question_bank
 
 # Global flag for shutdown
 _shutdown_requested = False
 
+
 def _signal_handler(signum, frame):
     global _shutdown_requested
-    import logging
     logging.getLogger(__name__).info(f"Received signal {signum}, initiating graceful shutdown...")
     _shutdown_requested = True
+
 
 # Register signal handlers
 signal.signal(signal.SIGINT, _signal_handler)
@@ -163,6 +167,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
 
 # API Routers
@@ -174,6 +179,47 @@ app.include_router(rag.router, prefix=f"{settings.API_V1_STR}/rag", tags=["RAG &
 app.include_router(evaluation.router, prefix=f"{settings.API_V1_STR}/evaluation", tags=["Answer Evaluation"])
 app.include_router(sessions.router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
 app.include_router(question_bank.router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
+
+# Global exception handler to ensure CORS headers on all error responses
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Ensure CORS headers are present on all error responses."""
+    request_id = str(uuid.uuid4())[:8]
+    logger = logging.getLogger(__name__)
+    
+    if isinstance(exc, HTTPException):
+        logger.warning(f"HTTP {exc.status_code} [{request_id}]: {exc.detail} - {request.method} {request.url}")
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "request_id": request_id},
+            headers=exc.headers or {}
+        )
+    
+    # Unhandled exception - log and return 500 with CORS headers
+    logger.error(f"Unhandled exception [{request_id}]: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": request_id},
+        headers={
+            "access-control-allow-origin": request.headers.get("origin", "") if request.headers.get("origin", "") in settings.CORS_ORIGINS else "",
+            "access-control-allow-credentials": "true",
+        }
+    )
+
+
+# Also handle HTTPException explicitly to ensure CORS headers
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    """Ensure CORS headers on HTTPException responses."""
+    request_id = str(uuid.uuid4())[:8]
+    logger = logging.getLogger(__name__)
+    logger.warning(f"HTTP {exc.status_code} [{request_id}]: {exc.detail} - {request.method} {request.url}")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "request_id": request_id},
+        headers=exc.headers or {}
+    )
+
 
 @app.get("/api/health")
 def health_check():

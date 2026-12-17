@@ -50,24 +50,38 @@ const CANONICAL_DIFFICULTIES = {
 
 // Structured error classification helper
 function categorizeError(err) {
+  // Use structured error properties if available (from api client interceptor)
+  const status = err?.status;
+  const category = err?.category;
+  const requestId = err?.requestId;
   const msg = (err?.message || err?.error_code || err?.code || String(err) || '').toLowerCase();
-  if (msg.includes('network') || msg.includes('failed to fetch') || msg.includes('econnrefused')) {
+  
+  const requestIdSuffix = requestId ? ` (req: ${requestId})` : '';
+  
+  // Network/connection errors
+  if (category === 'NETWORK_ERROR' || category === 'OFFLINE' || msg.includes('network') || msg.includes('failed to fetch') || msg.includes('econnrefused')) {
     return {
       type: 'NETWORK',
       title: 'Network Connectivity Failure',
-      description: 'Unable to reach the interview service. Please verify your connection.',
+      description: `Unable to reach the interview service. Please verify your connection.${requestIdSuffix}`,
       recoverable: true,
     };
   }
+  // Timeout errors
+  if (category === 'TIMEOUT' || msg.includes('timeout') || msg.includes('504') || msg.includes('408') || msg.includes('timed out') || msg.includes('aborted')) {
+    return {
+      type: 'TIMEOUT',
+      title: 'Request Timeout',
+      description: `The request timed out while waiting for the server. The server may still be processing; you can safely retry.${requestIdSuffix}`,
+      recoverable: true,
+    };
+  }
+  // Preparing/pending state
   if (
-    msg.includes('timeout') ||
-    msg.includes('504') ||
-    msg.includes('408') ||
-    msg.includes('timed out') ||
-    msg.includes('aborted') ||
     msg.includes('still preparing') ||
     msg.includes('still_preparing') ||
-    msg.includes('preparing')
+    msg.includes('preparing') ||
+    category === 'PREPARING'
   ) {
     return {
       type: 'PREPARING',
@@ -77,14 +91,34 @@ function categorizeError(err) {
       isPreparing: true,
     };
   }
-  if (msg.includes('401') || msg.includes('403') || msg.includes('unauthorized') || msg.includes('forbidden')) {
+  // Auth errors
+  if (category === 'UNAUTHORIZED' || category === 'FORBIDDEN' || msg.includes('401') || msg.includes('403') || msg.includes('unauthorized') || msg.includes('forbidden')) {
     return {
       type: 'AUTH',
       title: 'Authentication Required',
-      description: 'Your session credentials expired or are unauthorized. Please sign in again.',
+      description: `Your session credentials expired or are unauthorized. Please sign in again.${requestIdSuffix}`,
       recoverable: false,
     };
   }
+  // Rate limiting
+  if (category === 'RATE_LIMITED' || status === 429) {
+    return {
+      type: 'RATE_LIMITED',
+      title: 'Rate Limited',
+      description: `The AI provider is experiencing high traffic. Please wait a few seconds and retry.${requestIdSuffix}`,
+      recoverable: true,
+    };
+  }
+  // Server errors (5xx)
+  if (category === 'INTERNAL_SERVER_ERROR' || category === 'GATEWAY_OR_PROVIDER_UNAVAILABLE' || (status >= 500 && status < 600)) {
+    return {
+      type: 'SERVER_ERROR',
+      title: 'Server Error',
+      description: `An internal server error occurred. Please try again later.${requestIdSuffix}`,
+      recoverable: true,
+    };
+  }
+  // Difficulty calibration
   if (msg.includes('difficulty') || msg.includes('calibration') || msg.includes('mismatch')) {
     return {
       type: 'DIFFICULTY_MISMATCH',
@@ -93,6 +127,7 @@ function categorizeError(err) {
       recoverable: true,
     };
   }
+  // Insufficient evidence
   if (msg.includes('insufficient_evidence') || msg.includes('evidence unavailable') || msg.includes('no candidate evidence')) {
     return {
       type: 'INSUFFICIENT_EVIDENCE',
@@ -101,6 +136,7 @@ function categorizeError(err) {
       recoverable: true,
     };
   }
+  // Duplicate
   if (msg.includes('duplicate') || msg.includes('semantically duplicated') || msg.includes('redundancy_rejection')) {
     return {
       type: 'DUPLICATE',
@@ -109,6 +145,7 @@ function categorizeError(err) {
       recoverable: true,
     };
   }
+  // Grounding
   if (msg.includes('grounding') || msg.includes('not grounded') || msg.includes('no eligible')) {
     return {
       type: 'GROUNDING',
@@ -117,10 +154,11 @@ function categorizeError(err) {
       recoverable: true,
     };
   }
+  // Default: show actual status code and request ID
   return {
     type: 'SERVER',
-    title: 'Question Generation Notice',
-    description: err?.message || 'An unexpected error occurred while generating the next question.',
+    title: status ? `HTTP ${status} Error` : 'Question Generation Notice',
+    description: `${err?.message || 'An unexpected error occurred while generating the next question.'}${requestIdSuffix}`,
     recoverable: true,
   };
 }
@@ -1067,7 +1105,7 @@ export default function InterviewSession() {
               {/* Next Question CTA */}
               <div className="pt-4 border-t border-slate-100 dark:border-[#1E2535] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Ready for the next round? The adaptive engine adjusts difficulty based on your verified performance.
+                  Ready for the next question?
                 </span>
 
                 {currentQuestionNumber < TOTAL_QUESTIONS ? (
@@ -1079,7 +1117,7 @@ export default function InterviewSession() {
                     disabled={isGeneratingQuestion}
                     isLoading={isGeneratingQuestion}
                   >
-                    Next Adaptive Question
+                    Next Question
                   </Button>
                 ) : (
                   <Button
@@ -1098,13 +1136,13 @@ export default function InterviewSession() {
           )}
         </div>
 
-        {/* Right Column (1 Col): Session Telemetry & Knowledge State Sidebar */}
+        {/* Right Column (1 Col): Session Status & Knowledge State Sidebar */}
         <div className="space-y-6">
           {/* Progress & Difficulty Card */}
           <Card className="p-5 space-y-4">
             <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2 border-b border-slate-100 dark:border-[#1E2533] pb-3">
               <Sliders className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>Adaptive Telemetry</span>
+              <span>Session Status</span>
             </h3>
 
             <div className="space-y-3 text-xs">

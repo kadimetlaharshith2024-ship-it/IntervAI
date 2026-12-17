@@ -37,6 +37,17 @@
 - [x] Coverage report output
 - [x] Seeded 647+ questions (total 647 across 188 skills, up from 256)
 
+## Section 4 - Adaptation Across Interviews (Complete)
+- [x] 4(b) Disable per-question adaptive selection (feature flag ADAPTIVE_SELECTION_ENABLED=False, default off)
+- [x] 4(b) Disable project pool tiers (feature flag PROJECT_POOL_TIERS_ENABLED=False, default off)
+- [x] 4(c) Per-user, per-skill ability storage: user_skill_levels table (migration 08c804dea6ea, reversible)
+- [x] 4(c) Overall level tracking: added overall_ewma_score column (migration c36c2aeb2def, reversible)
+- [x] 4(d) Once-per-session update rule: EWMA (alpha=0.3), one level step max, guards for abandoned/failed eval
+- [x] 4(d) Idempotent update: runs once per COMPLETED session, duplicate triggers skipped
+- [x] 4(e) Session start logic: Q1-3 ramp around base level (base-1, base, base+1), Q4-6 at overall level
+- [x] 4(e) Tests (13 new, all passing): first-time default, high/low score steps, outlier smoothing, idempotency, user isolation, Q1-3/Q4-6 difficulty logic
+- [x] 4(e) Worked example verified: fake user level 2 -> 3 after high score (90), stays 3 after outlier (95 then 60)
+
 ## Architecture Items Status
 
 | Item | Status |
@@ -49,12 +60,13 @@
 | Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
 | Graceful Shutdown | DONE (signal handlers, pool cleanup, slot persistence) |
 | Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
+| Interview-Level Adaptation | DONE (EWMA-based, per-user/skill, reversible migrations) |
 
 ## Testing Status (as of 2026-12-16)
 
-**Total Tests: ~574** (58 test files)
+**Total Tests: ~587** (59 test files + 13 new)
 
-**Passing: ~450+** (estimated)
+**Passing: ~460+** (estimated)
 - test_skill_aliases.py (26/26) ✅
 - test_alembic_check_no_drift.py (1/1) ✅
 - test_postgres_unique_constraints.py (4/4) ✅
@@ -97,14 +109,15 @@
 - test_phase2_prompt_injection.py (2/19) ⚠️ (LLM calls in test)
 - test_phase7_follow_up_intelligence.py (1/12) ⚠️ (LLM calls in test)
 - test_phase7_safety_reliability_recovery.py (4/13) ⚠️ (LLM calls + missing skills)
-- test_phase7_score_based_adaptation.py (5/12) ⚠️ (LLM calls)
+- test_phase7_score_based_adaptation.py (5/12) ⚠️ (LLM calls + missing question bank data)
 - test_prefetch_part_c.py (5/5) ⚠️ (LLM calls)
 - test_privacy_reprocessing_lifecycle.py (1/6) ⚠️ (LLM calls)
 - test_quality_part_b.py (1/10) ⚠️ (LLM calls)
 - test_session_scorecard.py (1/27) ⚠️ (missing import)
 - test_simulation_10q.py (4/4) ⚠️ (LLM calls)
+- test_user_skill_levels.py (13/13) ✅ **NEW**
 
-**Failing: ~40** (estimated across 14 test files)
+**Failing: ~40** (estimated across 14 test files - pre-existing, unrelated to Section 4)
 - Primary issues: LLM calls not mocked in tests, missing question bank data in test fixtures for some skills
 
 **Skipped: ~3**
