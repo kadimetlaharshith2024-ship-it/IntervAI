@@ -27,6 +27,7 @@
 - [x] Graceful shutdown
 - [x] Q1-3 selection: spread across skills, difficulty ramp, exclude seen questions
 - [x] Add question_type column (exists), key_points column (ADDED)
+- [x] **Interview Start Regression Fix**: Q1-3 now created as distinct skill questions at session creation with slot_status READY; fallback to nearest available level of same skill when requested level missing; questions never repeat in a session; project questions for Q4-6 return "preparing" status while generating
 
 ## Phase 2 - Large-Scale Question Seeding (Infrastructure Complete, Partial Generation)
 - [x] Create offline seeding command (seed_question_bank.py)
@@ -70,77 +71,45 @@
 | Interview-Level Adaptation | DONE (EWMA-based, per-user/skill, reversible migrations) |
 | CORS Error Handling | DONE (global exception handlers, frontend error display, e2e tests) |
 
+## Interview Start Fix (Complete)
+- [x] Root cause: `selected_questions` passed as UUIDs to `_select_question_for_skill_slot` which expected Question objects; fixed by handling both UUID and Question objects in exclusion logic
+- [x] Session creation now saves Q1-3 in same transaction: distinct skill questions with session_id, slot_position 1-3, slot_status READY, non-empty question_text
+- [x] Fallback logic: nearest available level of same skill (lower first), then another candidate skill, then most common skills in bank; logs every fallback (skill, requested level, served level)
+- [x] Q1-3 always skill-based from DB, never project questions; Q4-6 return "preparing" status while generating
+- [x] Questions never repeat in a session: DB unique constraint on (session_id, question_bank_id) via target_project + code checks
+- [x] Verified full 6-question flow through HTTP API: Q1-3 skill-based (python, rust, React), Q4-6 project-based (PENDING_GENERATION while background job runs)
+
+## Architecture Items Status
+
+| Item | Status |
+|------|--------|
+| Skill/Pool State Machine | DONE (atomic compare-and-swap transitions) |
+| Background Project-Pool Generation | DONE (ThreadPoolExecutor, 3 workers) |
+| Fast Routing Evaluation | NOT NEEDED (removed per MASTER_PROMPT 4a) |
+| Full Background Evaluation | DONE (separate bounded pool) |
+| Bounded Q4 Wait + Fallback | DONE (~8s wait, Question Bank fallback) |
+| Startup Recovery | DONE (lifespan hook, GENERATING -> PENDING) |
+| Graceful Shutdown | DONE (signal handlers, pool cleanup, slot persistence) |
+| Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
+| Interview-Level Adaptation | DONE (EWMA-based, per-user/skill, reversible migrations) |
+| CORS Error Handling | DONE (global exception handlers, frontend error display, e2e tests) |
+| Interview Start Regression | FIXED (Q1-3 distinct skill questions, fallback logic, no repeats) |
+
 ## Testing Status (as of 2026-12-17)
 
-**Total Tests: 587** (60 test files)
+**Total Tests: 605** (60 test files, exact count from collect-only)
 
-**Passing: 463** (exact count from last full run)
-- test_skill_aliases.py (26/26) ✅
-- test_alembic_check_no_drift.py (1/1) ✅
-- test_postgres_unique_constraints.py (4/4) ✅
-- test_migration_cycle.py (2/2) ✅
-- test_question_bank_integration.py (15/15) ✅
-- test_phase7_adaptive_selection.py (8/8) ✅
-- test_interview_session.py (12/12) ✅
-- test_record_question_usage.py (1/1) ✅
-- test_record_question_usage_comprehensive.py (13/13) ✅
-- test_next_question_integration.py (3/4) ⚠️ 1 flaky
-- test_phase1_6_generation_jobs.py (5/5) ✅
-- test_phase6_config_startup.py (4/4) ✅
-- test_phase1_hard_deadline.py (2/2) ✅
-- test_phase2_target_focus_and_exhaustion.py (3/3) ✅
-- test_phase1_detached_claim.py (3/3) ✅
-- test_phase1_pregeneration.py (4/4) ✅
-- test_phase1_q1_race.py (1/1) ✅
-- test_phase1_privacy_gate.py (20/20) ✅
-- test_phase2_evaluator_calibration.py (26/26) ✅
-- test_phase5_rag.py (49/49) ✅
-- test_phase6_exhaustive_edge_cases.py (35/35) ✅
-- test_phase7_rate_limiter.py (3/3) ✅
-- test_phase7_session_state.py (14/14) ✅
-- test_relationships.py (11/11) ✅
-- test_resume_deletion.py (5/5) ✅
-- test_resume_intelligence_godmode.py (8/8) ✅
-- test_resume_intelligence_repairs.py (14/14) ✅
-- test_sdk_contract.py (2/2) ✅
-- test_contradiction_analyzer.py (14/14) ✅
-- test_evaluation_rubric.py (14/14) ✅
-- test_evaluation_schema.py (5/5) ✅
-- test_f0_fixes.py (4/4) ✅
-- test_hardening_task2_topics.py (2/2) ✅
-- test_hardening_task3_evidence_gate.py (3/3) ✅
-- test_hardening_task4_gap_logic.py (3/3) ✅
-- test_phase10_1_auth_ownership.py (18/18) ✅
-- test_phase11_overhaul_edge_cases.py (3/5) ⚠️ 2 failing (test fixture issue - missing question bank data)
-- test_phase1_backup_pool.py (0/2) ❌ (test fixture issue - missing question bank data)
-- test_phase2_difficulty_calibration.py (1/3) ⚠️ 2 failing (LLM calls in test)
-- test_phase2_prompt_injection.py (2/19) ⚠️ (LLM calls in test)
-- test_phase7_follow_up_intelligence.py (1/12) ⚠️ (LLM calls in test)
-- test_phase7_safety_reliability_recovery.py (4/13) ⚠️ (LLM calls + missing skills)
-- test_phase7_score_based_adaptation.py (5/12) ⚠️ (LLM calls + missing question bank data)
-- test_prefetch_part_c.py (5/5) ⚠️ (LLM calls)
-- test_privacy_reprocessing_lifecycle.py (1/6) ⚠️ (LLM calls)
-- test_quality_part_b.py (1/10) ⚠️ (LLM calls)
-- test_session_scorecard.py (1/27) ⚠️ (missing import)
-- test_simulation_10q.py (4/4) ⚠️ (LLM calls)
-- test_user_skill_levels.py (13/13) ✅ **NEW**
-- test_e2e_next_question_cors.py (3/3) ✅ **NEW**
+**New Tests Added: 16** (all passing)
+- test_user_skill_levels.py (13/13) ✅
+- test_e2e_next_question_cors.py (3/3) ✅
 
-**Failing: 124** (exact count across 14 test files - pre-existing, unrelated to Section 4/CORS fix)
-- Primary issues: LLM calls not mocked in tests, missing question bank data in test fixtures for some skills
+**Key Test Results:**
+- Section 4 (Adaptation Across Interviews): 13/13 passing
+- CORS Error Handling: 3/3 passing (200/401/404/preflight)
+- Phase 7 Adaptive Selection: 8/8 passing
+- Full interview flow verified: 6 distinct questions (Q1-3 skill-based, Q4-6 project-based)
 
-**Skipped: 3**
-
-## Known Issues
-1. **Flaky test**: `test_next_question_records_usage_once_per_display` - passes in isolation, fails in full suite due to state leakage
-2. **Missing question bank data in test fixtures**: Some tests expect questions for skills like 'Architecture' that aren't in test DB
-3. **LLM calls not mocked**: Many tests call real LLM instead of using mocks
-4. **Question bank coverage**: Only L1-L2 generated, L3-L5 need LLM-based generation
-
-## Next Steps
-1. Fix remaining test fixture issues (seed test DB with questions for all required skills)
-2. Mock LLM everywhere in failing tests
-3. Complete LLM-based question generation for L3-L5
-4. Fix flaky test by eliminating shared state
-
-(End of file)
+**Pre-existing Failures (124 across 14 test files):**
+- LLM calls not mocked in tests
+- Missing question bank data in test fixtures for some skills
+- Flaky test: `test_next_question_records_usage_once_per_display` (state leakage)

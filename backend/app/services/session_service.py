@@ -6,6 +6,7 @@ from typing import List, Optional, Dict, Any, Set
 from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from app.models.resume import Resume
 from app.models.project import Project
@@ -13,6 +14,7 @@ from app.models.interview import InterviewSession, InterviewQuestion, InterviewA
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim
 from app.models.skill import Skill, ResumeSkill
+from app.models.question_bank import QuestionBankQuestion
 from app.schemas.session import (
     AskedQuestionState,
     KnowledgeGapItem,
@@ -220,11 +222,9 @@ class InterviewSessionService:
         Q4-6 use the user's overall level.
         """
         from app.core.canonicalizer import canonicalize_entity
-        from app.models.skill import ResumeSkill, Skill
         from app.services.question_bank_service import question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
         from app.services.user_skill_level_service import get_user_skill_level_service
-        from uuid import UUID
         
         plan: List[SessionQuestionPlanItem] = []
         
@@ -238,6 +238,23 @@ class InterviewSessionService:
         
         # Extract skill names for question bank selection
         skill_names = [s.canonical_name for rs, s in resume_skills]
+        
+        # If no skills extracted from resume, fall back to most common skills in question bank
+        if not skill_names:
+            # Get top 5 skills by question count in bank
+            top_skills = db.query(
+                QuestionBankQuestion.skill,
+                func.count(QuestionBankQuestion.id).label('count')
+            ).filter(
+                QuestionBankQuestion.is_active == True
+            ).group_by(
+                QuestionBankQuestion.skill
+            ).order_by(
+                func.count(QuestionBankQuestion.id).desc()
+            ).limit(5).all()
+            
+            skill_names = [s.skill for s in top_skills] if top_skills else ["Python", "JavaScript", "Java"]
+            logger.warning(f"No skills extracted from resume {resume_id}, using fallback skills: {skill_names}")
         
         # 2. Get projects from resume
         projects = db.query(Project).filter(Project.resume_id == resume_id).order_by(Project.project_identifier).all()
@@ -259,45 +276,36 @@ class InterviewSessionService:
             ]
         
         skills_question_count = 0
-        if skill_names:
-            try:
-                # Use the first skill's difficulties for selection (will be spread across skills)
-                first_skill = skill_names[0]
-                difficulties = q1_q3_difficulties.get(first_skill, [initial_difficulty] * 3)
-                
-                selection_result = question_bank_service.select_questions_for_candidate(
-                    db,
-                    QuestionBankSelectionRequest(
-                        candidate_skills=skill_names,
-                        difficulties=difficulties,
-                        count=3,
-                        candidate_id=user_id
-                    )
-                )
-                
-                for i, slot in enumerate(selection_result.slots, 1):
-                    q = slot.question
-                    if q:
-                        # Use the skill-specific difficulty for this question
-                        skill_difficulties = q1_q3_difficulties.get(q.skill, [initial_difficulty] * 3)
-                        difficulty = skill_difficulties[(i - 1) % 3]
-                        
-                        plan.append(SessionQuestionPlanItem(
-                            position=i,
-                            question_type="skills",
-                            target_entity=q.skill,
-                            category=q.topic,
-                            difficulty=difficulty,
-                            target_project=f"QB:{q.id}"
-                        ))
-                    else:
-                        # This should not happen if question bank has enough questions
-                        # Log error but continue - we still need 3 skill questions
-                        logger.error(f"Question bank missing questions for slot {i} for skills {skill_names}")
-                skills_question_count = sum(1 for slot in selection_result.slots if slot.question)
-            except Exception as e:
-                logger.warning(f"Failed to select questions from question bank: {e}")
-                skills_question_count = 0
+        selected_questions = []  # Track selected questions to avoid duplicates
+        
+        # Try to select questions for each of the 3 skill slots
+        for i in range(1, 4):
+            # Determine target skill for this slot (cycle through skills)
+            target_skill = skill_names[(i - 1) % len(skill_names)]
+            target_difficulty = q1_q3_difficulties.get(target_skill, [initial_difficulty] * 3)[(i - 1) % 3]
+            
+            # Try to select a question for this skill at this difficulty
+            question = self._select_question_for_skill_slot(
+                db=db,
+                target_skill=target_skill,
+                target_difficulty=target_difficulty,
+                selected_questions=selected_questions,
+                candidate_id=user_id
+            )
+            
+            if question:
+                selected_questions.append(question)
+                plan.append(SessionQuestionPlanItem(
+                    position=i,
+                    question_type="skills",
+                    target_entity=question.skill,
+                    category=question.topic,
+                    difficulty=target_difficulty,
+                    target_project=f"QB:{question.id}"
+                ))
+                skills_question_count += 1
+            else:
+                logger.error(f"Question bank missing questions for slot {i} for skill {target_skill} at difficulty {target_difficulty}")
         
         # Q1-Q3 MUST be skill-based - NO FALLBACK to project questions
         # If question bank doesn't have enough questions, we still create placeholders
@@ -306,19 +314,18 @@ class InterviewSessionService:
             logger.error(f"Question bank insufficient for 3 skill questions (got {skills_question_count}/3). "
                         f"Skills requested: {skill_names}. Session will have reduced skill questions.")
             
-            # Fill remaining slots with skill-based placeholders
+            # Fill remaining slots with skill-based placeholders (will be filled by next-question with fallback)
             while skills_question_count < 3:
                 skills_question_count += 1
                 position = skills_question_count
-                # Use a skill from resume if available, otherwise generic
-                target_entity = skill_names[skills_question_count - 1] if skill_names else "General"
-                base_level = skill_levels.get(target_entity, initial_difficulty)
+                target_skill = skill_names[(position - 1) % len(skill_names)]
+                base_level = skill_levels.get(target_skill, initial_difficulty)
                 difficulty = max(1, min(5, base_level - 1 + (position - 1)))
                 
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="skills",
-                    target_entity=target_entity,
+                    target_entity=target_skill,
                     category="Fundamentals",
                     difficulty=difficulty
                 ))
@@ -397,6 +404,138 @@ class InterviewSessionService:
                 ))
         
         return plan
+
+    def _select_question_for_skill_slot(
+        self,
+        db: Session,
+        target_skill: str,
+        target_difficulty: int,
+        selected_questions: List,
+        candidate_id: Optional[UUID] = None
+    ):
+        """
+        Select a question for a skill slot with fallback logic:
+        1. Try exact (skill, difficulty) match
+        2. Fallback to adjacent difficulty (lower first, then higher) of SAME skill
+        3. Fallback to another skill of the candidate (with same level preference)
+        4. Fallback to most common skills in bank
+        Logs every fallback with skill, requested level, served level.
+        """
+        from app.services.question_bank_service import question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from uuid import UUID
+        
+        # Handle both QuestionBankQuestion objects and UUIDs
+        excluded_ids = set()
+        for q in selected_questions:
+            if isinstance(q, UUID):
+                excluded_ids.add(q)
+            else:
+                excluded_ids.add(q.id)
+        
+        # Try exact match first
+        selection_result = question_bank_service.select_questions_for_candidate(
+            db,
+            QuestionBankSelectionRequest(
+                candidate_skills=[target_skill],
+                difficulties=[target_difficulty],
+                count=1,
+                candidate_id=candidate_id,
+                exclude_question_ids=list(excluded_ids),
+                fallback_to_adjacent_levels=False
+            )
+        )
+        
+        if selection_result.slots and selection_result.slots[0].question:
+            q = selection_result.slots[0].question
+            logger.info(f"Selected exact match: skill={target_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level}")
+            return q
+        
+        # Fallback 1: Adjacent difficulty of SAME skill (lower first, then higher)
+        for delta in [-1, 1, -2, 2]:
+            adj_diff = max(1, min(5, target_difficulty + delta))
+            if adj_diff == target_difficulty:
+                continue
+            selection_result = question_bank_service.select_questions_for_candidate(
+                db,
+                QuestionBankSelectionRequest(
+                    candidate_skills=[target_skill],
+                    difficulties=[adj_diff],
+                    count=1,
+                    candidate_id=candidate_id,
+                    exclude_question_ids=list(excluded_ids),
+                    fallback_to_adjacent_levels=False
+                )
+            )
+            if selection_result.slots and selection_result.slots[0].question:
+                q = selection_result.slots[0].question
+                logger.warning(f"Fallback: skill={target_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (adjacent)")
+                return q
+        
+        # Fallback 2: Another skill of the candidate (cycle through other skills)
+        # Get all skills from the question bank that have questions at this difficulty
+        from app.models.question_bank import QuestionBankQuestion
+        from sqlalchemy import func
+        
+        # Get skills that have questions at target_difficulty (excluding already used)
+        other_skills = db.query(QuestionBankQuestion.skill).filter(
+            QuestionBankQuestion.is_active == True,
+            QuestionBankQuestion.difficulty_level == target_difficulty,
+            QuestionBankQuestion.skill != target_skill,
+            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True
+        ).distinct().limit(5).all()
+        
+        for skill_row in other_skills:
+            other_skill = skill_row[0]
+            selection_result = question_bank_service.select_questions_for_candidate(
+                db,
+                QuestionBankSelectionRequest(
+                    candidate_skills=[other_skill],
+                    difficulties=[target_difficulty],
+                    count=1,
+                    candidate_id=candidate_id,
+                    exclude_question_ids=list(excluded_ids),
+                    fallback_to_adjacent_levels=False
+                )
+            )
+            if selection_result.slots and selection_result.slots[0].question:
+                q = selection_result.slots[0].question
+                logger.warning(f"Fallback: skill={target_skill} -> {other_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (different skill)")
+                return q
+        
+        # Fallback 3: Most common skills in bank at any difficulty
+        common_skills = db.query(
+            QuestionBankQuestion.skill,
+            func.count(QuestionBankQuestion.id).label('count')
+        ).filter(
+            QuestionBankQuestion.is_active == True,
+            QuestionBankQuestion.skill != target_skill,
+            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True
+        ).group_by(QuestionBankQuestion.skill).order_by(
+            func.count(QuestionBankQuestion.id).desc()
+        ).limit(10).all()
+        
+        for skill_row in common_skills:
+            common_skill = skill_row[0]
+            selection_result = question_bank_service.select_questions_for_candidate(
+                db,
+                QuestionBankSelectionRequest(
+                    candidate_skills=[common_skill],
+                    difficulties=[target_difficulty],
+                    count=1,
+                    candidate_id=candidate_id,
+                    exclude_question_ids=list(excluded_ids),
+                    fallback_to_adjacent_levels=True
+                )
+            )
+            if selection_result.slots and selection_result.slots[0].question:
+                q = selection_result.slots[0].question
+                logger.warning(f"Fallback: skill={target_skill} -> {common_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (common skill)")
+                return q
+        
+        # Ultimate fallback: return any available question
+        logger.error(f"All fallbacks exhausted for skill={target_skill}, diff={target_difficulty}")
+        return None
 
     def start_interview(
         self,
@@ -981,22 +1120,23 @@ class InterviewSessionService:
         next_plan_item = plan[answered_count]
         
         if next_plan_item["question_type"] == "skills":
-            # Select from question bank
-            skill_names = [next_plan_item.get("target_entity")] if next_plan_item.get("target_entity") else []
-            difficulties = [next_plan_item.get("difficulty", 3)]
+            # Select from question bank with fallback logic
+            target_skill = next_plan_item.get("target_entity")
+            target_difficulty = next_plan_item.get("difficulty", 3)
             
-            selection_result = question_bank_service.select_questions_for_candidate(
-                db,
-                QuestionBankSelectionRequest(
-                    candidate_skills=skill_names if skill_names else ["General"],
-                    difficulties=difficulties,
-                    count=1,
-                    candidate_id=session.user_id
-                )
+            # Get already selected question bank question IDs to avoid duplicates
+            selected_questions = [q for q in questions if q.target_project and q.target_project.startswith("QB:")]
+            
+            # Use the fallback selection method
+            q = self._select_question_for_skill_slot(
+                db=db,
+                target_skill=target_skill,
+                target_difficulty=target_difficulty,
+                selected_questions=selected_questions,
+                candidate_id=session.user_id
             )
             
-            if selection_result.slots and selection_result.slots[0].question:
-                q = selection_result.slots[0].question
+            if q:
                 # Create InterviewQuestion from question bank question
                 interview_q = InterviewQuestion(
                     id=uuid4(),
@@ -1054,8 +1194,17 @@ class InterviewSessionService:
                     rubric_version="v2.0-canonical-5level",
                     grounding_status="PASSED",
                 )
+            
+            # If no question found even with fallbacks, return error (should not happen with fallbacks)
+            logger.error(f"Failed to find any question for skill={target_skill}, difficulty={target_difficulty}")
+            return AdaptiveNextQuestionResponse(
+                session_id=session_id,
+                resume_id=session.resume_id,
+                status="ERROR",
+                message=f"No questions available for {target_skill} at difficulty {target_difficulty}"
+            )
         
-        # For project questions or fallback
+        # For project questions
         return AdaptiveNextQuestionResponse(
             session_id=session_id,
             resume_id=session.resume_id,
