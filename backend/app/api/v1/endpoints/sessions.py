@@ -432,8 +432,19 @@ async def select_and_generate_next_question(
     - If ready, returns the GENERATED question response.
     - If still preparing, returns PREPARING with job_id so client polls /generation-job/{job_id}.
     - Retries and polling attach to the SAME in-flight job without duplicate LLM calls.
+    - If ADAPTIVE_SELECTION_ENABLED is False, uses simple question selection without per-question adaptation.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
+
+    # If per-question adaptive selection is disabled, use simple selection directly
+    if not settings.ADAPTIVE_SELECTION_ENABLED:
+        return await asyncio.to_thread(
+            session_service.select_and_generate_next_question,
+            session_id=session_id,
+            db=db,
+            request_override=request,
+            background_tasks=background_tasks
+        )
 
     session = await asyncio.to_thread(session_service.get_session, session_id=session_id, db=db)
     if not session or session.status != "IN_PROGRESS":

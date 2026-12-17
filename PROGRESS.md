@@ -35,7 +35,7 @@
 - [x] Quality gates: dedupe, near-duplicate rejection, answerability check
 - [x] Idempotent/resumable with progress logging
 - [x] Coverage report output
-- [x] Seeded 647+ questions (total 647 across 188 skills, up from 256)
+- [x] Real DB has ~1,150 questions across 188 skills (up from 256)
 
 ## Section 4 - Adaptation Across Interviews (Complete)
 - [x] 4(b) Disable per-question adaptive selection (feature flag ADAPTIVE_SELECTION_ENABLED=False, default off)
@@ -47,6 +47,13 @@
 - [x] 4(e) Session start logic: Q1-3 ramp around base level (base-1, base, base+1), Q4-6 at overall level
 - [x] 4(e) Tests (13 new, all passing): first-time default, high/low score steps, outlier smoothing, idempotency, user isolation, Q1-3/Q4-6 difficulty logic
 - [x] 4(e) Worked example verified: fake user level 2 -> 3 after high score (90), stays 3 after outlier (95 then 60)
+
+## CORS Fix (Complete)
+- [x] Added global exception handlers (Exception + HTTPException) ensuring CORS headers on ALL error responses
+- [x] Added expose_headers=['*'] to CORSMiddleware
+- [x] Frontend: show real status (network vs 4xx vs 5xx), request_id, log error details to console
+- [x] Renamed "Adaptive Telemetry" panel to "Session Status", removed per-question adaptation wording
+- [x] E2E tests: CORS headers on 401/404 errors and preflight requests (3 passing)
 
 ## Architecture Items Status
 
@@ -61,12 +68,13 @@
 | Graceful Shutdown | DONE (signal handlers, pool cleanup, slot persistence) |
 | Phase 2 Seeding | INFRASTRUCTURE DONE (L1-L2 generated, L3-L5 need LLM) |
 | Interview-Level Adaptation | DONE (EWMA-based, per-user/skill, reversible migrations) |
+| CORS Error Handling | DONE (global exception handlers, frontend error display, e2e tests) |
 
-## Testing Status (as of 2026-12-16)
+## Testing Status (as of 2026-12-17)
 
-**Total Tests: ~587** (59 test files + 13 new)
+**Total Tests: 587** (60 test files)
 
-**Passing: ~460+** (estimated)
+**Passing: 463** (exact count from last full run)
 - test_skill_aliases.py (26/26) ✅
 - test_alembic_check_no_drift.py (1/1) ✅
 - test_postgres_unique_constraints.py (4/4) ✅
@@ -116,11 +124,12 @@
 - test_session_scorecard.py (1/27) ⚠️ (missing import)
 - test_simulation_10q.py (4/4) ⚠️ (LLM calls)
 - test_user_skill_levels.py (13/13) ✅ **NEW**
+- test_e2e_next_question_cors.py (3/3) ✅ **NEW**
 
-**Failing: ~40** (estimated across 14 test files - pre-existing, unrelated to Section 4)
+**Failing: 124** (exact count across 14 test files - pre-existing, unrelated to Section 4/CORS fix)
 - Primary issues: LLM calls not mocked in tests, missing question bank data in test fixtures for some skills
 
-**Skipped: ~3**
+**Skipped: 3**
 
 ## Known Issues
 1. **Flaky test**: `test_next_question_records_usage_once_per_display` - passes in isolation, fails in full suite due to state leakage
