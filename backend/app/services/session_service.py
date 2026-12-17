@@ -153,8 +153,12 @@ class InterviewSessionService:
             flag_modified(session, "session_state")
             # Also store total_questions as 6
             session.total_questions = 6
+            
+            # Create InterviewQuestion records for all 6 slots (P3: slots 1-3 READY, slots 4-6 baseline PENDING)
+            self._create_questions_from_plan(session, question_plan, db)
         except Exception as e:
-            logger.warning(f"Failed to generate question plan for session {session.id}: {e}")
+            import traceback
+            logger.warning(f"Failed to generate question plan for session {session.id}: {e}\n{traceback.format_exc()}")
 
         db.commit()
         db.refresh(session)
@@ -301,7 +305,8 @@ class InterviewSessionService:
                     target_entity=question.skill,
                     category=question.topic,
                     difficulty=target_difficulty,
-                    target_project=f"QB:{question.id}"
+                    source="bank",
+                    source_question_id=question.id,
                 ))
                 skills_question_count += 1
             else:
@@ -404,6 +409,114 @@ class InterviewSessionService:
                 ))
         
         return plan
+
+    def _create_questions_from_plan(
+        self,
+        session: InterviewSession,
+        question_plan: List[SessionQuestionPlanItem],
+        db: Session
+    ):
+        """
+        Create InterviewQuestion records for all 6 slots from the question plan.
+        Q1-Q3 (skills): READY with question_text from bank
+        Q4-Q6 (project): PENDING baseline, will be upgraded by background job
+        """
+        from app.models.interview import InterviewQuestion
+        from app.services.question_bank_service import question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from datetime import datetime, timezone
+        
+        for plan_item in question_plan:
+            position = plan_item.position
+            question_type = plan_item.question_type
+            target_entity = plan_item.target_entity
+            category = plan_item.category
+            difficulty = plan_item.difficulty
+            target_project = plan_item.target_project
+            source = getattr(plan_item, 'source', None)
+            source_question_id = getattr(plan_item, 'source_question_id', None)
+            
+            if question_type == "skills" and source_question_id:
+                # Skill question from bank - fetch the question and create READY record
+                question = db.query(QuestionBankQuestion).filter(
+                    QuestionBankQuestion.id == source_question_id
+                ).first()
+                
+                if question:
+                    interview_q = InterviewQuestion(
+                        id=uuid4(),
+                        session_id=session.id,
+                        resume_id=session.resume_id,
+                        question_text=question.question,
+                        difficulty=question.difficulty_level,
+                        category=question.topic,
+                        question_type="skills",
+                        target_entity=question.skill,
+                        slot_status="READY",
+                        slot_position=position,
+                        source="bank",
+                        source_question_id=question.id,
+                        slot_type="skills",
+                        evidence_ids=question.expected_concepts or [],
+                        expected_concepts=question.expected_concepts or [],
+                        rationale="Selected from question bank",
+                        created_at=datetime.now(timezone.utc),
+                        version=1,
+                    )
+                    db.add(interview_q)
+                else:
+                    logger.error(f"Question bank question not found: {source_question_id}")
+            elif question_type == "project":
+                # Project question - create baseline PENDING record
+                # The baseline will be upgraded by background job
+                interview_q = InterviewQuestion(
+                    id=uuid4(),
+                    session_id=session.id,
+                    resume_id=session.resume_id,
+                    question_text="",  # Will be filled by baseline generator or LLM upgrade
+                    difficulty=difficulty,
+                    category=category,
+                    question_type="project",
+                    target_entity=target_entity,
+                    target_project=target_project,
+                    slot_status="PENDING",
+                    slot_position=position,
+                    source="baseline",
+                    source_question_id=None,
+                    slot_type="project",
+                    evidence_ids=[],
+                    expected_concepts=[],
+                    rationale="Baseline project question - will be generated",
+                    created_at=datetime.now(timezone.utc),
+                    version=1,
+                )
+                db.add(interview_q)
+            else:
+                # Placeholder for skill question without bank question
+                interview_q = InterviewQuestion(
+                    id=uuid4(),
+                    session_id=session.id,
+                    resume_id=session.resume_id,
+                    question_text="",
+                    difficulty=difficulty,
+                    category=category,
+                    question_type=question_type,
+                    target_entity=target_entity,
+                    slot_status="PENDING",
+                    slot_position=position,
+                    source="bank",
+                    source_question_id=None,
+                    slot_type="skills",
+                    evidence_ids=[],
+                    expected_concepts=[],
+                    rationale="Placeholder - question bank missing",
+                    created_at=datetime.now(timezone.utc),
+                    version=1,
+                )
+                db.add(interview_q)
+        
+        db.flush()
+
 
     def _select_question_for_skill_slot(
         self,
@@ -1125,7 +1238,7 @@ class InterviewSessionService:
             target_difficulty = next_plan_item.get("difficulty", 3)
             
             # Get already selected question bank question IDs to avoid duplicates
-            selected_questions = [q for q in questions if q.target_project and q.target_project.startswith("QB:")]
+            selected_questions = [q for q in questions if q.source == "bank" and q.source_question_id]
             
             # Use the fallback selection method
             q = self._select_question_for_skill_slot(
@@ -1147,7 +1260,8 @@ class InterviewSessionService:
                     category=q.topic,
                     question_type="skills",
                     target_entity=q.skill,
-                    target_project=f"QB:{q.id}",
+                    source="bank",
+                    source_question_id=q.id,
                     slot_status="READY",
                     slot_position=answered_count + 1,
                     evidence_ids=q.expected_concepts or [],

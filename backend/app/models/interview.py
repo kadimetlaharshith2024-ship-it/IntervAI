@@ -1,4 +1,5 @@
 import uuid
+import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, Index, JSON, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -37,6 +38,8 @@ class InterviewQuestion(Base):
         Index("idx_questions_resume", "resume_id"),
         Index("idx_questions_category", "category"),
         Index("idx_questions_difficulty", "difficulty"),
+        Index("ix_interview_questions_session_slot", "session_id", "slot_position", unique=True),
+        Index("ix_interview_questions_session_source_qid", "session_id", "source_question_id", unique=True, postgresql_where=sa.text("source_question_id IS NOT NULL")),
         {"extend_existing": True},
     )
 
@@ -54,6 +57,11 @@ class InterviewQuestion(Base):
     # Slot state machine for Phase 3 (PENDING -> GENERATING -> READY | FAILED)
     slot_status = Column(String(20), nullable=False, default="PENDING")  # PENDING, GENERATING, READY, FAILED
     slot_position = Column(Integer, nullable=True)  # 1-6 for Q1-Q6
+    slot_type = Column(String(20), nullable=True)  # 'skill' or 'project'
+    served_at = Column(DateTime(timezone=True), nullable=True)
+    source = Column(String(20), nullable=True)  # 'bank', 'baseline', 'llm'
+    source_question_id = Column(UUID(as_uuid=True), nullable=True)
+    version = Column(Integer, nullable=False, default=1)
     generation_error = Column(Text, nullable=True)  # Error message if generation failed
 
     # Phase 5 RAG Provenance & Grounding Fields
