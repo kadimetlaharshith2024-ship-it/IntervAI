@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import signal
 import sys
+import asyncio
 import uuid
 import logging
 from app.core.config import settings
@@ -80,6 +81,31 @@ async def lifespan(app: FastAPI):
         import logging
         logging.getLogger(__name__).warning(f"Background evaluation pool startup warning: {pool_err}")
 
+    # Start abandoned session cleanup task
+    _abandonment_task = None
+    async def run_abandonment_check():
+        while not _shutdown_requested:
+            try:
+                from app.services.session_service import schedule_abandonment_check
+                count = schedule_abandonment_check()
+                if count > 0:
+                    import logging
+                    logging.getLogger(__name__).info(f"Abandonment check: marked {count} sessions as ABANDONED")
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"Abandonment check warning: {e}")
+            # Wait for next check interval
+            import asyncio
+            from app.core.config import settings
+            try:
+                await asyncio.sleep(settings.SESSION_ABANDONMENT_CHECK_INTERVAL_MINUTES * 60)
+            except asyncio.CancelledError:
+                break
+
+    _abandonment_task = asyncio.create_task(run_abandonment_check())
+    import logging
+    logging.getLogger(__name__).info("Abandoned session cleanup task started")
+
     yield
 
     # Graceful Shutdown
@@ -107,7 +133,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Session service pools shutdown warning: {e}")
     
-    # 4. Persist any in-flight InterviewQuestion slots to PENDING for recovery
+    # 4. Cancel abandoned session cleanup task
+    if _abandonment_task is not None:
+        _abandonment_task.cancel()
+        try:
+            await _abandonment_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("Abandoned session cleanup task cancelled")
+
+    # 5. Persist any in-flight InterviewQuestion slots to PENDING for recovery
     try:
         from app.core.database import SessionLocal
         from app.models.interview import InterviewQuestion, InterviewSession

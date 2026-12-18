@@ -47,6 +47,9 @@ class UserSkillLevelService:
     # Minimum answers required for a valid update
     MIN_EVALUATED_ANSWERS = 2
     
+    # Minimum answers required for level update on early end (ENDED sessions)
+    MIN_EVALUATED_ANSWERS_EARLY_END = 4
+    
     def __init__(self, db: Session):
         self.db = db
     
@@ -112,15 +115,20 @@ class UserSkillLevelService:
         Check if session should trigger a level update.
         Returns (should_update, reason_if_not).
         """
-        # Guard 1: Session must be COMPLETED
-        if session.status != "COMPLETED":
-            return False, f"Session status is {session.status}, not COMPLETED"
+        # Guard 1: Session must be COMPLETED or ENDED
+        if session.status not in ["COMPLETED", "ENDED"]:
+            return False, f"Session status is {session.status}, not COMPLETED or ENDED"
         
         # Guard 2: Must have overall_score
         if session.overall_score is None:
             return False, "No overall score available"
         
-        # Guard 3: Must have enough evaluated answers
+        # Guard 3: Not abandoned (has end_reason other than abandonment)
+        end_reason = (session.session_state or {}).get("end_reason")
+        if end_reason in ["ABANDONED", "TIMEOUT", "ERROR", "FAILED"]:
+            return False, f"Session ended with reason: {end_reason}"
+        
+        # Guard 4: Must have enough evaluated answers
         evaluated_count = self.db.query(InterviewAnswer).filter(
             and_(
                 InterviewAnswer.session_id == session.id,
@@ -129,13 +137,12 @@ class UserSkillLevelService:
             )
         ).count()
         
-        if evaluated_count < self.MIN_EVALUATED_ANSWERS:
-            return False, f"Only {evaluated_count} evaluated answers (minimum {self.MIN_EVALUATED_ANSWERS})"
+        # For COMPLETED sessions, use MIN_EVALUATED_ANSWERS (default 2)
+        # For ENDED sessions (early end), use MIN_EVALUATED_ANSWERS_EARLY_END (default 4)
+        min_required = self.MIN_EVALUATED_ANSWERS if session.status == "COMPLETED" else self.MIN_EVALUATED_ANSWERS_EARLY_END
         
-        # Guard 4: Not abandoned (has end_reason other than abandonment)
-        end_reason = (session.session_state or {}).get("end_reason")
-        if end_reason in ["ABANDONED", "TIMEOUT", "ERROR", "FAILED"]:
-            return False, f"Session ended with reason: {end_reason}"
+        if evaluated_count < min_required:
+            return False, f"Only {evaluated_count} evaluated answers (minimum {min_required} for {session.status})"
         
         # Guard 5: Not already processed (idempotency)
         state = session.session_state or {}

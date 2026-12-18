@@ -183,6 +183,10 @@ def canonicalize_entity(raw_name: str) -> Tuple[str, str]:
         category = CANONICAL_TAXONOMY[canonical]["category"]
         return canonical, category
 
+    # Preserve all-uppercase acronyms (e.g. GIL, JVM, API, REST, CPU, GPU, RAM, SSD, HTTP, HTTPS, JWT, SQL, NoSQL)
+    if raw_clean.isupper() and len(raw_clean) <= 10:
+        return raw_clean, "General"
+
     # Preserve CamelCase naming (e.g. CampusBridge, TalentBridge)
     if any(c.isupper() for c in raw_clean[1:]) and not raw_clean.isupper():
         return raw_clean, "General"
@@ -235,10 +239,42 @@ def is_tech_stack_or_tool_list(text: str) -> bool:
                 "c++", "c", "java", "gemini", "gemini api", "sarvam ai", "qgis",
                 "shapely", "geojson", "r-tree indexing", "asyncio", "numpy", "pandas",
                 "esp32-cam", "mpu-6050", "embedded c", "iot", "iot edge computing",
-                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis"
+                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis",
+                "c11", "c17", "c23", "gcc", "clang", "gcc/clang", "make", "cmake",
+                "gil", "gc", "jvm", "jit", "aot", "wasm", "rust", "go", "golang",
+                "typescript", "javascript", "ts", "js", "node", "nodejs", "deno",
+                "sql", "nosql", "mongodb", "mysql", "sqlite", "elasticsearch",
+                "kafka", "rabbitmq", "redis", "memcached", "grpc", "rest", "graphql",
+                "kubernetes", "k8s", "docker", "helm", "terraform", "ansible",
+                "ci/cd", "jenkins", "github actions", "gitlab ci", "prometheus",
+                "grafana", "datadog", "newrelic", "sentry", "elk", "efk",
             ]:
                 tech_matches += 1
         # If at least 2 tokens are recognized technologies or > 40% are technologies
+        if tech_matches >= 2 or (tech_matches / len(parts) >= 0.40):
+            return True
+
+    # Also detect single-line tech lists without explicit prefix (e.g., "C11, Python, GCC/Clang")
+    if len(parts) >= 2 and not any(c in norm for c in ".!?") and not re.search(r"\b(?:and|or|with|using|built|developed|implemented)\b", norm):
+        tech_matches = 0
+        for p in parts:
+            p_clean = re.sub(r"[^\w\s+#.-]", "", p).strip()
+            if p_clean in ALIAS_INDEX or p_clean in [
+                "python", "fastapi", "react", "react.js", "docker", "gcp", "aws",
+                "c++", "c", "java", "gemini", "gemini api", "sarvam ai", "qgis",
+                "shapely", "geojson", "r-tree indexing", "asyncio", "numpy", "pandas",
+                "esp32-cam", "mpu-6050", "embedded c", "iot", "iot edge computing",
+                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis",
+                "c11", "c17", "c23", "gcc", "clang", "gcc/clang", "make", "cmake",
+                "gil", "gc", "jvm", "jit", "aot", "wasm", "rust", "go", "golang",
+                "typescript", "javascript", "ts", "js", "node", "nodejs", "deno",
+                "sql", "nosql", "mongodb", "mysql", "sqlite", "elasticsearch",
+                "kafka", "rabbitmq", "redis", "memcached", "grpc", "rest", "graphql",
+                "kubernetes", "k8s", "docker", "helm", "terraform", "ansible",
+                "ci/cd", "jenkins", "github actions", "gitlab ci", "prometheus",
+                "grafana", "datadog", "newrelic", "sentry", "elk", "efk",
+            ]:
+                tech_matches += 1
         if tech_matches >= 2 or (tech_matches / len(parts) >= 0.40):
             return True
 

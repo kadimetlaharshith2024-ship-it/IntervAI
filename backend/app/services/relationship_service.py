@@ -78,17 +78,19 @@ def calculate_calibrated_confidence(
     return round(min(max(score, 0.40), 0.99), 2)
 
 
-def chunk_project_blocks(section_text: str) -> List[Tuple[Optional[str], Optional[str], List[str]]]:
+def chunk_project_blocks(section_text: str) -> List[Tuple[Optional[str], Optional[str], List[str], List[str]]]:
     """
-    Returns list of tuples: (project_title, header_evidence_line, list_of_body_lines)
+    Returns list of tuples: (project_title, header_evidence_line, list_of_body_lines, header_technologies)
     Strictly isolates genuine project headers from wrapped sentence lines.
     Preserves intra-word hyphens in project names (e.g. Real-Time, Event-Triggered).
+    Handles one-line format: "Title | tech, tech |" -> title before first pipe, technologies after.
     """
     lines = [l.strip() for l in section_text.split("\n") if l.strip()]
-    project_blocks: List[Tuple[Optional[str], Optional[str], List[str]]] = []
+    project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]] = []
 
     current_title: Optional[str] = None
     current_header_line: Optional[str] = None
+    current_header_technologies: List[str] = []
     current_lines: List[str] = []
 
     for i, line in enumerate(lines):
@@ -97,41 +99,55 @@ def chunk_project_blocks(section_text: str) -> List[Tuple[Optional[str], Optiona
         is_tech_stack = any(re.search(pref, raw_stripped) for pref in TECH_STACK_PREFIXES)
 
         potential_title = None
+        header_technologies: List[str] = []
         # Bullets and sentence fragments cannot be project titles
         if not is_bullet and not is_tech_stack:
             # Case 1: Divided by pipe, en/em dash, or spaced hyphen/double-hyphen (e.g., "CampusBridge | React, Spring Boot | 2026")
             if any(sep in raw_stripped for sep in ["|", "–", "—", " -- "]) or re.search(r"\s+-\s+", raw_stripped):
                 parts = [p.strip() for p in re.split(r"\s*\|\s*|\s*[\–\—]\s*|\s+--\s+|\s+-\s+", raw_stripped) if p.strip()]
-                for p in parts:
-                    candidate = clean_project_title(p)
-                    if candidate:
-                        potential_title = candidate
-                        break
-
-            # Case 2: Standalone title followed immediately by a Tech Stack line
-            elif i + 1 < len(lines) and any(re.search(pref, lines[i + 1]) for pref in TECH_STACK_PREFIXES):
-                potential_title = clean_project_title(raw_stripped)
-
-            # Case 3: Standalone project heading
-            else:
-                potential_title = clean_project_title(raw_stripped)
+                if len(parts) >= 2:
+                    # First part is title, rest are technologies
+                    title_candidate = clean_project_title(parts[0])
+                    if title_candidate:
+                        potential_title = title_candidate
+                        # Extract technologies from remaining parts
+                        for part in parts[1:]:
+                            tech_entities = extract_non_overlapping_entities(part, {alias_lower: canonical for alias_lower, canonical in ALIAS_INDEX.items()})
+                            for canon_ent, _, _ in tech_entities:
+                                if canon_ent not in header_technologies:
+                                    header_technologies.append(canon_ent)
+                    else:
+                        # Fallback: try each part as title
+                        for p in parts:
+                            candidate = clean_project_title(p)
+                            if candidate:
+                                potential_title = candidate
+                                break
+                # Case 2: Standalone title followed immediately by a Tech Stack line
+                elif i + 1 < len(lines) and any(re.search(pref, lines[i + 1]) for pref in TECH_STACK_PREFIXES):
+                    potential_title = clean_project_title(raw_stripped)
+                # Case 3: Standalone project heading
+                else:
+                    potential_title = clean_project_title(raw_stripped)
 
         if potential_title and potential_title != current_title:
             if current_lines:
-                project_blocks.append((current_title, current_header_line, current_lines))
+                project_blocks.append((current_title, current_header_line, current_lines, current_header_technologies))
                 current_lines = []
+                current_header_technologies = []
             current_title = potential_title
             current_header_line = raw_stripped
+            current_header_technologies = header_technologies
         else:
             current_lines.append(line)
 
     if current_lines:
-        project_blocks.append((current_title, current_header_line, current_lines))
+        project_blocks.append((current_title, current_header_line, current_lines, current_header_technologies))
 
     return project_blocks
 
 
-def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks: List[Tuple[Optional[str], Optional[str], List[str]]]) -> List[Project]:
+def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]]) -> List[Project]:
     """
     Creates or updates Project records from extracted project blocks.
     Assigns sequential P1, P2, P3 identifiers based on order in resume.
@@ -153,7 +169,7 @@ def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks
     projects = []
     known_skills = {alias_lower: canonical for alias_lower, canonical in ALIAS_INDEX.items()}
     
-    for context_title, header_line, lines in project_blocks:
+    for context_title, header_line, lines, header_technologies in project_blocks:
         if not context_title or "redact" in context_title.lower():
             continue
             
@@ -173,6 +189,13 @@ def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks
         
         # Extract technologies from project
         technologies = []
+        
+        # 1. Add technologies from header line (one-line format)
+        for tech in header_technologies:
+            if tech not in technologies:
+                technologies.append(tech)
+        
+        # 2. Extract from tech stack lines
         tech_stack_lines = [l for l in all_lines if any(re.search(pref, l) for pref in TECH_STACK_PREFIXES)]
         for tech_line in tech_stack_lines:
             tech_triplets = parse_tech_stack_line(tech_line, context_title, "Projects")
@@ -180,7 +203,7 @@ def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks
                 if t.target_entity not in technologies:
                     technologies.append(t.target_entity)
         
-        # Also extract from header line
+        # 3. Also extract from header line (for multi-line format)
         if header_line:
             header_entities = extract_non_overlapping_entities(header_line, known_skills)
             for canon_ent, _, _ in header_entities:
@@ -195,6 +218,15 @@ def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks
                 ):
                     if canon_ent not in technologies:
                         technologies.append(canon_ent)
+        
+        # Remove duplicates while preserving order
+        seen_tech = set()
+        unique_technologies = []
+        for tech in technologies:
+            if tech not in seen_tech:
+                seen_tech.add(tech)
+                unique_technologies.append(tech)
+        technologies = unique_technologies
         
         # Extract claims from linguistic sentences
         claims = []

@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     ADAPTIVE_SELECTION_ENABLED: bool = False  # Per-question adaptive selection (Phase 7.4) - DISABLED by default
     PROJECT_POOL_TIERS_ENABLED: bool = False  # Project pool tiers - DISABLED by default
 
+    # Session Abandonment Settings
+    SESSION_ABANDONMENT_HOURS: int = 24  # Hours of inactivity before marking IN_PROGRESS session as ABANDONED
+    SESSION_ABANDONMENT_CHECK_INTERVAL_MINUTES: int = 60  # How often to run the abandonment check
+
     # LLM Settings
     LLM_PROVIDER: Literal["gemini", "openai", "mock", "fake", "fake_contract"] = Field(
         default="gemini",

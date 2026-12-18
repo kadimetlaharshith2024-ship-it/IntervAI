@@ -48,6 +48,60 @@ def shutdown_session_service_pools():
         except Exception as e:
             logger.warning(f"Executor shutdown warning: {e}")
     _active_executors.clear()
+
+
+def mark_abandoned_sessions(db: Session) -> int:
+    """
+    Background job to mark IN_PROGRESS sessions as ABANDONED if they have been
+    inactive for longer than the configured threshold.
+    
+    Returns the number of sessions marked as abandoned.
+    """
+    from app.core.config import settings
+    from datetime import timedelta
+    
+    cutoff_time = datetime.now(timezone.utc) - timedelta(hours=settings.SESSION_ABANDONMENT_HOURS)
+    
+    # Find IN_PROGRESS sessions that haven't been updated since cutoff
+    abandoned_sessions = db.query(InterviewSession).filter(
+        InterviewSession.status == "IN_PROGRESS",
+        InterviewSession.updated_at < cutoff_time
+    ).all()
+    
+    count = 0
+    for session in abandoned_sessions:
+        session.status = "ABANDONED"
+        session.completed_at = datetime.now(timezone.utc)
+        
+        # Update session_state
+        state = dict(session.session_state or {})
+        state["end_reason"] = "ABANDONED"
+        state["abandoned_at"] = datetime.now(timezone.utc).isoformat()
+        session.session_state = state
+        
+        count += 1
+        logger.info(f"Marked session {session.id} as ABANDONED (inactive since {session.updated_at})")
+    
+    if count > 0:
+        db.commit()
+        logger.info(f"Marked {count} sessions as ABANDONED")
+    
+    return count
+
+
+def schedule_abandonment_check():
+    """
+    Schedule the abandonment check to run periodically.
+    This should be called from a background scheduler (e.g., APScheduler).
+    """
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        count = mark_abandoned_sessions(db)
+        return count
+    finally:
+        db.close()
+
     logger.info("Session service pools shutdown complete")
 
 
@@ -63,7 +117,8 @@ class InterviewSessionService:
         db: Session,
         initial_difficulty: int = 3,
         session_metadata: Optional[Dict[str, Any]] = None,
-        user_id: Optional[UUID] = None
+        user_id: Optional[UUID] = None,
+        generate_question_plan: bool = True
     ) -> InterviewSession:
         """
         Creates a new interview session for an existing candidate resume.
@@ -144,21 +199,24 @@ class InterviewSessionService:
             logger.warning(f"Failed to pre-initialize knowledge state for session {session.id}: {e}")
 
         # Generate and store the fixed 6-question plan
-        try:
-            question_plan = self._generate_question_plan(resume_id, db, initial_difficulty, resolved_user_id, skill_levels)
-            # Store in session_state for retrieval
-            session_state = dict(session.session_state or {})
-            session_state["question_plan"] = [item.model_dump() for item in question_plan]
-            session.session_state = session_state
-            flag_modified(session, "session_state")
-            # Also store total_questions as 6
-            session.total_questions = 6
-            
-            # Create InterviewQuestion records for all 6 slots (P3: slots 1-3 READY, slots 4-6 baseline PENDING)
-            self._create_questions_from_plan(session, question_plan, db)
-        except Exception as e:
-            import traceback
-            logger.warning(f"Failed to generate question plan for session {session.id}: {e}\n{traceback.format_exc()}")
+        if generate_question_plan:
+            try:
+                question_plan = self._generate_question_plan(resume_id, db, initial_difficulty, resolved_user_id, skill_levels)
+                # Store in session_state for retrieval
+                session_state = dict(session.session_state or {})
+                session_state["question_plan"] = [item.model_dump() for item in question_plan]
+                session.session_state = session_state
+                flag_modified(session, "session_state")
+                # Also store total_questions as 6
+                session.total_questions = 6
+                
+                # Create InterviewQuestion records for all 6 slots (P3: slots 1-3 READY, slots 4-6 baseline PENDING)
+                self._create_questions_from_plan(session, question_plan, db)
+            except Exception as e:
+                import traceback
+                logger.warning(f"Failed to generate question plan for session {session.id}: {e}\n{traceback.format_exc()}")
+        else:
+            session.total_questions = 0
 
         db.commit()
         db.refresh(session)
@@ -791,8 +849,8 @@ class InterviewSessionService:
         db.commit()
         db.refresh(session)
         
-        # Update user skill levels if session was COMPLETED
-        if session.status == "COMPLETED" and session.user_id:
+        # Update user skill levels for COMPLETED or ENDED sessions (if enough answers evaluated)
+        if session.status in ["COMPLETED", "ENDED"] and session.user_id:
             try:
                 from app.services.user_skill_level_service import get_user_skill_level_service
                 skill_service = get_user_skill_level_service(db)
