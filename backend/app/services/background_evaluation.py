@@ -273,6 +273,94 @@ def wait_for_session_evaluations(session_id: UUID, timeout: float = 60.0) -> Lis
     return pool.wait_for_session_evaluations(session_id, timeout)
 
 
+def evaluate_session_batch(db: Session, session_id: UUID) -> Dict[str, Any]:
+    """
+    Evaluate ALL pending answers for a session in a single batch.
+    This is called when the interview is completed (after Q6 or End Interview).
+    Evaluates all PENDING answers sequentially and updates the scorecard.
+    Returns a summary of the evaluation results.
+    """
+    from app.models.interview import InterviewAnswer, InterviewSession
+    from app.services.evaluation.evaluator import answer_evaluator
+    from app.services.evaluation.scorecard import scorecard_aggregator
+    
+    logger.info(f"Starting batch evaluation for session {session_id}")
+    
+    # Get all PENDING answers for this session
+    pending_answers = db.query(InterviewAnswer).filter(
+        InterviewAnswer.session_id == session_id,
+        InterviewAnswer.status == "PENDING"
+    ).order_by(InterviewAnswer.attempt_number, InterviewAnswer.created_at).all()
+    
+    if not pending_answers:
+        logger.info(f"No pending answers for session {session_id}")
+        return {"evaluated": 0, "failed": 0, "skipped": 0}
+    
+    evaluated = 0
+    failed = 0
+    
+    for answer in pending_answers:
+        question = db.query(InterviewQuestion).filter(InterviewQuestion.id == answer.question_id).first()
+        if not question:
+            logger.warning(f"Question not found for answer {answer.id}")
+            failed += 1
+            answer.status = "FAILED"
+            answer.error_message = "Question not found"
+            continue
+        
+        try:
+            # Run full evaluation
+            result = answer_evaluator.evaluate(
+                question={
+                    "question": question.question_text,
+                    "expected_concepts": question.expected_concepts or [],
+                    "key_points": question.expected_concepts or [],
+                    "evaluation_rubric": {},
+                    "difficulty": question.difficulty,
+                    "category": question.category,
+                },
+                answer=answer.candidate_answer or ""
+            )
+            
+            # Update answer with evaluation results
+            answer.status = "EVALUATED"
+            answer.overall_score = result.score
+            answer.key_points_covered = result.key_points_covered
+            answer.key_points_missed = result.key_points_missed
+            answer.missing_concepts = result.missing_concepts
+            answer.weaknesses = result.weaknesses
+            answer.evaluation_feedback = result.feedback
+            answer.evaluated_at = datetime.now(timezone.utc)
+            answer.latency_ms = result.latency_ms
+            
+            evaluated += 1
+            logger.info(f"Evaluated answer {answer.id}: score={result.score}")
+            
+        except Exception as e:
+            logger.error(f"Evaluation failed for answer {answer.id}: {e}")
+            answer.status = "FAILED"
+            answer.error_message = str(e)
+            failed += 1
+        
+        db.commit()
+    
+    # Recalculate scorecard for the session
+    try:
+        from app.services.evaluation.scorecard import scorecard_aggregator
+        scorecard_aggregator.calculate_session_scorecard(db, session_id)
+        logger.info(f"Scorecard recalculated for session {session_id}")
+    except Exception as e:
+        logger.error(f"Failed to recalculate scorecard for session {session_id}: {e}")
+    
+    logger.info(f"Batch evaluation complete for session {session_id}: evaluated={evaluated}, failed={failed}")
+    
+    return {
+        "evaluated": evaluated,
+        "failed": failed,
+        "total": len(pending_answers)
+    }
+
+
 def shutdown_background_evaluation_pool(wait: bool = True) -> None:
     """Shutdown the global background evaluation pool."""
     global _background_eval_pool

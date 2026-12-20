@@ -136,7 +136,31 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Pandas": {"category": "Library", "aliases": ["pandas"], "parent": "Python"},
     "Flutter": {"category": "Framework", "aliases": ["flutter"], "parent": "Dart"},
     "Asterisk PBX": {"category": "Telephony/Infrastructure", "aliases": ["asterisk", "asterisk pbx", "pjsip", "audiosocket"], "parent": None},
-    "Sarvam AI": {"category": "AI/ML Service", "aliases": ["sarvam ai", "sarvam", "bulbul"], "parent": None}
+    "Sarvam AI": {"category": "AI/ML Service", "aliases": ["sarvam ai", "sarvam", "bulbul"], "parent": None},
+    "GCC": {"category": "Tool/DevOps", "aliases": ["gcc", "gcc compiler", "gnu compiler collection"], "parent": None},
+    "Clang": {"category": "Tool/DevOps", "aliases": ["clang", "llvm clang", "llvm/clang"], "parent": "LLVM"},
+    "C11": {"category": "Language", "aliases": ["c11", "c11 standard"], "parent": "C"},
+    "GIL": {"category": "Core Concept", "aliases": ["gil", "global interpreter lock"], "parent": "Python"},
+    "SQL": {"category": "Language", "aliases": ["sql", "structured query language"], "parent": None},
+    "JVM": {"category": "Runtime", "aliases": ["jvm", "java virtual machine"], "parent": "Java"},
+    "JIT": {"category": "Core Concept", "aliases": ["jit", "just in time", "just-in-time"], "parent": None},
+    "AOT": {"category": "Core Concept", "aliases": ["aot", "ahead of time", "ahead-of-time"], "parent": None},
+    "WASM": {"category": "Core Concept", "aliases": ["wasm", "webassembly"], "parent": None},
+    "CPU": {"category": "Core Concept", "aliases": ["cpu", "central processing unit"], "parent": None},
+    "GPU": {"category": "Core Concept", "aliases": ["gpu", "graphics processing unit"], "parent": None},
+    "RAM": {"category": "Core Concept", "aliases": ["ram", "random access memory"], "parent": None},
+    "SSD": {"category": "Core Concept", "aliases": ["ssd", "solid state drive"], "parent": None},
+    "HTTP": {"category": "Core Concept", "aliases": ["http", "hypertext transfer protocol"], "parent": None},
+    "HTTPS": {"category": "Core Concept", "aliases": ["https", "http secure"], "parent": None},
+    "API": {"category": "Core Concept", "aliases": ["api", "application programming interface"], "parent": None},
+    "TCP": {"category": "Protocol", "aliases": ["tcp", "transmission control protocol"], "parent": None},
+    "UDP": {"category": "Protocol", "aliases": ["udp", "user datagram protocol"], "parent": None},
+    "TCP/UDP": {"category": "Protocol", "aliases": ["tcp/udp", "tcp udp"], "parent": None},
+    "Sockets": {"category": "Core Concept", "aliases": ["sockets", "socket", "network sockets", "tcp sockets", "udp sockets"], "parent": None},
+    "Wireshark": {"category": "Tool/DevOps", "aliases": ["wireshark", "wire shark"], "parent": None},
+    "Multithreading": {"category": "Core Concept", "aliases": ["multithreading", "multi-threading", "multi threading", "concurrent programming"], "parent": None},
+    "TCP Sockets": {"category": "Core Concept", "aliases": ["tcp sockets", "tcp socket"], "parent": "Sockets"},
+    "UDP Sockets": {"category": "Core Concept", "aliases": ["udp sockets", "udp socket"], "parent": "Sockets"},
 }
 
 ALIAS_INDEX: Dict[str, str] = {}
@@ -184,7 +208,19 @@ def canonicalize_entity(raw_name: str) -> Tuple[str, str]:
         return canonical, category
 
     # Preserve all-uppercase acronyms (e.g. GIL, JVM, API, REST, CPU, GPU, RAM, SSD, HTTP, HTTPS, JWT, SQL, NoSQL)
+    # But first check if the uppercase string exists in our taxonomy (via aliases)
+    upper_norm = raw_clean.upper()
     if raw_clean.isupper() and len(raw_clean) <= 10:
+        # Check if this uppercase acronym exists in our taxonomy via aliases
+        if upper_norm in ALIAS_INDEX:
+            canonical = ALIAS_INDEX[upper_norm]
+            category = CANONICAL_TAXONOMY[canonical]["category"]
+            return canonical, category
+        # Also check lowercase version in aliases
+        if norm in ALIAS_INDEX:
+            canonical = ALIAS_INDEX[norm]
+            category = CANONICAL_TAXONOMY[canonical]["category"]
+            return canonical, category
         return raw_clean, "General"
 
     # Preserve CamelCase naming (e.g. CampusBridge, TalentBridge)
@@ -358,7 +394,7 @@ def clean_project_title(raw_title: str) -> Optional[str]:
     cleaned = re.sub(r"(?i)\b(?:full stack developer|developer|engineer|lead|intern|personal project)\b", "", cleaned).strip()
     cleaned = re.sub(r"[\|\–\—\-]+$", "", cleaned).strip()
 
-    if 3 <= len(cleaned) <= 60 and len(cleaned.split()) <= 6:
+    if 3 <= len(cleaned) <= 80 and len(cleaned.split()) <= 12:
         # Re-check after cleaning
         if is_patent_or_metadata(cleaned) or is_tech_stack_or_tool_list(cleaned):
             return None

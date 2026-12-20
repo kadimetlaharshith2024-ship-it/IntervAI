@@ -16,7 +16,7 @@ from app.models.interview import InterviewSession, InterviewQuestion, InterviewA
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim, ResumeChunk
 from app.models.project import Project
-from app.services.question_bank_service import question_bank_service
+from app.services.question_bank_service import get_question_bank_service
 from app.services.slot_state_machine import SlotStateMachine, SlotStatus
 from app.services.fast_routing_evaluator import FastRoutingEvaluator, RoutingAction, RoutingResult, create_fast_routing_evaluator
 from app.services.fallback_logging import check_session_skill_coverage, log_fallback_skill
@@ -951,8 +951,7 @@ class AdaptiveSelectionEngine:
                                     # Question bank not initialized (e.g., SQLite test DB), skip QB check
                                     pass
                                 else:
-                                    qb_selection = question_bank_service.select_questions_for_candidate(
-                                        db,
+                                    qb_selection = get_question_bank_service(db).select_questions_for_candidate(
                                         QuestionBankSelectionRequest(
                                             candidate_skills=[norm_name],
                                             difficulties=[target_difficulty],
@@ -1739,7 +1738,7 @@ class AdaptiveSelectionEngine:
                 
                 # Record question usage for the question bank question
                 # The question bank question ID is stored in consumed_data["question_id"]
-                question_bank_service.record_question_usage(
+                get_question_bank_service(db).record_question_usage(
                     db=db,
                     question_id=consumed_data["question_id"],
                     session_id=session.id,
@@ -2017,8 +2016,7 @@ class AdaptiveSelectionEngine:
                     target_difficulty = session.current_difficulty
                 
                 try:
-                    qb_selection = question_bank_service.select_questions_for_candidate(
-                        db,
+                    qb_selection = get_question_bank_service(db).select_questions_for_candidate(
                         QuestionBankSelectionRequest(
                             candidate_skills=[skill_name],
                             difficulties=[target_difficulty],
@@ -2089,7 +2087,7 @@ class AdaptiveSelectionEngine:
                         db.refresh(session)
                         
                         # Record question usage
-                        question_bank_service.record_question_usage(
+                        get_question_bank_service(db).record_question_usage(
                             db=db,
                             question_id=q_id,
                             session_id=session.id,
@@ -2261,8 +2259,7 @@ class AdaptiveSelectionEngine:
             
             if fallback_skills:
                 try:
-                    qb_selection = question_bank_service.select_questions_for_candidate(
-                        db,
+                    qb_selection = get_question_bank_service(db).select_questions_for_candidate(
                         QuestionBankSelectionRequest(
                             candidate_skills=fallback_skills,
                             difficulties=[session.current_difficulty],
@@ -2324,7 +2321,7 @@ class AdaptiveSelectionEngine:
                         db.refresh(session)
                         
                         # Record question usage
-                        question_bank_service.record_question_usage(
+                        get_question_bank_service(db).record_question_usage(
                             db=db,
                             question_id=q_id,
                             session_id=session.id,
@@ -2582,7 +2579,7 @@ class AdaptiveSelectionEngine:
                 db.refresh(session)
                 
                 # Record question usage for the question bank fallback question
-                question_bank_service.record_question_usage(
+                get_question_bank_service(db).record_question_usage(
                     db=db,
                     question_id=qb_question.id,
                     session_id=session.id,

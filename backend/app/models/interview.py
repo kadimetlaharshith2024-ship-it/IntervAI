@@ -24,6 +24,9 @@ class InterviewSession(Base):
     # Interview-level difficulty progression (Phase G)
     next_difficulty = Column(Integer, nullable=True)
     difficulty_progression_reason = Column(Text, nullable=True)
+    
+    # Timestamp for abandonment job
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
 
     user = relationship("User", back_populates="interview_sessions")
     resume = relationship("Resume", back_populates="interview_sessions")

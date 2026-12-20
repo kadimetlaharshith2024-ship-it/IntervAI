@@ -70,9 +70,6 @@ def question_bank_service_instance(db_session: Session):
 @pytest.fixture
 def populated_question_bank(db_session: Session):
     """Creates a populated question bank with various skills, topics, and difficulties."""
-    # Clear cache to reload from test DB
-    QuestionBankService.clear_cache()
-    
     # Create skills
     skills = [
         Skill(id=1, canonical_name="Python", category="Language"),

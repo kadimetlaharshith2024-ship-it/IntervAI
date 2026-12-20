@@ -45,7 +45,7 @@ class UserSkillLevelService:
     }
     
     # Minimum answers required for a valid update
-    MIN_EVALUATED_ANSWERS = 2
+    MIN_EVALUATED_ANSWERS = 1
     
     # Minimum answers required for level update on early end (ENDED sessions)
     MIN_EVALUATED_ANSWERS_EARLY_END = 4
@@ -185,14 +185,15 @@ class UserSkillLevelService:
             )
         ).all()
         
-        # Get skill levels for tested skills
+         # Get skill levels for tested skills
         skill_scores: Dict[int, List[float]] = {}
+        from sqlalchemy import func
         for ans in answers:
             question = ans.question
             if question and question.target_entity:
-                # Try to find the skill
+                # Try to find the skill (case-insensitive)
                 skill = self.db.query(Skill).filter(
-                    Skill.canonical_name == question.target_entity
+                    func.lower(Skill.canonical_name) == question.target_entity.lower()
                 ).first()
                 if skill:
                     if skill.id not in skill_scores:

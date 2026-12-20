@@ -7,8 +7,19 @@ import sys
 import asyncio
 import uuid
 import logging
+import subprocess
+import os
 from app.core.config import settings
-from app.api.v1.endpoints import auth, resumes, skills, relationships, rag, evaluation, sessions, question_bank
+from app.api.v1.endpoints import (
+    auth_router,
+    resumes_router,
+    skills_router,
+    relationships_router,
+    rag_router,
+    evaluation_router,
+    sessions_router,
+    question_bank_router,
+)
 
 # Global flag for shutdown
 _shutdown_requested = False
@@ -206,14 +217,14 @@ app.add_middleware(
 )
 
 # API Routers
-app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["Authentication"])
-app.include_router(resumes.router, prefix=f"{settings.API_V1_STR}/resumes", tags=["Resumes"])
-app.include_router(skills.router, prefix=f"{settings.API_V1_STR}/skills", tags=["Skills & Entities"])
-app.include_router(relationships.router, prefix=f"{settings.API_V1_STR}/relationships", tags=["Relationships"])
-app.include_router(rag.router, prefix=f"{settings.API_V1_STR}/rag", tags=["RAG & Question Generation"])
-app.include_router(evaluation.router, prefix=f"{settings.API_V1_STR}/evaluation", tags=["Answer Evaluation"])
-app.include_router(sessions.router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
-app.include_router(question_bank.router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
+app.include_router(auth_router, prefix=f"{settings.API_V1_STR}/auth", tags=["Authentication"])
+app.include_router(resumes_router, prefix=f"{settings.API_V1_STR}/resumes", tags=["Resumes"])
+app.include_router(skills_router, prefix=f"{settings.API_V1_STR}/skills", tags=["Skills & Entities"])
+app.include_router(relationships_router, prefix=f"{settings.API_V1_STR}/relationships", tags=["Relationships"])
+app.include_router(rag_router, prefix=f"{settings.API_V1_STR}/rag", tags=["RAG & Question Generation"])
+app.include_router(evaluation_router, prefix=f"{settings.API_V1_STR}/evaluation", tags=["Answer Evaluation"])
+app.include_router(sessions_router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
+app.include_router(question_bank_router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
 
 # Global exception handler to ensure CORS headers on all error responses
 @app.exception_handler(Exception)
@@ -259,3 +270,25 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "service": settings.PROJECT_NAME}
+
+
+@app.get("/api/version")
+def version():
+    """
+    Returns the API version information including git commit hash and build timestamp.
+    """
+    import subprocess
+    import os
+    commit_hash = "unknown"
+    build_time = "unknown"
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], 
+            capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+        )
+        if result.returncode == 0:
+            commit_hash = result.stdout.strip()[:8]
+    except Exception:
+        pass
+    build_time = os.environ.get("BUILD_TIMESTAMP", "unknown")
+    return {"commit_hash": commit_hash, "build_time": build_time}

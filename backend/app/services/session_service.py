@@ -1,4 +1,5 @@
 import logging
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -62,10 +63,11 @@ def mark_abandoned_sessions(db: Session) -> int:
     
     cutoff_time = datetime.now(timezone.utc) - timedelta(hours=settings.SESSION_ABANDONMENT_HOURS)
     
-    # Find IN_PROGRESS sessions that haven't been updated since cutoff
+    # Find IN_PROGRESS sessions that started before the cutoff time
+    # (sessions that have been in progress for longer than the abandonment threshold)
     abandoned_sessions = db.query(InterviewSession).filter(
         InterviewSession.status == "IN_PROGRESS",
-        InterviewSession.updated_at < cutoff_time
+        InterviewSession.started_at < cutoff_time
     ).all()
     
     count = 0
@@ -80,7 +82,7 @@ def mark_abandoned_sessions(db: Session) -> int:
         session.session_state = state
         
         count += 1
-        logger.info(f"Marked session {session.id} as ABANDONED (inactive since {session.updated_at})")
+        logger.info(f"Marked session {session.id} as ABANDONED (started at {session.started_at})")
     
     if count > 0:
         db.commit()
@@ -93,16 +95,18 @@ def schedule_abandonment_check():
     """
     Schedule the abandonment check to run periodically.
     This should be called from a background scheduler (e.g., APScheduler).
+    Exceptions are logged and never kill the periodic task.
     """
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
         count = mark_abandoned_sessions(db)
         return count
+    except Exception as e:
+        logger.error(f"Abandonment check failed: {e}", exc_info=True)
+        return 0
     finally:
         db.close()
-
-    logger.info("Session service pools shutdown complete")
 
 
 class InterviewSessionService:
@@ -204,22 +208,23 @@ class InterviewSessionService:
                 question_plan = self._generate_question_plan(resume_id, db, initial_difficulty, resolved_user_id, skill_levels)
                 # Store in session_state for retrieval
                 session_state = dict(session.session_state or {})
-                session_state["question_plan"] = [item.model_dump() for item in question_plan]
+                session_state["question_plan"] = [item.model_dump(mode="json") for item in question_plan]
                 session.session_state = session_state
                 flag_modified(session, "session_state")
                 # Also store total_questions as 6
                 session.total_questions = 6
                 
-                # Create InterviewQuestion records for all 6 slots (P3: slots 1-3 READY, slots 4-6 baseline PENDING)
+                # Create InterviewQuestion records for all 6 slots
                 self._create_questions_from_plan(session, question_plan, db)
             except Exception as e:
                 import traceback
                 logger.warning(f"Failed to generate question plan for session {session.id}: {e}\n{traceback.format_exc()}")
+                db.rollback()
+                raise  # Re-raise so the session is not committed
         else:
             session.total_questions = 0
-
-        db.commit()
-        db.refresh(session)
+            db.commit()
+            db.refresh(session)
 
         # Dispatch background project question generation for slots 4-6 (Q4-Q6)
         # These run in parallel on a bounded thread pool while candidate answers Q1-Q3
@@ -284,7 +289,7 @@ class InterviewSessionService:
         Q4-6 use the user's overall level.
         """
         from app.core.canonicalizer import canonicalize_entity
-        from app.services.question_bank_service import question_bank_service
+        from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
         from app.services.user_skill_level_service import get_user_skill_level_service
         
@@ -299,9 +304,23 @@ class InterviewSessionService:
         )
         
         # Extract skill names for question bank selection
-        skill_names = [s.canonical_name for rs, s in resume_skills]
+        # Filter out concepts and skills with no questions in bank
+        skill_names = []
+        for rs, skill in resume_skills:
+            # Skip concepts
+            if skill.category == 'Concept':
+                continue
+            # Check if skill has questions in bank
+            q_count = db.query(QuestionBankQuestion).filter(
+                QuestionBankQuestion.skill_id == skill.id,
+                QuestionBankQuestion.is_active == True
+            ).count()
+            if q_count == 0:
+                logger.debug(f"Skipping skill {skill.canonical_name} - no questions in bank")
+                continue
+            skill_names.append(skill.canonical_name)
         
-        # If no skills extracted from resume, fall back to most common skills in question bank
+        # If no skills extracted from resume (or all filtered out), fall back to most common skills in question bank
         if not skill_names:
             # Get top 5 skills by question count in bank
             top_skills = db.query(
@@ -401,11 +420,10 @@ class InterviewSessionService:
             overall_level = skill_service.get_user_overall_level(user_id) or initial_difficulty
         
         project_question_count = 0
-        for proj in projects:
-            if project_question_count >= 3:
-                break
-            # Each project can contribute 1-2 questions
-            questions_from_this_project = min(2, 3 - project_question_count)
+        # Use 1 question per project for the first 3 projects (Q4, Q5, Q6)
+        for proj in projects[:3]:
+            project_question_count += 1
+            position = 3 + project_question_count
             areas = proj.structured_summary or ""
             # Determine focus areas from project
             if "API" in areas.upper() or "REST" in areas.upper() or "GRAPHQL" in areas.upper():
@@ -417,19 +435,16 @@ class InterviewSessionService:
             else:
                 focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
             
-            for i in range(questions_from_this_project):
-                project_question_count += 1
-                position = 3 + project_question_count
-                category = focus_areas[i % len(focus_areas)]
-                
-                plan.append(SessionQuestionPlanItem(
-                    position=position,
-                    question_type="project",
-                    target_project=proj.name,
-                    target_entity=proj.technologies[0] if proj.technologies else None,
-                    category=category,
-                    difficulty=overall_level
-                ))
+            category = focus_areas[0]  # Use first focus area for the single question per project
+            
+            plan.append(SessionQuestionPlanItem(
+                position=position,
+                question_type="project",
+                target_project=proj.name,
+                target_entity=proj.technologies[0] if proj.technologies else None,
+                category=category,
+                difficulty=overall_level
+            ))
         
         # If not enough projects, fill with remaining projects or general project questions
         if project_question_count < 3 and projects:
@@ -468,6 +483,119 @@ class InterviewSessionService:
         
         return plan
 
+    def _create_question_from_plan_item(
+        self,
+        session: InterviewSession,
+        plan_item: SessionQuestionPlanItem,
+        db: Session
+    ):
+        """
+        Create a single InterviewQuestion record from a plan item.
+        """
+        from app.models.interview import InterviewQuestion
+        from app.services.question_bank_service import get_question_bank_service
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+        from datetime import datetime, timezone
+        
+        position = plan_item.position
+        question_type = plan_item.question_type
+        target_entity = plan_item.target_entity
+        category = plan_item.category
+        difficulty = plan_item.difficulty
+        target_project = plan_item.target_project
+        source = getattr(plan_item, 'source', None)
+        source_question_id = getattr(plan_item, 'source_question_id', None)
+        target_project = plan_item.target_project
+        
+        if question_type == "skills" and source_question_id:
+            # Skill question from bank - fetch the question and create READY record
+            question = db.query(QuestionBankQuestion).filter(
+                QuestionBankQuestion.id == source_question_id
+            ).first()
+            
+            if question:
+                interview_q = InterviewQuestion(
+                    id=uuid4(),
+                    session_id=session.id,
+                    resume_id=session.resume_id,
+                    question_text=question.question,
+                    difficulty=question.difficulty_level,
+                    category=question.topic,
+                    question_type="skills",
+                    target_entity=question.skill,
+                    slot_status="READY",
+                    slot_position=position,
+                    source="bank",
+                    source_question_id=question.id,
+                    slot_type="skills",
+                    evidence_ids=question.expected_concepts or [],
+                    expected_concepts=question.expected_concepts or [],
+                    rationale="Selected from question bank",
+                    created_at=datetime.now(timezone.utc),
+                    version=1,
+                )
+                db.add(interview_q)
+            else:
+                logger.error(f"Question bank question not found: {source_question_id}")
+        elif question_type == "project":
+            # Project question - create baseline READY record with generated question text
+            baseline_question = self._generate_baseline_project_question(
+                target_project=target_project,
+                target_entity=target_entity,
+                category=category,
+                difficulty=difficulty,
+                position=position,
+                db=db,
+                resume_id=session.resume_id
+            )
+            interview_q = InterviewQuestion(
+                id=uuid4(),
+                session_id=session.id,
+                resume_id=session.resume_id,
+                question_text=baseline_question["question_text"],
+                difficulty=difficulty,
+                category=category,
+                question_type="project",
+                target_entity=target_entity,
+                target_project=target_project,
+                slot_status="READY",
+                slot_position=position,
+                source="baseline",
+                source_question_id=None,
+                slot_type="project",
+                evidence_ids=baseline_question.get("evidence_ids", []),
+                expected_concepts=baseline_question.get("expected_concepts", []),
+                rationale=f"Baseline project question for {target_project}",
+                created_at=datetime.now(timezone.utc),
+                version=1,
+            )
+            db.add(interview_q)
+        else:
+            # Placeholder for skill question without bank question
+            # Generate a basic question text to avoid empty questions
+            fallback_text = f"Describe your experience with {target_entity} at a difficulty level {difficulty}. What challenges have you faced and how did you overcome them?"
+            interview_q = InterviewQuestion(
+                id=uuid4(),
+                session_id=session.id,
+                resume_id=session.resume_id,
+                question_text=fallback_text,
+                difficulty=difficulty,
+                category=category,
+                question_type=question_type,
+                target_entity=target_entity,
+                slot_status="PENDING",
+                slot_position=position,
+                source="bank",
+                source_question_id=None,
+                slot_type="skills",
+                evidence_ids=[],
+                expected_concepts=[target_entity] if target_entity else [],
+                rationale="Fallback - question bank missing",
+                created_at=datetime.now(timezone.utc),
+                version=1,
+            )
+            db.add(interview_q)
+
     def _create_questions_from_plan(
         self,
         session: InterviewSession,
@@ -480,7 +608,7 @@ class InterviewSessionService:
         Q4-Q6 (project): PENDING baseline, will be upgraded by background job
         """
         from app.models.interview import InterviewQuestion
-        from app.services.question_bank_service import question_bank_service
+        from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
         from datetime import datetime, timezone
         
@@ -525,37 +653,47 @@ class InterviewSessionService:
                 else:
                     logger.error(f"Question bank question not found: {source_question_id}")
             elif question_type == "project":
-                # Project question - create baseline PENDING record
-                # The baseline will be upgraded by background job
+                # Project question - create baseline READY record with generated question text
+                baseline_question = self._generate_baseline_project_question(
+                    target_project=target_project,
+                    target_entity=target_entity,
+                    category=category,
+                    difficulty=difficulty,
+                    position=position,
+                    db=db,
+                    resume_id=session.resume_id
+                )
                 interview_q = InterviewQuestion(
                     id=uuid4(),
                     session_id=session.id,
                     resume_id=session.resume_id,
-                    question_text="",  # Will be filled by baseline generator or LLM upgrade
+                    question_text=baseline_question["question_text"],
                     difficulty=difficulty,
                     category=category,
                     question_type="project",
                     target_entity=target_entity,
                     target_project=target_project,
-                    slot_status="PENDING",
+                    slot_status="READY",
                     slot_position=position,
                     source="baseline",
                     source_question_id=None,
                     slot_type="project",
-                    evidence_ids=[],
-                    expected_concepts=[],
-                    rationale="Baseline project question - will be generated",
+                    evidence_ids=baseline_question.get("evidence_ids", []),
+                    expected_concepts=baseline_question.get("expected_concepts", []),
+                    rationale=f"Baseline project question for {target_project}",
                     created_at=datetime.now(timezone.utc),
                     version=1,
                 )
                 db.add(interview_q)
             else:
                 # Placeholder for skill question without bank question
+                # Generate a basic question text to avoid empty questions
+                fallback_text = f"Describe your experience with {target_entity} at a difficulty level {difficulty}. What challenges have you faced and how did you overcome them?"
                 interview_q = InterviewQuestion(
                     id=uuid4(),
                     session_id=session.id,
                     resume_id=session.resume_id,
-                    question_text="",
+                    question_text=fallback_text,
                     difficulty=difficulty,
                     category=category,
                     question_type=question_type,
@@ -566,14 +704,30 @@ class InterviewSessionService:
                     source_question_id=None,
                     slot_type="skills",
                     evidence_ids=[],
-                    expected_concepts=[],
-                    rationale="Placeholder - question bank missing",
+                    expected_concepts=[target_entity] if target_entity else [],
+                    rationale="Fallback - question bank missing",
                     created_at=datetime.now(timezone.utc),
                     version=1,
                 )
                 db.add(interview_q)
         
         db.flush()
+        
+        # GUARD: Verify no PROJECT question has empty text - rollback if any does
+        # (Skill questions may be PENDING with fallback text)
+        all_questions = db.query(InterviewQuestion).filter(
+            InterviewQuestion.session_id == session.id
+        ).all()
+        empty_questions = []
+        for q in all_questions:
+            if q.question_type == "project" and (not q.question_text or not q.question_text.strip()):
+                empty_questions.append((q.slot_position, q.question_text))
+        if empty_questions:
+            logger.error(f"Session {session.id}: Project questions with empty text: {empty_questions}, rolling back")
+            db.rollback()
+            raise ValueError(f"Generated project questions have empty text: {empty_questions}")
+        
+        logger.info(f"Created {len(all_questions)} interview questions for session {session.id}")
 
 
     def _select_question_for_skill_slot(
@@ -592,7 +746,7 @@ class InterviewSessionService:
         4. Fallback to most common skills in bank
         Logs every fallback with skill, requested level, served level.
         """
-        from app.services.question_bank_service import question_bank_service
+        from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
         from uuid import UUID
         
@@ -605,8 +759,7 @@ class InterviewSessionService:
                 excluded_ids.add(q.id)
         
         # Try exact match first
-        selection_result = question_bank_service.select_questions_for_candidate(
-            db,
+        selection_result = get_question_bank_service(db).select_questions_for_candidate(
             QuestionBankSelectionRequest(
                 candidate_skills=[target_skill],
                 difficulties=[target_difficulty],
@@ -627,8 +780,7 @@ class InterviewSessionService:
             adj_diff = max(1, min(5, target_difficulty + delta))
             if adj_diff == target_difficulty:
                 continue
-            selection_result = question_bank_service.select_questions_for_candidate(
-                db,
+            selection_result = get_question_bank_service(db).select_questions_for_candidate(
                 QuestionBankSelectionRequest(
                     candidate_skills=[target_skill],
                     difficulties=[adj_diff],
@@ -658,8 +810,7 @@ class InterviewSessionService:
         
         for skill_row in other_skills:
             other_skill = skill_row[0]
-            selection_result = question_bank_service.select_questions_for_candidate(
-                db,
+            selection_result = get_question_bank_service(db).select_questions_for_candidate(
                 QuestionBankSelectionRequest(
                     candidate_skills=[other_skill],
                     difficulties=[target_difficulty],
@@ -688,8 +839,7 @@ class InterviewSessionService:
         
         for skill_row in common_skills:
             common_skill = skill_row[0]
-            selection_result = question_bank_service.select_questions_for_candidate(
-                db,
+            selection_result = get_question_bank_service(db).select_questions_for_candidate(
                 QuestionBankSelectionRequest(
                     candidate_skills=[common_skill],
                     difficulties=[target_difficulty],
@@ -707,6 +857,248 @@ class InterviewSessionService:
         # Ultimate fallback: return any available question
         logger.error(f"All fallbacks exhausted for skill={target_skill}, diff={target_difficulty}")
         return None
+
+    def _generate_baseline_project_question(
+        self,
+        target_project: str,
+        target_entity: Optional[str],
+        category: str,
+        difficulty: int,
+        position: int,
+        db: Session,
+        resume_id: Optional[UUID] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate a baseline project question from stored project data without LLM.
+        Uses deterministic templates based on project data and difficulty level.
+        NEVER returns empty question_text - guarantees valid interview question.
+        """
+        from app.models.project import Project
+        from app.models.skill import Skill
+        import re
+        
+        # Get the project - filter by resume_id if provided to avoid duplicates
+        query = db.query(Project).filter(Project.name == target_project)
+        if resume_id:
+            query = query.filter(Project.resume_id == resume_id)
+        project = query.first()
+        if not project:
+            logger.warning(f"Project not found for baseline generation: {target_project}")
+            return self._get_fallback_baseline_question(category, difficulty, target_project)
+        
+        # Extract project technologies
+        technologies = project.technologies or []
+        if target_entity and target_entity not in technologies:
+            technologies.insert(0, target_entity)
+        
+        # Get project description/bullets
+        description = project.structured_summary or ""
+        
+        # Select template based on category and difficulty
+        templates = self._get_baseline_templates(category, difficulty)
+        
+        # Check if we have enough project-specific data
+        has_technologies = bool(technologies)
+        capabilities = self._extract_capabilities(description, technologies)
+        has_capabilities = bool(capabilities)
+        
+        # Minimal templates that only need project name (no tech_a, tech_b, capability)
+        minimal_templates = [
+            "In {project}, walk me through the design decisions for the {category} aspects. What trade-offs did you consider?",
+            "Describe the {category} challenges you faced in {project} and how you addressed them.",
+            "What were the key {category} decisions in {project}? How did they impact the project outcome?",
+        ]
+        
+        # If we lack project-specific data, use minimal templates
+        if not has_technologies and not has_capabilities:
+            template = minimal_templates[position % len(minimal_templates)]
+            tech_a = tech_b = capability = ""  # Not used in minimal templates
+        else:
+            template = templates[position % len(templates)]
+            
+            # Fill template with actual data - ONLY use stored data, no defaults
+            tech_a = technologies[0] if technologies else None
+            tech_b = technologies[1] if len(technologies) > 1 else tech_a
+            capability = capabilities[0] if capabilities else None
+            
+            # ELIGIBILITY CHECK: Template is only eligible if ALL its placeholders have non-empty values
+            # Check which templates are eligible based on available data
+            eligible_templates = []
+            for idx, tmpl in enumerate(templates):
+                placeholders = set(re.findall(r'\{(\w+)\}', tmpl))
+                eligible = True
+                for ph in placeholders:
+                    if ph == 'tech_a' and not tech_a:
+                        eligible = False
+                        break
+                    elif ph == 'tech_b' and not tech_b:
+                        eligible = False
+                        break
+                    elif ph == 'capability' and not capability:
+                        eligible = False
+                        break
+                if eligible:
+                    eligible_templates.append(tmpl)
+            
+            # If no templates are eligible, use minimal templates that only need project name
+            if not eligible_templates:
+                template = minimal_templates[position % len(minimal_templates)]
+            else:
+                template = eligible_templates[position % len(eligible_templates)]
+            
+            # Fill template with available data (empty string for missing)
+            tech_a = tech_a or ""
+            tech_b = tech_b or ""
+            capability = capability or ""
+        
+        # Format the question - GUARANTEE non-empty result
+        try:
+            question_text = template.format(
+                project=target_project,
+                tech_a=tech_a if 'tech_a' in locals() else "",
+                tech_b=tech_b if 'tech_b' in locals() else "",
+                capability=capability if 'capability' in locals() else "",
+                category=category,
+                difficulty=difficulty
+            )
+        except (KeyError, ValueError) as e:
+            logger.warning(f"Template formatting failed for {target_project}: {e}, using fallback")
+            question_text = f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?"
+        
+        # SAFEGUARD: Never allow empty question_text
+        if not question_text or not question_text.strip():
+            question_text = f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?"
+        
+        # Expected concepts for evaluation
+        expected_concepts = []
+        if has_technologies:
+            expected_concepts.extend(technologies[:3])
+        if has_capabilities:
+            expected_concepts.extend(capabilities[:2])
+        if not expected_concepts:
+            expected_concepts = [category.lower()]
+        
+        return {
+            "question_text": question_text,
+            "evidence_ids": [target_project] + (technologies[:3] if has_technologies else []),
+            "expected_concepts": expected_concepts
+        }
+    
+    def _get_baseline_templates(self, category: str, difficulty: int) -> List[str]:
+        """Get baseline templates for a category and difficulty level."""
+        # Base templates by category
+        base_templates = {
+            "Architecture": [
+                "In {project}, you used {tech_a} for the architecture. Walk me through how {capability} is implemented and why you chose this design over alternatives?",
+                "How does {project} handle {capability} using {tech_a}? What trade-offs did you consider in the system design?",
+                "Describe the architectural patterns in {project} that enable {capability}. How does {tech_a} interact with {tech_b}?",
+            ],
+            "Implementation": [
+                "In {project}, how did you implement {capability} using {tech_a}? Walk me through the key implementation details and any challenges you faced?",
+                "How does {project} leverage {tech_a} for {capability}? What specific features of {tech_a} did you utilize?",
+                "Walk me through the implementation of {capability} in {project} using {tech_a}. How does it integrate with {tech_b}?",
+            ],
+            "Security": [
+                "How does {project} secure {capability}? What authentication and authorization mechanisms did you implement with {tech_a}?",
+                "Describe the security measures in {project} for {capability}. How does {tech_a} protect against common vulnerabilities?",
+                "In {project}, how did you implement authentication/authorization for {capability} using {tech_a}? What threats does this mitigate?",
+            ],
+            "Performance": [
+                "How does {project} optimize {capability} for performance? What bottlenecks did you identify and how did you resolve them using {tech_a}?",
+                "In {project}, how did you scale {capability} using {tech_a}? What metrics did you use to measure performance?",
+                "Describe the performance optimization strategies in {project} for {capability}. How does {tech_a} help with throughput/latency?",
+            ],
+            "Testing": [
+                "How did you test {capability} in {project}? What testing strategies and tools did you use with {tech_a}?",
+                "Describe the testing approach for {capability} in {project}. How did you ensure reliability using {tech_a}?",
+                "In {project}, how did you validate {capability}? What test frameworks and methodologies did you apply with {tech_a}?",
+            ],
+            "Trade-Offs": [
+                "In {project}, you chose {tech_a} for {capability}. What alternatives did you consider (e.g., {tech_b}), and what were the trade-offs?",
+                "Walk me through the decision to use {tech_a} over {tech_b} for {capability} in {project}. What factors drove this choice?",
+                "What were the key trade-offs in {project} when selecting {tech_a} for {capability}? How would the system differ with {tech_b}?",
+            ],
+            "Scaling": [
+                "How does {project} scale {capability} using {tech_a}? What happens when load increases 10x?",
+                "Describe the scaling strategy for {capability} in {project}. How does {tech_a} handle horizontal vs vertical scaling?",
+                "In {project}, how did you design {capability} to scale with {tech_a}? What are the scaling limits?",
+            ],
+            "Debugging": [
+                "Describe a challenging bug in {project} related to {capability}. How did you diagnose and fix it using {tech_a}?",
+                "In {project}, how did you debug a production issue with {capability}? What tools and approaches did you use with {tech_a}?",
+                "Walk me through a difficult debugging session in {project} for {capability}. How did {tech_a} help identify the root cause?",
+            ]
+        }
+        
+        # Select templates based on difficulty
+        if difficulty >= 4:
+            # Higher difficulty: more complex, trade-off focused
+            all_templates = []
+            for cat_templates in base_templates.values():
+                all_templates.extend(cat_templates)
+            # Prefer Trade-Offs and Architecture for higher difficulty
+            preferred = base_templates.get("Trade-Offs", []) + base_templates.get("Architecture", [])
+            return preferred + all_templates
+        else:
+            # Lower difficulty: implementation, testing focused
+            preferred = base_templates.get("Implementation", []) + base_templates.get("Testing", [])
+            all_templates = []
+            for cat_templates in base_templates.values():
+                all_templates.extend(cat_templates)
+            return preferred + all_templates
+    
+    def _extract_capabilities(self, description: str, technologies: List[str]) -> List[str]:
+        """Extract capabilities from project description."""
+        capabilities = []
+        desc_lower = description.lower()
+        
+        # Common capability patterns
+        capability_patterns = [
+            r'(?:implement|build|develop|create|design)\s+(?:a|an|the)?\s*([a-zA-Z\s]+?)(?:\s+using|\s+with|\s*[.,;])',
+            r'(?:system|feature|component|module|service)\s+(?:for|to)\s+([a-zA-Z\s]+?)(?:\s*[.,;])',
+            r'(?:authentication|authorization|auth|login|security|scaling|performance|caching|database|api|ui|frontend|backend)\s+(?:system|feature|module|service)?'
+        ]
+        
+        for pattern in capability_patterns:
+            matches = re.findall(pattern, desc_lower, re.IGNORECASE)
+            for match in matches:
+                cap = match.strip() if isinstance(match, str) else str(match).strip()
+                if len(cap) > 3 and cap not in capabilities:
+                    capabilities.append(cap)
+        
+        # Add technology-based capabilities
+        for tech in technologies:
+            tech_lower = tech.lower()
+            if tech_lower in ['jwt', 'oauth', 'spring security', 'security']:
+                capabilities.append("authentication and authorization")
+            elif tech_lower in ['redis', 'caching', 'cache']:
+                capabilities.append("caching and performance optimization")
+            elif tech_lower in ['postgresql', 'mysql', 'database', 'sql']:
+                capabilities.append("database design and optimization")
+            elif tech_lower in ['react', 'frontend', 'ui', 'user interface']:
+                capabilities.append("frontend architecture and user experience")
+            elif tech_lower in ['api', 'rest', 'graphql']:
+                capabilities.append("API design and implementation")
+            elif tech_lower in ['docker', 'kubernetes', 'k8s', 'container']:
+                capabilities.append("containerization and deployment")
+            elif tech_lower in ['kafka', 'rabbitmq', 'redis', 'memcached', 'grpc', 'rest', 'graphql']:
+                capabilities.append("messaging and communication")
+            elif tech_lower in ['kubernetes', 'k8s', 'docker', 'helm', 'terraform', 'ansible']:
+                capabilities.append("containerization and deployment")
+            elif tech_lower in ['ci/cd', 'jenkins', 'github actions', 'gitlab ci', 'prometheus', 'grafana', 'datadog', 'newrelic', 'sentry', 'elk', 'efk']:
+                capabilities.append("monitoring and observability")
+            elif tech_lower in ['c11', 'c17', 'c23', 'gcc', 'clang', 'gcc/clang', 'make', 'cmake', 'gil', 'gc', 'jvm', 'jit', 'aot', 'wasm', 'rust', 'go', 'golang', 'typescript', 'javascript', 'ts', 'js', 'node', 'nodejs', 'deno', 'sql', 'nosql', 'mongodb', 'mysql', 'sqlite', 'elasticsearch', 'kafka', 'rabbitmq', 'memcached', 'grpc', 'rest', 'graphql', 'kubernetes', 'k8s', 'docker', 'helm', 'terraform', 'ansible', 'ci/cd', 'jenkins', 'github actions', 'gitlab ci', 'prometheus', 'grafana', 'datadog', 'newrelic', 'sentry', 'elk', 'efk']:
+                capabilities.append(f"{tech} development")
+        
+        return capabilities
+    
+    def _get_fallback_baseline_question(self, category: str, difficulty: int, target_project: str) -> Dict[str, Any]:
+        """Fallback when project not found."""
+        return {
+            "question_text": f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?",
+            "evidence_ids": [target_project],
+            "expected_concepts": ["system design", "trade-offs", "architecture"]
+        }
 
     def start_interview(
         self,
@@ -808,8 +1200,9 @@ class InterviewSessionService:
         feedback_notes: Optional[str] = None
     ) -> InterviewSession:
         """
-        Ends an interview session, calculates final scorecard aggregation,
-        and transitions the status to COMPLETED (if all questions evaluated) or ENDED.
+        Ends an interview session, evaluates ALL pending answers in a single batch,
+        calculates final scorecard aggregation, and transitions the status to 
+        COMPLETED (if all questions evaluated) or ENDED.
         Idempotent: Repeated end calls return the already ended session safely.
         
         Also updates user skill levels based on the session results (if COMPLETED).
@@ -820,7 +1213,16 @@ class InterviewSessionService:
         if session.status in ["ENDED", "COMPLETED"]:
             return session
 
-        # Calculate scorecard on all answers submitted so far
+        # Evaluate ALL pending answers in a single batch job
+        # This replaces the old per-answer background evaluation
+        try:
+            from app.services.background_evaluation import evaluate_session_batch
+            eval_result = evaluate_session_batch(db, session_id)
+            logger.info(f"Batch evaluation for session {session_id}: {eval_result}")
+        except Exception as e:
+            logger.error(f"Error during batch evaluation for session {session_id}: {e}")
+
+        # Calculate final scorecard on all answers submitted so far
         try:
             scorecard_aggregator.calculate_session_scorecard(db, session_id)
             db.refresh(session)
@@ -873,7 +1275,10 @@ class InterviewSessionService:
         """
         session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
         if not session:
-            raise HTTPException(status_code=404, detail="Interview session not found.")
+            raise HTTPException(
+                status_code=404, 
+                detail="Interview session not found. The session may have been abandoned or deleted. Please create a new session using POST /api/v1/sessions/start with a resume_id."
+            )
         return session
 
     def associate_question(
@@ -995,22 +1400,6 @@ class InterviewSessionService:
         tested_proj_set: Set[str] = set()
 
         for q in questions:
-            # Track tested topics from question metadata
-            if q.target_entity:
-                clean_ent = q.target_entity.strip()
-                tested_tech_set.add(clean_ent)
-                tested_skills_set.add(clean_ent)
-            if q.target_project:
-                tested_proj_set.add(q.target_project.strip())
-            if q.target_relationship:
-                tested_rel_set.add(q.target_relationship.strip())
-            if q.targeted_claim:
-                tested_claim_set.add(q.targeted_claim.strip())
-            if q.expected_concepts:
-                for c in q.expected_concepts:
-                    if isinstance(c, str) and c.strip():
-                        tested_skills_set.add(c.strip())
-
             q_answers = answers_by_question.get(q.id, [])
             attempt_count = len(q_answers)
             status = "UNANSWERED"
@@ -1034,6 +1423,22 @@ class InterviewSessionService:
 
                 if latest_ans.status == "EVALUATED":
                     latest_evaluated_answers[q.id] = latest_ans
+
+                    # Track tested topics ONLY from EVALUATED answers
+                    if q.target_entity:
+                        clean_ent = q.target_entity.strip()
+                        tested_tech_set.add(clean_ent)
+                        tested_skills_set.add(clean_ent)
+                    if q.target_project:
+                        tested_proj_set.add(q.target_project.strip())
+                    if q.target_relationship:
+                        tested_rel_set.add(q.target_relationship.strip())
+                    if q.targeted_claim:
+                        tested_claim_set.add(q.targeted_claim.strip())
+                    if q.expected_concepts:
+                        for c in q.expected_concepts:
+                            if isinstance(c, str) and c.strip():
+                                tested_skills_set.add(c.strip())
 
                     # Accumulate knowledge gaps
                     missing = list(latest_ans.missing_concepts or [])
@@ -1061,6 +1466,18 @@ class InterviewSessionService:
                     ]
 
                     if score < 75.0 or (score < 85.0 and len(substantive_missing) >= 1):
+                        topic = q.target_entity or q.target_project or q.category
+                        knowledge_gaps.append(
+                            KnowledgeGapItem(
+                                question_id=q.id,
+                                category=q.category,
+                                topic=topic,
+                                missing_concepts=substantive_missing,
+                                weaknesses=weaknesses,
+                                severity=severity,
+                                score=score
+                            )
+                        )
                         topic = q.target_entity or q.target_project or q.category
                         knowledge_gaps.append(
                             KnowledgeGapItem(
@@ -1144,6 +1561,37 @@ class InterviewSessionService:
         # Include question plan from session_state
         question_plan = state_dict.get("question_plan", [])
 
+        # Compute current_question: lowest slot_position without an EVALUATED answer
+        current_question = None
+        for q in questions:
+            has_evaluated_answer = db.query(InterviewAnswer).filter(
+                InterviewAnswer.question_id == q.id,
+                InterviewAnswer.status == "EVALUATED"
+            ).first() is not None
+            
+            if not has_evaluated_answer:
+                current_question = AskedQuestionState(
+                    question_id=q.id,
+                    question_text=q.question_text,
+                    category=q.category,
+                    difficulty=q.difficulty,
+                    target_project=q.target_project,
+                    target_entity=q.target_entity,
+                    target_relationship=q.target_relationship,
+                    targeted_claim=q.targeted_claim,
+                    expected_concepts=list(q.expected_concepts or []),
+                    status=q.slot_status or "UNANSWERED",
+                    attempt_count=len(answers_by_question.get(q.id, [])),
+                    latest_score=None,
+                    latest_feedback_summary=None,
+                    is_follow_up=bool(q.parent_question_id),
+                    parent_question_id=q.parent_question_id,
+                    asked_at=q.created_at,
+                    project_identifier=self._get_project_identifier(q.target_project, db, session.resume_id) if q.target_project else None,
+                    slot_position=q.slot_position,
+                )
+                break
+
         return InterviewStateResponse(
             session_id=session.id,
             resume_id=session.resume_id,
@@ -1161,6 +1609,7 @@ class InterviewSessionService:
             knowledge_gaps=knowledge_gaps,
             knowledge_state=state_dict.get("knowledge_state"),
             session_metadata=state_dict.get("metadata", {}),
+            current_question=current_question,
         )
 
     def _get_project_identifier(self, project_name: str, db: Session, resume_id: UUID) -> Optional[str]:
@@ -1256,12 +1705,13 @@ class InterviewSessionService:
         )
     
     def _simple_next_question_selection(self, session_id: UUID, db: Session, request_override=None):
-        """Simple question selection without per-question adaptation."""
-        from app.services.question_bank_service import question_bank_service
-        from app.schemas.question_bank import QuestionBankSelectionRequest
-        from app.schemas.adaptive_selection import AdaptiveNextQuestionResponse, NextQuestionSelectionResult, AdaptiveStrategyType
-        from app.models.interview import InterviewSession, InterviewQuestion
-        from uuid import UUID as UUIDType, uuid4
+        """Simple question selection without per-question adaptation.
+        Returns the next unanswered question from the session.
+        Idempotent: fetching the current question does not advance state.
+        Creates the next question on demand if it doesn't exist.
+        """
+        from app.schemas.adaptive_selection import AdaptiveNextQuestionResponse
+        from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
         from datetime import datetime, timezone
         
         session = self.get_session(session_id, db)
@@ -1276,11 +1726,28 @@ class InterviewSessionService:
                 message="No question plan available"
             )
         
-        # Find the next unanswered question in the plan
-        questions = self.get_session_questions(session_id, db)
-        answered_count = len(questions)
+        # Get all questions for this session, ordered by slot_position
+        all_questions = (
+            db.query(InterviewQuestion)
+            .filter(InterviewQuestion.session_id == session_id)
+            .order_by(InterviewQuestion.slot_position.asc())
+            .all()
+        )
         
-        if answered_count >= len(plan):
+        # Find the first question without an EVALUATED answer
+        current_question = None
+        for q in all_questions:
+            has_evaluated_answer = db.query(InterviewAnswer).filter(
+                InterviewAnswer.question_id == q.id,
+                InterviewAnswer.status == "EVALUATED"
+            ).first() is not None
+            
+            if not has_evaluated_answer:
+                current_question = q
+                break
+        
+        if current_question is None:
+            # All questions answered
             return AdaptiveNextQuestionResponse(
                 session_id=session_id,
                 resume_id=session.resume_id,
@@ -1288,100 +1755,32 @@ class InterviewSessionService:
                 message="All questions answered"
             )
         
-        next_plan_item = plan[answered_count]
+        # Set served_at on first fetch (idempotent)
+        if current_question.served_at is None:
+            current_question.served_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(current_question)
         
-        if next_plan_item["question_type"] == "skills":
-            # Select from question bank with fallback logic
-            target_skill = next_plan_item.get("target_entity")
-            target_difficulty = next_plan_item.get("difficulty", 3)
-            
-            # Get already selected question bank question IDs to avoid duplicates
-            selected_questions = [q for q in questions if q.source == "bank" and q.source_question_id]
-            
-            # Use the fallback selection method
-            q = self._select_question_for_skill_slot(
-                db=db,
-                target_skill=target_skill,
-                target_difficulty=target_difficulty,
-                selected_questions=selected_questions,
-                candidate_id=session.user_id
-            )
-            
-            if q:
-                # Create InterviewQuestion from question bank question
-                interview_q = InterviewQuestion(
-                    id=uuid4(),
-                    session_id=session_id,
-                    resume_id=session.resume_id,
-                    question_text=q.question,
-                    difficulty=q.difficulty_level,
-                    category=q.topic,
-                    question_type="skills",
-                    target_entity=q.skill,
-                    source="bank",
-                    source_question_id=q.id,
-                    slot_status="READY",
-                    slot_position=answered_count + 1,
-                    evidence_ids=q.expected_concepts or [],
-                    expected_concepts=q.expected_concepts or [],
-                    rationale="Selected from question bank",
-                    created_at=datetime.now(timezone.utc)
-                )
-                db.add(interview_q)
-                db.commit()
-                db.refresh(interview_q)
-                
-                selection = NextQuestionSelectionResult(
-                    strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
-                    target_topic=q.skill,
-                    target_entity=q.skill,
-                    target_project=None,
-                    target_claim_id=None,
-                    target_relationship=None,
-                    category=q.topic,
-                    difficulty=q.difficulty_level,
-                    rationale=f"Selected from question bank for skill {q.skill}",
-                    is_follow_up=False,
-                    parent_question_id=None,
-                    consecutive_followup_count=0,
-                )
-                
-                return AdaptiveNextQuestionResponse(
-                    session_id=session_id,
-                    resume_id=session.resume_id,
-                    status="GENERATED",
-                    selection=selection,
-                    question_id=interview_q.id,
-                    question_text=interview_q.question_text,
-                    category=interview_q.category,
-                    difficulty=interview_q.difficulty,
-                    target_project=interview_q.target_project,
-                    target_entity=interview_q.target_entity,
-                    evidence_ids=interview_q.evidence_ids or [],
-                    expected_concepts=interview_q.expected_concepts or [],
-                    evidence_text=None,
-                    grounding_score=None,
-                    assessed_difficulty=interview_q.difficulty,
-                    difficulty_rationale=interview_q.rationale,
-                    rubric_version="v2.0-canonical-5level",
-                    grounding_status="PASSED",
-                )
-            
-            # If no question found even with fallbacks, return error (should not happen with fallbacks)
-            logger.error(f"Failed to find any question for skill={target_skill}, difficulty={target_difficulty}")
-            return AdaptiveNextQuestionResponse(
-                session_id=session_id,
-                resume_id=session.resume_id,
-                status="ERROR",
-                message=f"No questions available for {target_skill} at difficulty {target_difficulty}"
-            )
-        
-        # For project questions
+        # Build response from the question
         return AdaptiveNextQuestionResponse(
             session_id=session_id,
             resume_id=session.resume_id,
-            status="PENDING_GENERATION",
-            message="Project question will be generated in background"
+            status="GENERATED",
+            selection=None,
+            question_id=current_question.id,
+            question_text=current_question.question_text,
+            category=current_question.category,
+            difficulty=current_question.difficulty,
+            target_project=current_question.target_project,
+            target_entity=current_question.target_entity,
+            evidence_ids=current_question.evidence_ids or [],
+            expected_concepts=current_question.expected_concepts or [],
+            evidence_text=None,
+            grounding_score=None,
+            assessed_difficulty=current_question.difficulty,
+            difficulty_rationale=current_question.rationale,
+            rubric_version="v2.0-canonical-5level",
+            grounding_status="PASSED",
         )
 
     def preview_next_question_selection(
@@ -1407,7 +1806,7 @@ class InterviewSessionService:
     
     def _simple_next_question_preview(self, session_id: UUID, db: Session, request_override=None):
         """Simple question preview without per-question adaptation."""
-        from app.services.question_bank_service import question_bank_service
+        from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
         from app.models.interview import InterviewSession
         from app.schemas.adaptive_selection import NextQuestionSelectionResult, AdaptiveStrategyType

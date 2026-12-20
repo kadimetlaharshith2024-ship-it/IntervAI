@@ -111,9 +111,9 @@ def submit_and_evaluate_answer(
 ):
     """
     Submits a candidate answer for an interview question.
-    Runs fast routing evaluation synchronously (~2-3s) for adaptive next-question selection.
-    Submits full rubric evaluation to background pool (non-blocking).
-    Returns immediate response with fast routing result.
+    Stores the answer immediately and returns without LLM evaluation.
+    All scoring is deferred to a single batch job that runs when the interview 
+    is completed (after Q6 or when POST /sessions/{id}/end is called).
     """
     if request.session_id:
         verify_session_access(session_id=request.session_id, db=db, current_user=current_user)
@@ -127,89 +127,28 @@ def submit_and_evaluate_answer(
 
     session_id = request.session_id or question.session_id
     
-    # 1. Create answer record with PENDING status
+    # 1. Create answer record with PENDING status (no evaluation yet)
     from app.models.interview import InterviewAnswer
     answer = InterviewAnswer(
         question_id=request.question_id,
         session_id=session_id,
         candidate_answer=request.candidate_answer,
-        status="EVALUATION_IN_PROGRESS",
+        status="PENDING",  # Not evaluated yet
         attempt_number=1,  # TODO: calculate from history
     )
     db.add(answer)
     db.commit()
     db.refresh(answer)
     
-    # 2. Run fast routing evaluation synchronously for adaptive next-question selection
-    t_routing_start = time.perf_counter()
-    routing_result = None
-    try:
-        routing_evaluator = create_fast_routing_evaluator(force_mock=False)
-        routing_result = routing_evaluator.evaluate(
-            question={
-                "question": question.question_text,
-                "expected_concepts": question.expected_concepts or [],
-                "key_points": question.expected_concepts or [],
-                "evaluation_rubric": {},
-                "difficulty": question.difficulty,
-                "category": question.category,
-            },
-            answer=request.candidate_answer or ""
-        )
-        
-        # Store routing result in session_state
-        if session_id:
-            sess = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
-            if sess:
-                sess_state = dict(sess.session_state or {})
-                sess_state["last_routing_result"] = {
-                    "score": routing_result.score,
-                    "key_points_covered": routing_result.key_points_covered,
-                    "key_points_missed": routing_result.key_points_missed,
-                    "action": routing_result.action.value,
-                    "confidence": routing_result.confidence,
-                    "reasoning": routing_result.reasoning,
-                    "latency_ms": routing_result.latency_ms,
-                    "fallback_used": routing_result.fallback_used,
-                    "evaluated_at": datetime.now(timezone.utc).isoformat(),
-                }
-                sess.session_state = sess_state
-                from sqlalchemy.orm.attributes import flag_modified
-                flag_modified(sess, "session_state")
-                db.commit()
-    except Exception as e:
-        logger.warning(f"Fast routing evaluation failed: {e}")
+    # Mark question as ANSWERED
+    question.slot_status = "ANSWERED"
+    db.commit()
     
-    t_routing_ms = round((time.perf_counter() - t_routing_start) * 1000, 2)
+    # 2. Return immediately - NO LLM evaluation
+    # All scoring is deferred to the batch job that runs at interview completion
+    logger.info(f"Answer submitted: session={session_id} q={request.question_id} answer={answer.id}")
     
-    # 3. Submit full evaluation to background pool
-    def db_factory():
-        from app.core.database import SessionLocal
-        return SessionLocal()
-    
-    try:
-        submit_background_evaluation(
-            db_factory=db_factory,
-            answer_id=answer.id,
-            session_id=session_id,
-            question_id=request.question_id,
-            candidate_answer=request.candidate_answer
-        )
-    except Exception as e:
-        logger.error(f"Failed to submit background evaluation: {e}")
-        answer.status = "FAILED"
-        answer.error_message = f"Failed to queue evaluation: {e}"
-        db.commit()
-    
-    # 4. Return immediate response with fast routing result
-    t_total_ms = round((time.perf_counter() - t_routing_start) * 1000, 2)
-    logger.info(
-        f"[TIMING] submit_and_evaluate_answer: q_id={request.question_id} "
-        f"session={session_id} routing_ms={t_routing_ms} total_ms={t_total_ms} "
-        f"routing_action={routing_result.action.value if routing_result else 'N/A'}"
-    )
-    
-    # Return response with routing info
+    # 3. Return immediate response - NO LLM evaluation
     return format_evaluation_response(answer)
 
 

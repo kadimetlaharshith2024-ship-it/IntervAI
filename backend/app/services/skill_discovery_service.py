@@ -279,7 +279,7 @@ class SkillDiscoveryService:
         skills = self.discover_skills_from_resume(resume_text)
         
         # Get question bank coverage for each skill
-        from app.services.question_bank_service import question_bank_service
+        from app.services.question_bank_service import get_question_bank_service
         from app.core.database import SessionLocal
         
         db = SessionLocal()

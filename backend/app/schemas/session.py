@@ -38,6 +38,8 @@ class SessionQuestionPlanItem(BaseModel):
     target_entity: Optional[str] = Field(None, description="Target technology/entity")
     category: str = Field(..., description="Question category")
     difficulty: int = Field(default=3, ge=1, le=5)
+    source: Optional[str] = Field(None, description="Question source: 'bank', 'baseline', 'llm'")
+    source_question_id: Optional[UUID] = Field(None, description="ID of the source question in the question bank")
 
 
 class SessionResponse(BaseModel):
@@ -119,6 +121,8 @@ class AskedQuestionState(BaseModel):
     asked_at: Optional[datetime] = None
     # Project identifier for project-based questions (P1, P2, P3, etc.)
     project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
+    # Position in the 6-question interview sequence (1-6)
+    slot_position: Optional[int] = Field(default=None, ge=1, le=6, description="Position in the 6-question interview sequence (1-6)")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -160,5 +164,7 @@ class InterviewStateResponse(BaseModel):
     knowledge_gaps: List[KnowledgeGapItem] = Field(default_factory=list)
     knowledge_state: Optional[Dict[str, Any]] = None
     session_metadata: Dict[str, Any] = Field(default_factory=dict)
+    # Current question to display (computed server-side as lowest slot_position without EVALUATED answer)
+    current_question: Optional[AskedQuestionState] = None
 
     model_config = ConfigDict(from_attributes=True)

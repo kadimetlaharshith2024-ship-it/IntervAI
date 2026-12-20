@@ -483,48 +483,27 @@ export default function InterviewSession() {
         return;
       }
 
-      const askedQuestions = state.asked_questions || [];
-      if (askedQuestions.length === 0) {
+      // Use server-computed current_question (lowest slot_position without EVALUATED answer)
+      const currentQ = state.current_question;
+      
+      if (!currentQ) {
+        // No current question - fetch the first one
         fetchNextQuestion();
       } else {
-        const lastQ = askedQuestions[askedQuestions.length - 1];
-        if (lastQ.status === 'UNANSWERED' || lastQ.status === 'PENDING') {
-          setActiveQuestion({
-            question_id: lastQ.question_id,
-            id: lastQ.question_id,
-            question_text: lastQ.question_text,
-            category: lastQ.category,
-            difficulty: lastQ.difficulty,
-            target_project: lastQ.target_project,
-            target_entity: lastQ.target_entity,
-            is_follow_up: lastQ.is_follow_up,
-          });
-          const savedDraft = sessionStorage.getItem(getDraftKey(lastQ.question_id));
-          setCandidateAnswer(savedDraft || '');
-          setEvaluationResult(null);
-        } else if (lastQ.status === 'EVALUATED') {
-          setActiveQuestion({
-            question_id: lastQ.question_id,
-            id: lastQ.question_id,
-            question_text: lastQ.question_text,
-            category: lastQ.category,
-            difficulty: lastQ.difficulty,
-            assessed_difficulty: lastQ.assessed_difficulty || lastQ.difficulty,
-            difficulty_rationale: lastQ.difficulty_rationale,
-            target_project: lastQ.target_project,
-            target_entity: lastQ.target_entity,
-            evidence_ids: lastQ.evidence_ids || [],
-            evidence_text: lastQ.evidence_text,
-            grounding_status: lastQ.grounding_status || 'VERIFIED',
-            is_follow_up: lastQ.is_follow_up,
-          });
-          setEvaluationResult({
-            overall_score: lastQ.latest_score,
-            feedback: {
-              summary: lastQ.latest_feedback_summary || 'Evaluation completed.',
-            },
-          });
-        }
+        // Server has computed the current question - use it
+        setActiveQuestion({
+          question_id: currentQ.question_id,
+          id: currentQ.question_id,
+          question_text: currentQ.question_text,
+          category: currentQ.category,
+          difficulty: currentQ.difficulty,
+          target_project: currentQ.target_project,
+          target_entity: currentQ.target_entity,
+          is_follow_up: currentQ.is_follow_up,
+        });
+        const savedDraft = sessionStorage.getItem(getDraftKey(currentQ.question_id));
+        setCandidateAnswer(savedDraft || '');
+        setEvaluationResult(null);
       }
     } catch (err) {
       setSessionError(err.message || 'Failed to connect to active interview session.');
@@ -586,6 +565,28 @@ export default function InterviewSession() {
 
       const updatedState = await getInterviewState(sessionId);
       setSessionState(updatedState);
+      
+      // Set the next question from the updated state
+      const nextQ = updatedState.current_question;
+      if (nextQ) {
+        setActiveQuestion({
+          question_id: nextQ.question_id,
+          id: nextQ.question_id,
+          question_text: nextQ.question_text,
+          category: nextQ.category,
+          difficulty: nextQ.difficulty,
+          target_project: nextQ.target_project,
+          target_entity: nextQ.target_entity,
+          is_follow_up: nextQ.is_follow_up,
+        });
+        const savedDraft = sessionStorage.getItem(getDraftKey(nextQ.question_id));
+        setCandidateAnswer(savedDraft || '');
+      } else {
+        // Interview completed
+        setActiveQuestion(null);
+        setCandidateAnswer('');
+      }
+      setEvaluationResult(null);
     } catch (err) {
       setEvaluationError(err.message || 'Answer evaluation failed. Please check your network and retry.');
     } finally {
@@ -669,7 +670,9 @@ export default function InterviewSession() {
 
   const askedList = sessionState?.asked_questions || [];
   const completedCount = sessionState?.progress?.completed_questions || 0;
-  const currentQuestionNumber = askedList.length > 0 ? askedList.length : 1;
+  const currentQuestionNumber = sessionState?.current_question?.slot_position 
+    ? sessionState.current_question.slot_position 
+    : (askedList.length > 0 ? askedList.length : 1);
   const currentDifficulty = activeQuestion?.difficulty || sessionState?.current_difficulty || 3;
   const difficultyInfo = CANONICAL_DIFFICULTIES[currentDifficulty] || CANONICAL_DIFFICULTIES[3];
 
