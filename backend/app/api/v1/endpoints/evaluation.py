@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,12 @@ from app.services.background_evaluation import (
     wait_for_session_evaluations,
 )
 from app.services.fast_routing_evaluator import create_fast_routing_evaluator
+from app.services.session_service import (
+    compute_current_question_and_counts,
+    group_answers_by_question,
+    load_project_identifier_map,
+    query_session_questions_ordered,
+)
 
 router = APIRouter()
 
@@ -126,30 +133,77 @@ def submit_and_evaluate_answer(
         verify_session_access(session_id=question.session_id, db=db, current_user=current_user)
 
     session_id = request.session_id or question.session_id
-    
-    # 1. Create answer record with PENDING status (no evaluation yet)
-    from app.models.interview import InterviewAnswer
-    answer = InterviewAnswer(
-        question_id=request.question_id,
-        session_id=session_id,
-        candidate_answer=request.candidate_answer,
-        status="PENDING",  # Not evaluated yet
-        attempt_number=1,  # TODO: calculate from history
-    )
-    db.add(answer)
-    db.commit()
-    db.refresh(answer)
-    
-    # Mark question as ANSWERED
-    question.slot_status = "ANSWERED"
-    db.commit()
-    
-    # 2. Return immediately - NO LLM evaluation
-    # All scoring is deferred to the batch job that runs at interview completion
-    logger.info(f"Answer submitted: session={session_id} q={request.question_id} answer={answer.id}")
-    
-    # 3. Return immediate response - NO LLM evaluation
-    return format_evaluation_response(answer)
+
+    # Idempotent per (session, question): returning the existing answer prevents double-advance
+    existing_answer = None
+    if session_id is not None:
+        existing_answer = (
+            db.query(InterviewAnswer)
+            .filter(
+                InterviewAnswer.session_id == session_id,
+                InterviewAnswer.question_id == request.question_id,
+            )
+            .order_by(InterviewAnswer.created_at.asc(), InterviewAnswer.id.asc())
+            .first()
+        )
+
+    if existing_answer is not None:
+        answer = existing_answer
+        logger.info(
+            f"Duplicate submit ignored (idempotent): session={session_id} q={request.question_id} answer={answer.id}"
+        )
+    else:
+        answer = InterviewAnswer(
+            question_id=request.question_id,
+            session_id=session_id,
+            candidate_answer=request.candidate_answer,
+            status="PENDING",
+            attempt_number=1,
+        )
+        db.add(answer)
+        question.slot_status = "ANSWERED"
+        try:
+            db.commit()
+            db.refresh(answer)
+        except IntegrityError:
+            db.rollback()
+            existing_answer = (
+                db.query(InterviewAnswer)
+                .filter(
+                    InterviewAnswer.session_id == session_id,
+                    InterviewAnswer.question_id == request.question_id,
+                )
+                .first()
+            )
+            if existing_answer is None:
+                raise
+            answer = existing_answer
+        logger.info(f"Answer submitted: session={session_id} q={request.question_id} answer={answer.id}")
+
+    response = format_evaluation_response(answer)
+
+    if session_id is not None:
+        session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+        if session is not None:
+            questions = query_session_questions_ordered(db, session_id)
+            answers = (
+                db.query(InterviewAnswer)
+                .filter(InterviewAnswer.session_id == session_id)
+                .all()
+            )
+            answers_by_question = group_answers_by_question(answers)
+            project_id_map = load_project_identifier_map(db, session.resume_id)
+            next_question, answered_q, _, _ = compute_current_question_and_counts(
+                session=session,
+                questions=questions,
+                answers_by_question=answers_by_question,
+                project_id_map=project_id_map,
+            )
+            response.next_question = next_question
+            response.answered_questions = answered_q
+            response.interview_complete = len(questions) > 0 and answered_q >= len(questions)
+
+    return response
 
 
 def _format_routing_response(

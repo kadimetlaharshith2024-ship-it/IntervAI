@@ -49,6 +49,7 @@ class SessionResponse(BaseModel):
     current_difficulty: int = Field(default=3, ge=1, le=5, description="Current difficulty level")
     overall_score: Optional[float] = None
     completed_questions: int = 0
+    answered_questions: int = 0
     total_questions: int = 6
     category_scores: Dict[str, float] = Field(default_factory=dict)
     started_at: Optional[datetime] = None
@@ -56,6 +57,7 @@ class SessionResponse(BaseModel):
     session_state: Optional[Dict[str, Any]] = Field(default_factory=dict)
     # Pre-planned 6-question structure
     question_plan: Optional[List[SessionQuestionPlanItem]] = Field(default=None, description="Fixed 6-question plan: Q1-3 skills, Q4-6 projects")
+    current_question: Optional["AskedQuestionState"] = Field(default=None, description="Current question to display (lowest slot_position without a submitted answer)")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -123,6 +125,9 @@ class AskedQuestionState(BaseModel):
     project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
     # Position in the 6-question interview sequence (1-6)
     slot_position: Optional[int] = Field(default=None, ge=1, le=6, description="Position in the 6-question interview sequence (1-6)")
+    slot_type: Optional[str] = Field(default=None, description="'skill' or 'project'")
+    source: Optional[str] = Field(default=None, description="'bank', 'baseline', or 'llm'")
+    topic: Optional[str] = Field(default=None, description="Skill topic for skill questions")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -139,6 +144,9 @@ class KnowledgeGapItem(BaseModel):
 
 class InterviewProgressState(BaseModel):
     completed_questions: int = 0
+    answered_questions: int = 0
+    skills_answered: int = 0
+    projects_answered: int = 0
     total_questions: int = 0
     progress_percentage: float = 0.0
     overall_score: Optional[float] = None
@@ -164,7 +172,7 @@ class InterviewStateResponse(BaseModel):
     knowledge_gaps: List[KnowledgeGapItem] = Field(default_factory=list)
     knowledge_state: Optional[Dict[str, Any]] = None
     session_metadata: Dict[str, Any] = Field(default_factory=dict)
-    # Current question to display (computed server-side as lowest slot_position without EVALUATED answer)
+    # Current question to display (computed server-side as lowest slot_position without a submitted answer)
     current_question: Optional[AskedQuestionState] = None
 
     model_config = ConfigDict(from_attributes=True)

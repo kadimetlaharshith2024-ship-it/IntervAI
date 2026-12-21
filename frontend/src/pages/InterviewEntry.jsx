@@ -105,7 +105,7 @@ export default function InterviewEntry() {
                 </Badge>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {activeSession.completed_questions || 0} questions evaluated.
+                {activeSession.answered_questions || 0} of {activeSession.total_questions || 6} questions answered.
               </p>
             </div>
           </div>

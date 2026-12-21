@@ -63,7 +63,7 @@ def list_user_sessions(
         .order_by(InterviewSession.started_at.desc())
         .all()
     )
-    return [session_service.get_session(s.id, db) for s in sessions]
+    return [session_service.build_session_response(s, db) for s in sessions]
 
 
 @router.post("", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
@@ -85,7 +85,7 @@ def create_session(
         session_metadata=request.session_metadata,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/start", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -111,7 +111,7 @@ def start_interview(
         session_metadata=request.session_metadata,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/start", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -129,7 +129,7 @@ def start_interview_by_id(
         session_id=session_id,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/end", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -153,7 +153,7 @@ def end_interview(
         reason=reason,
         feedback_notes=notes
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.get("/{session_id}/state", response_model=InterviewStateResponse)
@@ -190,7 +190,7 @@ def update_session_difficulty(
         new_difficulty=request.difficulty,
         db=db
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.get("/{session_id}", response_model=SessionResponse)
@@ -203,7 +203,8 @@ def get_session(
     Retrieves interview session metadata and progress status.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    return session_service.get_session(session_id=session_id, db=db)
+    session = session_service.get_session(session_id=session_id, db=db)
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/questions", response_model=SessionQuestionAssociateResponse)

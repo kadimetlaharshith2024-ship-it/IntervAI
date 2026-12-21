@@ -1,341 +1,183 @@
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import InterviewSession from '../InterviewSession';
+
+const mockNavigate = vi.fn();
 
 vi.mock('react-router-dom', () => ({
   useParams: () => ({ sessionId: 'test-session-123' }),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mockNavigate,
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }));
 
 vi.mock('../../api/interview', () => ({
   getInterviewState: vi.fn(),
-  getNextQuestion: vi.fn(),
   submitAnswer: vi.fn(),
   endInterview: vi.fn(),
-  getGenerationJobStatus: vi.fn(),
 }));
 
-import { getInterviewState, getNextQuestion, getGenerationJobStatus } from '../../api/interview';
+import { getInterviewState, submitAnswer, endInterview } from '../../api/interview';
 
-describe('InterviewSession - Phase 1.4 & Phase 1.6 Resilient UX, Single-Flight Jobs & Auto-retry', () => {
+function makeSlot(slotPosition, overrides = {}) {
+  const isSkill = slotPosition <= 3;
+  return {
+    question_id: `q-slot-${slotPosition}`,
+    question_text: isSkill
+      ? `Skill question ${slotPosition}: Explain core concepts.`
+      : `Project question ${slotPosition}: Walk through your architecture.`,
+    category: isSkill ? 'Fundamentals' : 'Architecture',
+    difficulty: isSkill ? Math.min(slotPosition, 3) : 2,
+    slot_position: slotPosition,
+    slot_type: isSkill ? 'skill' : 'project',
+    source: isSkill ? 'bank' : 'baseline',
+    topic: isSkill ? `Topic ${slotPosition}` : null,
+    target_project: isSkill ? null : `Project ${slotPosition - 3}`,
+    project_identifier: isSkill ? null : `P${slotPosition - 3}`,
+    status: 'UNANSWERED',
+    ...overrides,
+  };
+}
+
+function makeState(answeredCount) {
+  const nextSlot = answeredCount < 6 ? makeSlot(answeredCount + 1) : null;
+  const skillsAnswered = Math.min(answeredCount, 3);
+  const projectsAnswered = Math.max(answeredCount - 3, 0);
+  return {
+    session_id: 'test-session-123',
+    status: 'IN_PROGRESS',
+    current_difficulty: 2,
+    current_question: nextSlot,
+    progress: {
+      completed_questions: 0,
+      answered_questions: answeredCount,
+      skills_answered: skillsAnswered,
+      projects_answered: projectsAnswered,
+      total_questions: 6,
+      progress_percentage: Math.round((answeredCount / 6) * 1000) / 10,
+      status: 'IN_PROGRESS',
+    },
+    asked_questions: [1, 2, 3, 4, 5, 6].map((n) => makeSlot(n, {
+      status: n <= answeredCount ? 'PENDING' : 'UNANSWERED',
+    })),
+  };
+}
+
+describe('InterviewSession - Phase 1 server-driven contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     sessionStorage.clear();
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('renders neutral "Preparing your next question..." loading state without red timeout banner', async () => {
-    getInterviewState.mockResolvedValueOnce({
-      status: 'IN_PROGRESS',
-      asked_questions: [],
-      current_difficulty: 3,
-      knowledge_gaps: [],
-      progress: { completed_questions: 0 },
-    });
-
-    // Make getNextQuestion hang in progress
-    getNextQuestion.mockImplementationOnce(() => new Promise(() => {}));
+  it('starts on Question 1 of 6 with empty progress bars and skill chips only', async () => {
+    getInterviewState.mockResolvedValueOnce(makeState(0));
 
     render(<InterviewSession />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Preparing your next question.../i)).toBeInTheDocument();
+      expect(screen.getByText('Question 1 of 6')).toBeInTheDocument();
     });
 
-    // Should not render "Backend Generation Timeout" banner
-    expect(screen.queryByText(/Backend Generation Timeout/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Skill question 1: Explain core concepts.')).toBeInTheDocument();
+    expect(screen.getByText('Topic: Topic 1')).toBeInTheDocument();
+    expect(screen.getByText('0 / 6 Answered')).toBeInTheDocument();
+    expect(screen.getAllByText('0 / 3').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/Resume-Grounded/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/preparing/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/adaptive/i)).not.toBeInTheDocument();
   });
 
-  it('automatically retries with backoff on recoverable PREPARING response and shows manual retry when exhausted', async () => {
-    getInterviewState.mockResolvedValue({
-      status: 'IN_PROGRESS',
-      asked_questions: [],
-      current_difficulty: 3,
-      knowledge_gaps: [],
-      progress: { completed_questions: 0 },
-    });
-
-    // 4 successive PREPARING responses without job_id (attempt 0, 1, 2, 3)
-    getNextQuestion
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing', message: 'Still preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing', message: 'Still preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing', message: 'Still preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing', message: 'Still preparing' });
+  it('walks Question 1 through Question 6 showing Answer recorded and Finish Interview only at the end', async () => {
+    getInterviewState.mockResolvedValueOnce(makeState(0));
+    endInterview.mockResolvedValueOnce({ id: 'test-session-123', status: 'COMPLETED' });
 
     render(<InterviewSession />);
 
-    // Initial call (attempt 0) triggers retry in 1s
-    await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(1);
-    });
-
-    // Advance 1s -> attempt 1
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-
-    await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(2);
-    });
-
-    // Advance 2s -> attempt 2
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
-
-    await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(3);
-    });
-
-    // Advance 4s -> attempt 3
-    await act(async () => {
-      vi.advanceTimersByTime(4000);
-    });
-
-    await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(4);
-    });
-
-    // After 3 retries (4 total calls) exhausted: manual retry button must be visible
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
-    });
-
-    // Still should NOT show red "Backend Generation Timeout"
-    expect(screen.queryByText(/Backend Generation Timeout/i)).not.toBeInTheDocument();
-  });
-
-  it('recovers successfully after retrying and displays the generated question', async () => {
-    getInterviewState.mockResolvedValue({
-      status: 'IN_PROGRESS',
-      asked_questions: [],
-      current_difficulty: 3,
-      knowledge_gaps: [],
-      progress: { completed_questions: 0 },
-    });
-
-    getNextQuestion
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing' })
-      .mockResolvedValueOnce({
-        status: 'GENERATED',
-        question_id: 'q-recovered-1',
-        question_text: 'How do you structure microservices in FastAPI?',
-        category: 'Architecture',
-        difficulty: 3,
+    for (let slot = 1; slot <= 6; slot += 1) {
+      await waitFor(() => {
+        expect(screen.getByText(`Question ${slot} of 6`)).toBeInTheDocument();
       });
 
+      if (slot >= 4) {
+        expect(screen.getByText('Resume-Grounded')).toBeInTheDocument();
+        expect(screen.getByText(`Project: P${slot - 3} — Project ${slot - 3}`)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText('Resume-Grounded')).not.toBeInTheDocument();
+      }
+
+      const nextState = makeState(slot);
+      submitAnswer.mockResolvedValueOnce({
+        answer_id: `ans-${slot}`,
+        question_id: `q-slot-${slot}`,
+        status: 'PENDING',
+        next_question: nextState.current_question,
+        answered_questions: slot,
+        interview_complete: slot === 6,
+      });
+      getInterviewState.mockResolvedValueOnce(nextState);
+
+      fireEvent.change(screen.getByLabelText(/Your Technical Response/i), {
+        target: { value: `Detailed technical answer for slot ${slot}` },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^Submit Answer$/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Answer recorded')).toBeInTheDocument();
+      });
+
+      expect(submitAnswer).toHaveBeenLastCalledWith({
+        question_id: `q-slot-${slot}`,
+        session_id: 'test-session-123',
+        candidate_answer: `Detailed technical answer for slot ${slot}`,
+      });
+
+      if (slot < 6) {
+        expect(screen.queryByRole('button', { name: /Finish Interview/i })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /Next Question/i }));
+      } else {
+        expect(screen.getByRole('button', { name: /Finish Interview/i })).toBeInTheDocument();
+      }
+    }
+  });
+
+  it('clears stale drafts and offers Start a new interview on 404 without Retry loop', async () => {
+    sessionStorage.setItem('intervai_draft_test-session-123_q-slot-1', 'stale draft');
+    const notFoundError = new Error('Not found');
+    notFoundError.status = 404;
+    getInterviewState.mockRejectedValueOnce(notFoundError);
+
     render(<InterviewSession />);
 
     await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Interview Session Not Found')).toBeInTheDocument();
     });
 
-    // Advance 1s
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
+    expect(sessionStorage.getItem('intervai_draft_test-session-123_q-slot-1')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Retry/i })).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByText('How do you structure microservices in FastAPI?')).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole('button', { name: /Start a new interview/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/interview');
   });
 
-  it('Phase 1.6: hides previous question and evaluation cards during PREPARING and shows elapsed seconds', async () => {
-    // Session state has 1 evaluated question
-    getInterviewState.mockResolvedValue({
-      status: 'IN_PROGRESS',
-      asked_questions: [
-        {
-          question_id: 'q-prev-1',
-          question_text: 'Explain ASGI event loop mechanics in Python.',
-          category: 'Architecture',
-          difficulty: 3,
-          status: 'EVALUATED',
-          latest_score: 88,
-          latest_feedback_summary: 'Comprehensive explanation of asyncio coroutines.',
-        },
-      ],
-      current_difficulty: 3,
-      knowledge_gaps: [],
-      progress: { completed_questions: 1 },
+  it('guards against StrictMode double-mount by passing an AbortSignal and aborting the stale request', async () => {
+    const signals = [];
+    getInterviewState.mockImplementation((id, options) => {
+      signals.push(options?.signal);
+      return Promise.resolve(makeState(0));
     });
 
-    // Next question hangs in PREPARING
-    let resolveNextQuestion;
-    getNextQuestion.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveNextQuestion = resolve;
-        })
+    render(
+      <React.StrictMode>
+        <InterviewSession />
+      </React.StrictMode>
     );
 
-    render(<InterviewSession />);
-
-    // Initially evaluated question is visible
     await waitFor(() => {
-      expect(screen.getByText('Explain ASGI event loop mechanics in Python.')).toBeInTheDocument();
-      expect(screen.getByText('Comprehensive explanation of asyncio coroutines.')).toBeInTheDocument();
+      expect(screen.getByText('Question 1 of 6')).toBeInTheDocument();
     });
 
-    // Click "Next Adaptive Question"
-    const nextBtn = screen.getByRole('button', { name: /Next Adaptive Question/i });
-    await act(async () => {
-      nextBtn.click();
-    });
-
-    // While waiting for next question (isGeneratingQuestion = true / PREPARING):
-    // 1. Previous question card must be HIDDEN
-    expect(screen.queryByText('Explain ASGI event loop mechanics in Python.')).not.toBeInTheDocument();
-    // 2. Evaluation card must be HIDDEN
-    expect(screen.queryByText('Comprehensive explanation of asyncio coroutines.')).not.toBeInTheDocument();
-    // 3. Elapsed seconds are displayed
-    expect(screen.getByTestId('elapsed-seconds')).toBeInTheDocument();
-
-    // Now resolve next-question with PREPARING and job_id
-    await act(async () => {
-      resolveNextQuestion({
-        status: 'PREPARING',
-        job_id: 'job-phase16-abc',
-        elapsed_seconds: 12,
-      });
-    });
-
-    // Still in PREPARING (polling job):
-    // Cards remain hidden
-    expect(screen.queryByText('Explain ASGI event loop mechanics in Python.')).not.toBeInTheDocument();
-    expect(screen.queryByText('Comprehensive explanation of asyncio coroutines.')).not.toBeInTheDocument();
-    expect(screen.getByTestId('elapsed-seconds')).toBeInTheDocument();
-  });
-
-  it('Phase 1.6: polls getGenerationJobStatus and recovers question once COMPLETED', async () => {
-    getInterviewState.mockResolvedValue({
-      status: 'IN_PROGRESS',
-      asked_questions: [],
-      current_difficulty: 3,
-      knowledge_gaps: [],
-      progress: { completed_questions: 0 },
-    });
-
-    getNextQuestion.mockResolvedValueOnce({
-      status: 'PREPARING',
-      job_id: 'job-phase16-poll',
-      elapsed_seconds: 2,
-    });
-
-    getGenerationJobStatus
-      .mockResolvedValueOnce({
-        job_id: 'job-phase16-poll',
-        status: 'RUNNING',
-        elapsed_seconds: 4,
-      })
-      .mockResolvedValueOnce({
-        job_id: 'job-phase16-poll',
-        status: 'COMPLETED',
-        elapsed_seconds: 6,
-        question: {
-          status: 'GENERATED',
-          question_id: 'q-polled-success',
-          question_text: 'Explain zero-downtime schema migrations in PostgreSQL.',
-          category: 'Database Systems',
-          difficulty: 4,
-        },
-      });
-
-    render(<InterviewSession />);
-
-    await waitFor(() => {
-      expect(getNextQuestion).toHaveBeenCalledTimes(1);
-    });
-
-    // Advance 1500ms for first job status poll
-    await act(async () => {
-      vi.advanceTimersByTime(1500);
-    });
-
-    await waitFor(() => {
-      expect(getGenerationJobStatus).toHaveBeenCalledWith('test-session-123', 'job-phase16-poll');
-    });
-
-    // Advance 1500ms for second poll (COMPLETED)
-    await act(async () => {
-      vi.advanceTimersByTime(1500);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Explain zero-downtime schema migrations in PostgreSQL.')).toBeInTheDocument();
-    });
-
-    // Loading indicator gone
-    expect(screen.queryByTestId('preparing-card')).not.toBeInTheDocument();
-  });
-
-  it('Phase 1.6: keeps cards hidden and shows elapsed seconds when retries are exhausted in PREPARING', async () => {
-    getInterviewState.mockResolvedValue({
-      status: 'IN_PROGRESS',
-      asked_questions: [
-        {
-          question_id: 'q-prev-2',
-          question_text: 'How do you tune TCP keepalive in high-throughput proxies?',
-          category: 'Networking',
-          difficulty: 4,
-          status: 'EVALUATED',
-          latest_score: 92,
-          latest_feedback_summary: 'Detailed explanation of socket buffers.',
-        },
-      ],
-      current_difficulty: 4,
-      knowledge_gaps: [],
-      progress: { completed_questions: 1 },
-    });
-
-    // Exhaust retries on PREPARING without job_id
-    getNextQuestion
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing' })
-      .mockResolvedValueOnce({ status: 'PREPARING', error_code: 'still_preparing' });
-
-    render(<InterviewSession />);
-
-    // Click next question
-    await waitFor(() => {
-      expect(screen.getByText('How do you tune TCP keepalive in high-throughput proxies?')).toBeInTheDocument();
-    });
-
-    const nextBtn = screen.getByRole('button', { name: /Next Adaptive Question/i });
-    await act(async () => {
-      nextBtn.click();
-    });
-
-    // Advance timers through all 3 retries (1s, 2s, 4s)
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(4000);
-    });
-
-    // Retries exhausted: questionError.isPreparing is true
-    await waitFor(() => {
-      expect(screen.getByTestId('question-error-banner')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
-    });
-
-    // CRITICAL REQUIREMENT: Previous question and evaluation cards MUST STILL BE HIDDEN
-    expect(screen.queryByText('How do you tune TCP keepalive in high-throughput proxies?')).not.toBeInTheDocument();
-    expect(screen.queryByText('Detailed explanation of socket buffers.')).not.toBeInTheDocument();
-
-    // Elapsed seconds must be present in the banner
-    expect(screen.getByTestId('elapsed-seconds')).toBeInTheDocument();
+    expect(signals.length).toBe(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
   });
 });
-

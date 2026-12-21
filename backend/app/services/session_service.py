@@ -3,7 +3,7 @@ import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any, Set
+from typing import List, Optional, Dict, Any, Set, Tuple
 from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -22,6 +22,7 @@ from app.schemas.session import (
     InterviewProgressState,
     InterviewStateResponse,
     SessionQuestionPlanItem,
+    SessionResponse,
 )
 from app.services.evaluation.scorecard import scorecard_aggregator
 from app.services.fallback_logging import check_session_skill_coverage
@@ -29,6 +30,131 @@ from app.services.adaptive_selection_service import adaptive_selection_engine
 from app.services.user_skill_level_service import get_user_skill_level_service
 
 logger = logging.getLogger(__name__)
+
+
+def query_session_questions_ordered(db: Session, session_id: UUID) -> List[InterviewQuestion]:
+    """Return a session's questions ordered strictly by slot_position.
+
+    Legacy rows created without slot_position sort deterministically after slotted rows.
+    """
+    return (
+        db.query(InterviewQuestion)
+        .filter(InterviewQuestion.session_id == session_id)
+        .order_by(
+            InterviewQuestion.slot_position.asc().nulls_last(),
+            InterviewQuestion.id.asc(),
+        )
+        .all()
+    )
+
+
+def resolve_slot_type(question: InterviewQuestion) -> str:
+    """Normalize stored slot_type/question_type to 'skill' or 'project'."""
+    raw = (question.slot_type or question.question_type or "").strip().lower()
+    if raw == "project":
+        return "project"
+    return "skill"
+
+
+def group_answers_by_question(answers: List[InterviewAnswer]) -> Dict[UUID, List[InterviewAnswer]]:
+    grouped: Dict[UUID, List[InterviewAnswer]] = defaultdict(list)
+    for answer in answers:
+        grouped[answer.question_id].append(answer)
+    return grouped
+
+
+def load_project_identifier_map(db: Session, resume_id: UUID) -> Dict[str, str]:
+    projects = db.query(Project).filter(Project.resume_id == resume_id).all()
+    return {
+        project.name: project.project_identifier
+        for project in projects
+        if project.name and project.project_identifier
+    }
+
+
+def build_asked_question_state(
+    question: InterviewQuestion,
+    question_answers: List[InterviewAnswer],
+    project_id_map: Dict[str, str],
+) -> AskedQuestionState:
+    attempt_count = len(question_answers)
+    answer_status = "UNANSWERED"
+    latest_score = None
+    latest_feedback = None
+
+    if question_answers:
+        sorted_answers = sorted(
+            question_answers,
+            key=lambda a: (
+                getattr(a, "attempt_number", 0) or 0,
+                a.created_at or datetime.min,
+                str(a.id),
+            ),
+            reverse=True,
+        )
+        latest_answer = sorted_answers[0]
+        answer_status = latest_answer.status
+        latest_score = latest_answer.overall_score
+        latest_feedback = latest_answer.evaluation_feedback
+
+    slot_type = resolve_slot_type(question)
+    topic = (question.target_entity or question.category) if slot_type == "skill" else None
+    project_identifier = (
+        project_id_map.get(question.target_project) if question.target_project else None
+    )
+
+    return AskedQuestionState(
+        question_id=question.id,
+        question_text=question.question_text,
+        category=question.category,
+        difficulty=question.difficulty,
+        target_project=question.target_project,
+        target_entity=question.target_entity,
+        target_relationship=question.target_relationship,
+        targeted_claim=question.targeted_claim,
+        expected_concepts=list(question.expected_concepts or []),
+        status=answer_status,
+        attempt_count=attempt_count,
+        latest_score=latest_score,
+        latest_feedback_summary=latest_feedback,
+        is_follow_up=bool(question.parent_question_id),
+        parent_question_id=question.parent_question_id,
+        asked_at=question.created_at,
+        project_identifier=project_identifier,
+        slot_position=question.slot_position,
+        slot_type=slot_type,
+        source=question.source,
+        topic=topic,
+    )
+
+
+def compute_current_question_and_counts(
+    session: InterviewSession,
+    questions: List[InterviewQuestion],
+    answers_by_question: Dict[UUID, List[InterviewAnswer]],
+    project_id_map: Dict[str, str],
+) -> Tuple[Optional[AskedQuestionState], int, int, int]:
+    """Compute current question and answered counters from slot order and submitted answers."""
+    answered_questions = 0
+    skills_answered = 0
+    projects_answered = 0
+    current_question: Optional[AskedQuestionState] = None
+
+    for question in questions:
+        question_answers = answers_by_question.get(question.id, [])
+        if question_answers:
+            answered_questions += 1
+            if resolve_slot_type(question) == "skill":
+                skills_answered += 1
+            else:
+                projects_answered += 1
+            continue
+
+        if current_question is None and session.status == "IN_PROGRESS":
+            current_question = build_asked_question_state(question, [], project_id_map)
+
+    return current_question, answered_questions, skills_answered, projects_answered
+
 
 # Track active executors for graceful shutdown
 _active_executors: List[ThreadPoolExecutor] = []
@@ -216,6 +342,9 @@ class InterviewSessionService:
                 
                 # Create InterviewQuestion records for all 6 slots
                 self._create_questions_from_plan(session, question_plan, db)
+                # Commit before dispatching background upgrades so workers can read the rows
+                db.commit()
+                db.refresh(session)
             except Exception as e:
                 import traceback
                 logger.warning(f"Failed to generate question plan for session {session.id}: {e}\n{traceback.format_exc()}")
@@ -1330,14 +1459,49 @@ class InterviewSessionService:
 
     def get_session_questions(self, session_id: UUID, db: Session) -> List[InterviewQuestion]:
         """
-        Lists all interview questions linked to the specified session in chronological order.
+        Lists all interview questions linked to the specified session ordered by slot_position.
         """
         self.get_session(session_id, db)
-        return (
-            db.query(InterviewQuestion)
-            .filter(InterviewQuestion.session_id == session_id)
-            .order_by(InterviewQuestion.created_at.asc())
+        return query_session_questions_ordered(db, session_id)
+
+    def build_session_response(self, session: InterviewSession, db: Session) -> SessionResponse:
+        """Build a slim, read-only SessionResponse with current_question and answered counts."""
+        questions = query_session_questions_ordered(db, session.id)
+        answers = (
+            db.query(InterviewAnswer)
+            .filter(InterviewAnswer.session_id == session.id)
             .all()
+        )
+        answers_by_question = group_answers_by_question(answers)
+        project_id_map = load_project_identifier_map(db, session.resume_id)
+        current_question, answered_q, _, _ = compute_current_question_and_counts(
+            session=session,
+            questions=questions,
+            answers_by_question=answers_by_question,
+            project_id_map=project_id_map,
+        )
+        completed_q = sum(
+            1
+            for q in questions
+            if any(a.status == "EVALUATED" for a in answers_by_question.get(q.id, []))
+        )
+        total_q = len(questions) if questions else session.total_questions
+
+        return SessionResponse(
+            id=session.id,
+            resume_id=session.resume_id,
+            status=session.status,
+            current_difficulty=session.current_difficulty,
+            overall_score=session.overall_score,
+            completed_questions=completed_q,
+            answered_questions=answered_q,
+            total_questions=total_q,
+            category_scores=dict(session.category_scores or {}),
+            started_at=session.started_at,
+            completed_at=session.completed_at,
+            session_state={},
+            question_plan=None,
+            current_question=current_question,
         )
 
     def update_difficulty(self, session_id: UUID, new_difficulty: int, db: Session) -> InterviewSession:
@@ -1356,39 +1520,22 @@ class InterviewSessionService:
 
     def get_interview_state(self, session_id: UUID, db: Session) -> InterviewStateResponse:
         """
-        Builds the comprehensive interview state response, including asked questions,
-        answer attempt integration, tested skills/technologies/relationships/claims,
-        knowledge gaps, and overall progress. Synchronizes state to PostgreSQL.
+        Builds a read-only, slim interview state response ordered by slot_position.
+        Never mutates or commits session rows.
         """
         session = self.get_session(session_id, db)
 
-        # Ensure active in-progress session without explicit end_reason is not prematurely marked COMPLETED
-        end_reason = (session.session_state or {}).get("end_reason")
-        if session.status == "COMPLETED" and not end_reason:
-            session.status = "IN_PROGRESS"
-            session.completed_at = None
-            db.commit()
-            db.refresh(session)
-
-        # 1. Retrieve all questions and answers for this session
-        questions = (
-            db.query(InterviewQuestion)
-            .filter(InterviewQuestion.session_id == session_id)
-            .order_by(InterviewQuestion.created_at.asc())
-            .all()
-        )
+        # 1. Retrieve questions ordered strictly by slot_position and all session answers
+        questions = query_session_questions_ordered(db, session_id)
         answers = (
             db.query(InterviewAnswer)
             .filter(InterviewAnswer.session_id == session_id)
             .all()
         )
+        answers_by_question = group_answers_by_question(answers)
+        project_id_map = load_project_identifier_map(db, session.resume_id)
 
-        # 2. Group answers by question_id
-        answers_by_question: Dict[UUID, List[InterviewAnswer]] = defaultdict(list)
-        for ans in answers:
-            answers_by_question[ans.question_id].append(ans)
-
-        # 3. Build AskedQuestionState list & identify latest attempts
+        # 2. Build AskedQuestionState list and derive evaluated topic/gap summaries in memory
         asked_questions: List[AskedQuestionState] = []
         latest_evaluated_answers: Dict[UUID, InterviewAnswer] = {}
         knowledge_gaps: List[KnowledgeGapItem] = []
@@ -1401,138 +1548,117 @@ class InterviewSessionService:
 
         for q in questions:
             q_answers = answers_by_question.get(q.id, [])
-            attempt_count = len(q_answers)
-            status = "UNANSWERED"
-            latest_score = None
-            latest_feedback = None
+            asked_state = build_asked_question_state(q, q_answers, project_id_map)
+            asked_questions.append(asked_state)
 
-            if q_answers:
-                sorted_ans = sorted(
-                    q_answers,
-                    key=lambda a: (
-                        getattr(a, "attempt_number", 0) or 0,
-                        a.created_at or datetime.min,
-                        str(a.id)
-                    ),
-                    reverse=True
-                )
-                latest_ans = sorted_ans[0]
-                status = latest_ans.status
-                latest_score = latest_ans.overall_score
-                latest_feedback = latest_ans.evaluation_feedback
+            if not q_answers:
+                continue
 
-                if latest_ans.status == "EVALUATED":
-                    latest_evaluated_answers[q.id] = latest_ans
-
-                    # Track tested topics ONLY from EVALUATED answers
-                    if q.target_entity:
-                        clean_ent = q.target_entity.strip()
-                        tested_tech_set.add(clean_ent)
-                        tested_skills_set.add(clean_ent)
-                    if q.target_project:
-                        tested_proj_set.add(q.target_project.strip())
-                    if q.target_relationship:
-                        tested_rel_set.add(q.target_relationship.strip())
-                    if q.targeted_claim:
-                        tested_claim_set.add(q.targeted_claim.strip())
-                    if q.expected_concepts:
-                        for c in q.expected_concepts:
-                            if isinstance(c, str) and c.strip():
-                                tested_skills_set.add(c.strip())
-
-                    # Accumulate knowledge gaps
-                    missing = list(latest_ans.missing_concepts or [])
-                    weaknesses = list(latest_ans.weaknesses or [])
-                    score = latest_ans.overall_score or 0.0
-
-                    if score < 50.0:
-                        severity = "HIGH"
-                    elif score < 75.0:
-                        severity = "MEDIUM"
-                    else:
-                        severity = "LOW"
-
-                    NON_SUBSTANTIVE_CONCEPTS = {
-                        "none", "none significant", "n/a", "na", "no major omissions",
-                        "nothing substantive", "none noted", "nil", "nothing", "no missing concepts",
-                        "not applicable", "no critical omissions", "no significant omissions",
-                        "no omissions", "no major gaps", "none observed"
-                    }
-                    substantive_missing = [
-                        c for c in missing
-                        if isinstance(c, str)
-                        and c.strip().lower() not in NON_SUBSTANTIVE_CONCEPTS
-                        and not any(c.strip().lower().startswith(p) for p in ["none ", "none.", "no major", "no significant", "no critical", "nothing "])
-                    ]
-
-                    if score < 75.0 or (score < 85.0 and len(substantive_missing) >= 1):
-                        topic = q.target_entity or q.target_project or q.category
-                        knowledge_gaps.append(
-                            KnowledgeGapItem(
-                                question_id=q.id,
-                                category=q.category,
-                                topic=topic,
-                                missing_concepts=substantive_missing,
-                                weaknesses=weaknesses,
-                                severity=severity,
-                                score=score
-                            )
-                        )
-                        topic = q.target_entity or q.target_project or q.category
-                        knowledge_gaps.append(
-                            KnowledgeGapItem(
-                                question_id=q.id,
-                                category=q.category,
-                                topic=topic,
-                                missing_concepts=substantive_missing,
-                                weaknesses=weaknesses,
-                                severity=severity,
-                                score=score
-                            )
-                        )
-
-            asked_questions.append(
-                AskedQuestionState(
-                    question_id=q.id,
-                    question_text=q.question_text,
-                    category=q.category,
-                    difficulty=q.difficulty,
-                    target_project=q.target_project,
-                    target_entity=q.target_entity,
-                    target_relationship=q.target_relationship,
-                    targeted_claim=q.targeted_claim,
-                    expected_concepts=list(q.expected_concepts or []),
-                    status=status,
-                    attempt_count=attempt_count,
-                    latest_score=latest_score,
-                    latest_feedback_summary=latest_feedback,
-                    is_follow_up=bool(q.parent_question_id),
-                    parent_question_id=q.parent_question_id,
-                    asked_at=q.created_at,
-                    # Project identifier for project-based questions
-                    project_identifier=self._get_project_identifier(q.target_project, db, session.resume_id) if q.target_project else None,
-                )
+            sorted_ans = sorted(
+                q_answers,
+                key=lambda a: (
+                    getattr(a, "attempt_number", 0) or 0,
+                    a.created_at or datetime.min,
+                    str(a.id),
+                ),
+                reverse=True,
             )
+            latest_ans = sorted_ans[0]
+            if latest_ans.status != "EVALUATED":
+                continue
 
-        # 4. Progress calculations
+            latest_evaluated_answers[q.id] = latest_ans
+
+            if q.target_entity:
+                clean_ent = q.target_entity.strip()
+                tested_tech_set.add(clean_ent)
+                tested_skills_set.add(clean_ent)
+            if q.target_project:
+                tested_proj_set.add(q.target_project.strip())
+            if q.target_relationship:
+                tested_rel_set.add(q.target_relationship.strip())
+            if q.targeted_claim:
+                tested_claim_set.add(q.targeted_claim.strip())
+            if q.expected_concepts:
+                for c in q.expected_concepts:
+                    if isinstance(c, str) and c.strip():
+                        tested_skills_set.add(c.strip())
+
+            missing = list(latest_ans.missing_concepts or [])
+            weaknesses = list(latest_ans.weaknesses or [])
+            score = latest_ans.overall_score or 0.0
+
+            if score < 50.0:
+                severity = "HIGH"
+            elif score < 75.0:
+                severity = "MEDIUM"
+            else:
+                severity = "LOW"
+
+            non_substantive_concepts = {
+                "none", "none significant", "n/a", "na", "no major omissions",
+                "nothing substantive", "none noted", "nil", "nothing", "no missing concepts",
+                "not applicable", "no critical omissions", "no significant omissions",
+                "no omissions", "no major gaps", "none observed",
+            }
+            substantive_missing = [
+                c for c in missing
+                if isinstance(c, str)
+                and c.strip().lower() not in non_substantive_concepts
+                and not any(
+                    c.strip().lower().startswith(p)
+                    for p in ["none ", "none.", "no major", "no significant", "no critical", "nothing "]
+                )
+            ]
+
+            if score < 75.0 or (score < 85.0 and len(substantive_missing) >= 1):
+                topic = q.target_entity or q.target_project or q.category
+                knowledge_gaps.append(
+                    KnowledgeGapItem(
+                        question_id=q.id,
+                        category=q.category,
+                        topic=topic,
+                        missing_concepts=substantive_missing,
+                        weaknesses=weaknesses,
+                        severity=severity,
+                        score=score,
+                    )
+                )
+
+        # 3. Compute current_question and progress from submitted answers (never evaluation status)
+        current_question, answered_q, skills_answered, projects_answered = (
+            compute_current_question_and_counts(
+                session=session,
+                questions=questions,
+                answers_by_question=answers_by_question,
+                project_id_map=project_id_map,
+            )
+        )
+
         total_q = len(questions)
         completed_q = len(latest_evaluated_answers)
-        progress_pct = round((completed_q / total_q) * 100, 1) if total_q > 0 else 0.0
+        progress_pct = round((answered_q / total_q) * 100, 1) if total_q > 0 else 0.0
 
         now_utc = datetime.now(timezone.utc)
         duration_sec = None
         if session.started_at:
             end_t = session.completed_at or now_utc
             try:
-                # Handle timezone-aware / naive calculations safely
-                start_t = session.started_at if session.started_at.tzinfo else session.started_at.replace(tzinfo=timezone.utc)
+                start_t = (
+                    session.started_at
+                    if session.started_at.tzinfo
+                    else session.started_at.replace(tzinfo=timezone.utc)
+                )
                 end_t = end_t if end_t.tzinfo else end_t.replace(tzinfo=timezone.utc)
                 duration_sec = max(0.0, round((end_t - start_t).total_seconds(), 1))
-            except Exception:
+            except TypeError:
                 duration_sec = None
 
         progress = InterviewProgressState(
             completed_questions=completed_q,
+            answered_questions=answered_q,
+            skills_answered=skills_answered,
+            projects_answered=projects_answered,
             total_questions=total_q,
             progress_percentage=progress_pct,
             overall_score=session.overall_score,
@@ -1541,56 +1667,7 @@ class InterviewSessionService:
             duration_seconds=duration_sec,
         )
 
-        # 5. Synchronize state to session_state JSON in PostgreSQL
-        state_dict = dict(session.session_state or {})
-        state_dict["tested_skills"] = sorted(list(tested_skills_set))
-        state_dict["tested_technologies"] = sorted(list(tested_tech_set))
-        state_dict["tested_relationships"] = sorted(list(tested_rel_set))
-        state_dict["tested_claims"] = sorted(list(tested_claim_set))
-        state_dict["tested_projects"] = sorted(list(tested_proj_set))
-        state_dict["knowledge_gaps"] = [g.model_dump(mode="json") for g in knowledge_gaps]
-        session.session_state = state_dict
-
-        # Keep session counters aligned
-        session.total_questions = total_q
-        session.completed_questions = completed_q
-
-        db.commit()
-        db.refresh(session)
-
-        # Include question plan from session_state
-        question_plan = state_dict.get("question_plan", [])
-
-        # Compute current_question: lowest slot_position without an EVALUATED answer
-        current_question = None
-        for q in questions:
-            has_evaluated_answer = db.query(InterviewAnswer).filter(
-                InterviewAnswer.question_id == q.id,
-                InterviewAnswer.status == "EVALUATED"
-            ).first() is not None
-            
-            if not has_evaluated_answer:
-                current_question = AskedQuestionState(
-                    question_id=q.id,
-                    question_text=q.question_text,
-                    category=q.category,
-                    difficulty=q.difficulty,
-                    target_project=q.target_project,
-                    target_entity=q.target_entity,
-                    target_relationship=q.target_relationship,
-                    targeted_claim=q.targeted_claim,
-                    expected_concepts=list(q.expected_concepts or []),
-                    status=q.slot_status or "UNANSWERED",
-                    attempt_count=len(answers_by_question.get(q.id, [])),
-                    latest_score=None,
-                    latest_feedback_summary=None,
-                    is_follow_up=bool(q.parent_question_id),
-                    parent_question_id=q.parent_question_id,
-                    asked_at=q.created_at,
-                    project_identifier=self._get_project_identifier(q.target_project, db, session.resume_id) if q.target_project else None,
-                    slot_position=q.slot_position,
-                )
-                break
+        state_dict = session.session_state or {}
 
         return InterviewStateResponse(
             session_id=session.id,
@@ -1607,8 +1684,8 @@ class InterviewSessionService:
             tested_claims=sorted(list(tested_claim_set)),
             tested_projects=sorted(list(tested_proj_set)),
             knowledge_gaps=knowledge_gaps,
-            knowledge_state=state_dict.get("knowledge_state"),
-            session_metadata=state_dict.get("metadata", {}),
+            knowledge_state=None,
+            session_metadata=state_dict.get("metadata", {}) if isinstance(state_dict, dict) else {},
             current_question=current_question,
         )
 
@@ -1726,23 +1803,19 @@ class InterviewSessionService:
                 message="No question plan available"
             )
         
-        # Get all questions for this session, ordered by slot_position
-        all_questions = (
-            db.query(InterviewQuestion)
-            .filter(InterviewQuestion.session_id == session_id)
-            .order_by(InterviewQuestion.slot_position.asc())
+        # Get all questions for this session using the shared slot_position ordering helper
+        all_questions = query_session_questions_ordered(db, session_id)
+        answers = (
+            db.query(InterviewAnswer)
+            .filter(InterviewAnswer.session_id == session_id)
             .all()
         )
-        
-        # Find the first question without an EVALUATED answer
+        answers_by_question = group_answers_by_question(answers)
+
+        # Find the lowest slot_position without a submitted answer
         current_question = None
         for q in all_questions:
-            has_evaluated_answer = db.query(InterviewAnswer).filter(
-                InterviewAnswer.question_id == q.id,
-                InterviewAnswer.status == "EVALUATED"
-            ).first() is not None
-            
-            if not has_evaluated_answer:
+            if not answers_by_question.get(q.id):
                 current_question = q
                 break
         

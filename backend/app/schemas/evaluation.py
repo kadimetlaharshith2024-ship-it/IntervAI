@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from app.schemas.contradiction import ContradictionAnalysisResult
+from app.schemas.session import AskedQuestionState
 
 class AnswerSubmissionRequest(BaseModel):
     question_id: UUID = Field(..., description="ID of the interview question being answered")
@@ -68,6 +69,9 @@ class EvaluationResponseSchema(BaseModel):
     feedback: Optional[FeedbackBreakdownSchema] = None
     evaluation_metadata: Optional[EvaluationMetadataSchema] = None
     session_progress: Optional[SessionProgressSchema] = None
+    next_question: Optional[AskedQuestionState] = None
+    answered_questions: Optional[int] = None
+    interview_complete: Optional[bool] = None
     error_message: Optional[str] = None
     created_at: datetime
 
