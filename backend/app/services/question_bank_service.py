@@ -23,7 +23,7 @@ from app.schemas.question_bank import (
 from app.core.canonicalizer import normalize_skill_key
 from app.core.config import settings
 
-SKILL_ALIASES_PATH = Path(__file__).parent.parent.parent / "data" / "skill_aliases.yaml"
+SKILL_ALIASES_PATH = Path(__file__).parent.parent / "resources" / "skill_aliases.yaml"
 
 logger = logging.getLogger(__name__)
 
@@ -119,14 +119,18 @@ class QuestionBankService:
         
         if "skill_aliases" not in data:
             raise ValueError("YAML must contain 'skill_aliases' key")
+        if not isinstance(data["skill_aliases"], dict):
+            raise ValueError("'skill_aliases' must be a dictionary")
         
         for canonical, aliases in data["skill_aliases"].items():
             if not isinstance(aliases, list):
                 raise ValueError(f"Aliases for {canonical} must be a list")
+            self._canonical_index[self._normalize_text(canonical)] = canonical
+            self._alias_index[self._normalize_text(canonical)] = canonical
             for alias in aliases:
                 if not isinstance(alias, str):
                     raise ValueError(f"Alias must be a string, got {type(alias)}")
-                self._alias_index[alias.lower()] = canonical
+                self._alias_index[self._normalize_text(alias)] = canonical
         
         self._cache_loaded = True
         self._db_session_used = None
@@ -136,6 +140,16 @@ class QuestionBankService:
     def _normalize_text(text: str) -> str:
         """Delegate to the single D7 normalization function."""
         return normalize_skill_key(text)
+
+    def normalize_skill(self, skill: str, db: Optional[Session] = None) -> str:
+        """Return canonical skill label for a raw name/alias using D7 normalization."""
+        if db is not None:
+            self._ensure_cache_loaded(db)
+        norm = self._normalize_text(skill)
+        if not norm:
+            return ""
+        canonical = self._canonical_index.get(norm) or self._alias_index.get(norm)
+        return canonical if canonical is not None else skill.strip()
 
     def resolve_skill(self, skill: str, db: Optional[Session] = None) -> Optional[int]:
         """Resolve a skill name to its skill_id.
@@ -546,28 +560,40 @@ class QuestionBankService:
             QuestionBankQuestion.difficulty_level
         ).all()
         
+        active_keys = {(stat.skill, stat.topic, stat.difficulty_level) for stat in stats}
         for stat in stats:
             coverage = db.query(SkillCoverage).filter(
                 SkillCoverage.skill == stat.skill,
                 SkillCoverage.topic == stat.topic,
                 SkillCoverage.difficulty_level == stat.difficulty_level
             ).first()
+            active_cnt = stat.active_count or 0
             if coverage:
                 coverage.total_questions = stat.total_count
-                coverage.active_questions = stat.active_count or 0
+                coverage.active_questions = active_cnt
                 coverage.used_questions = stat.used_count or 0
                 coverage.avg_quality_score = int(stat.avg_quality) if stat.avg_quality else 0
+                coverage.is_sufficient = active_cnt >= (coverage.min_required or 5)
             else:
                 coverage = SkillCoverage(
                     skill=stat.skill,
                     topic=stat.topic,
                     difficulty_level=stat.difficulty_level,
                     total_questions=stat.total_count,
-                    active_questions=stat.active_count or 0,
+                    active_questions=active_cnt,
                     used_questions=stat.used_count or 0,
                     avg_quality_score=int(stat.avg_quality) if stat.avg_quality else 0,
+                    is_sufficient=active_cnt >= 5,
                 )
                 db.add(coverage)
+
+        # Reset stale coverage rows that no longer have any matching questions
+        for stale in db.query(SkillCoverage).all():
+            if (stale.skill, stale.topic, stale.difficulty_level) not in active_keys:
+                stale.total_questions = 0
+                stale.active_questions = 0
+                stale.is_sufficient = False
+
         db.commit()
         logger.info("Skill coverage refreshed")
 
@@ -665,27 +691,84 @@ class QuestionBankService:
         db: Session,
         question_id: UUID,
         session_id: UUID,
-        candidate_id: UUID
-    ) -> None:
-        """Record that a question was used in a session for a candidate.
-        
-        Supports both calling conventions:
-        - record_question_usage(db, question_id, session_id, candidate_id)  (legacy)
-        - record_question_usage(question_id, session_id, candidate_id)  (new, uses self._db)
+        candidate_id: UUID,
+        session_type: str = "interview",
+        was_evaluated: bool = False,
+        score: Optional[int] = None,
+    ) -> bool:
+        """Idempotently record that a bank question was served in a session.
+
+        Returns True when newly recorded, False when already recorded for
+        (candidate_id, question_id, session_id).
         """
-        # For backward compatibility, db is required
-        from app.models.question_bank import CandidateQuestionHistory
-        
-        history = CandidateQuestionHistory(
-            candidate_id=candidate_id,
-            question_bank_question_id=question_id,
+        from app.models.question_bank import CandidateQuestionHistory, QuestionUsageHistory, SkillCoverage
+
+        existing = db.query(CandidateQuestionHistory).filter(
+            CandidateQuestionHistory.candidate_id == candidate_id,
+            CandidateQuestionHistory.question_bank_question_id == question_id,
+            CandidateQuestionHistory.session_id == session_id,
+        ).first()
+        if existing is not None:
+            return False
+
+        question = db.query(QuestionBankQuestion).filter(
+            QuestionBankQuestion.id == question_id
+        ).first()
+        if question is None:
+            logger.warning(f"Cannot record usage: question {question_id} not found")
+            return False
+
+        now_utc = datetime.now(timezone.utc)
+        question.usage_count = (question.usage_count or 0) + 1
+        question.last_used_at = now_utc
+        sessions = list(question.usage_by_session or [])
+        session_str = str(session_id)
+        if session_str not in sessions:
+            sessions.append(session_str)
+        question.usage_by_session = sessions
+
+        usage_row = QuestionUsageHistory(
+            question_id=question.id,
             session_id=session_id,
-            asked_at=datetime.now(timezone.utc),
-            was_evaluated=False,
+            candidate_id=candidate_id,
+            skill=question.skill,
+            topic=question.topic,
+            difficulty_level=question.difficulty_level,
+            session_type=session_type,
+            was_evaluated=was_evaluated,
+            score=score,
         )
-        db.add(history)
+        history_row = CandidateQuestionHistory(
+            candidate_id=candidate_id,
+            question_bank_question_id=question.id,
+            session_id=session_id,
+            asked_at=now_utc,
+            was_evaluated=was_evaluated,
+            score=score,
+        )
+        coverage = db.query(SkillCoverage).filter(
+            SkillCoverage.skill == question.skill,
+            SkillCoverage.topic == question.topic,
+            SkillCoverage.difficulty_level == question.difficulty_level,
+        ).first()
+        if coverage is None:
+            coverage = SkillCoverage(
+                skill=question.skill,
+                topic=question.topic,
+                difficulty_level=question.difficulty_level,
+                total_questions=1,
+                active_questions=1 if question.is_active else 0,
+                used_questions=1,
+            )
+            db.add(coverage)
+        else:
+            coverage.used_questions = (coverage.used_questions or 0) + 1
+
+        db.add(usage_row)
+        db.add(history_row)
         db.commit()
         logger.info(f"Recorded question usage: question_id={question_id}, session_id={session_id}, candidate_id={candidate_id}")
+        return True
 
 
 # Module-level instance for backward compatibility

@@ -82,12 +82,13 @@ class TestSkillAliasesErrorHandling:
     """Tests for error handling with missing/malformed YAML files."""
     
     def test_missing_file_raises_clear_error(self, tmp_path):
-        """Test that missing skill aliases file raises FileNotFoundError."""
+        """Test that _load_fallback_aliases raises FileNotFoundError when YAML is missing."""
         missing_path = tmp_path / "missing_alias_index.yaml"
         
         with patch('app.services.question_bank_service.SKILL_ALIASES_PATH', missing_path):
+            service = QuestionBankService()
             with pytest.raises(FileNotFoundError) as exc_info:
-                QuestionBankService()
+                service._load_fallback_aliases()
             
             assert "not found" in str(exc_info.value).lower()
             print("✅ test_missing_file_raises_clear_error PASSED")

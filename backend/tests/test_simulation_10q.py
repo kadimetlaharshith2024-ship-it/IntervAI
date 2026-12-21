@@ -178,6 +178,7 @@ def run_10_question_simulation(candidate_type: str, db_session: Session, resume:
     session = session_service.create_session(
         resume_id=resume.id,
         db=db_session,
+        generate_question_plan=False,
         session_metadata={
             "adaptive_config": {
                 "max_session_questions": 10,

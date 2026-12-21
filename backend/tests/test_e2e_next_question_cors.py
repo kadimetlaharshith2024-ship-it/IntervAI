@@ -118,6 +118,25 @@ def test_resume(db_session, test_user):
     rsk3 = ResumeSkill(resume_id=resume.id, skill_id=3, extraction_confidence=0.88)
     db_session.add_all([rsk1, rsk2, rsk3])
     
+    # Seed minimal active question bank rows so D2 session creation succeeds
+    from app.models.question_bank import QuestionBankQuestion
+    for sk in (sk1, sk2, sk3):
+        for lvl in (1, 2, 3, 4):
+            db_session.add(QuestionBankQuestion(
+                id=uuid4(),
+                question_id=f"CORS_{sk.canonical_name.upper()}_L{lvl}",
+                skill=sk.canonical_name.lower(),
+                skill_id=sk.id,
+                topic="Core",
+                difficulty_level=lvl,
+                question_type="concept",
+                question=f"How does {sk.canonical_name} handle level {lvl} scenarios?",
+                expected_concepts=["design"],
+                key_points=["Key idea", "Trade-off"],
+                is_active=True,
+                source="synthetic_test",
+            ))
+
     # Add project
     project = Project(
         id=uuid4(),

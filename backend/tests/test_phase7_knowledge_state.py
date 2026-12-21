@@ -78,6 +78,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:

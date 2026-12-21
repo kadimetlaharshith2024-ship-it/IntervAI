@@ -26,7 +26,7 @@ class InterviewSession(Base):
     difficulty_progression_reason = Column(Text, nullable=True)
     
     # Timestamp for abandonment job
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now(), nullable=False)
 
     user = relationship("User", back_populates="interview_sessions")
     resume = relationship("Resume", back_populates="interview_sessions")

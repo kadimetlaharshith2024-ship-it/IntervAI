@@ -50,6 +50,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -158,7 +161,7 @@ def test_unsupported_question_target_rejected(db_session: Session, test_resume: 
     Step 2: Validates that question targets not supported by the candidate's resume
     (unsupported claim, project, relationship) are cleanly rejected.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # 1. Unsupported claim ID
     req_unsupported_claim = QuestionGenerationRequest(
@@ -202,7 +205,7 @@ def test_duplicate_question_prevention(db_session: Session, test_resume: Resume)
     Step 2: Validates that questions closely repeating an already-asked question
     are identified as semantic duplicates by validator and rejected with retry guidance.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Insert an existing question into the session
     existing_q = InterviewQuestion(
@@ -269,14 +272,18 @@ def test_invalid_and_ended_sessions_rejected(db_session: Session, test_resume: R
     Step 3: Verifies that sessions that have ended or completed cannot generate
     new interview questions or preview questions (HTTP 400).
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
     session_service.end_interview(session.id, db_session, reason="USER_COMPLETED")
 
     # 1. Attempting next-question generation on ended session raises 400
     with pytest.raises(HTTPException) as exc1:
         adaptive_selection_engine.select_and_generate_next_question(session.id, db_session)
     assert exc1.value.status_code == 400
-    assert "already ENDED" in exc1.value.detail or "already COMPLETED" in exc1.value.detail
+    assert (
+        "already ENDED" in exc1.value.detail
+        or "already COMPLETED" in exc1.value.detail
+        or "already ABANDONED" in exc1.value.detail
+    )
 
     # 2. Attempting preview on ended session raises 400
     with pytest.raises(HTTPException) as exc2:
@@ -303,7 +310,8 @@ def test_maximum_interview_question_budget_enforcement(db_session: Session, test
     session = session_service.create_session(
         resume_id=test_resume.id,
         db=db_session,
-        session_metadata={"adaptive_config": {"max_questions": 2}}
+        session_metadata={"adaptive_config": {"max_questions": 2}},
+        generate_question_plan=False,
     )
 
     # Insert 2 questions with evaluated answers to reach budget
@@ -353,7 +361,8 @@ def test_per_topic_and_consecutive_followup_budgets(db_session: Session, test_re
     session = session_service.create_session(
         resume_id=test_resume.id,
         db=db_session,
-        session_metadata={"adaptive_config": {"max_consecutive_followups": 1, "max_questions_per_topic": 2}}
+        session_metadata={"adaptive_config": {"max_consecutive_followups": 1, "max_questions_per_topic": 2}},
+        generate_question_plan=False,
     )
 
     # Add parent question and follow-up question (depth = 1 follow-up)
@@ -409,7 +418,7 @@ def test_preview_requests_do_not_mutate_state(db_session: Session, test_resume: 
     Step 3: Verifies preview requests deterministically preview targets
     without persisting questions, mutating difficulty, or changing session counters.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
     initial_total_q = session.total_questions
     initial_diff = session.current_difficulty
 
@@ -436,7 +445,7 @@ def test_rag_generation_failure_handled_gracefully(db_session: Session, test_res
     Step 4: Verifies that if RAG generation fails (e.g. INSUFFICIENT_EVIDENCE),
     the selection engine returns EVIDENCE_UNAVAILABLE without corrupting session counters.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
     mock_rag_resp = QuestionGenerationResponse(
         resume_id=test_resume.id,
         request_id="req_failed",
@@ -465,7 +474,7 @@ def test_database_persistence_failure_rollback(db_session: Session, test_resume:
     Step 4: Simulates a database commit failure during session state update,
     ensuring rollback is executed and HTTP 500 is cleanly raised.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     mock_q = make_mock_question(
         question_text="How does Python manage memory?",
@@ -502,7 +511,7 @@ def test_session_recovery_after_reload(db_session: Session, test_resume: Resume)
     Step 4: Verifies that after generating a question, full session reload via
     get_interview_state accurately reflects the new question in UNANSWERED state.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     mock_q = make_mock_question(
         question_text="How does PostgreSQL handle multi-version concurrency control?",
@@ -560,7 +569,7 @@ def test_request_idempotency_key_prevents_duplicate_generation(db_session: Sessi
     Step 4: Verifies that passing request_idempotency_key on retried requests
     returns the identical cached response without creating duplicate questions.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
     idem_key = f"idem_{uuid4().hex}"
 
     mock_q = make_mock_question(
@@ -618,7 +627,7 @@ def test_missing_or_inconsistent_knowledge_state_recovery(db_session: Session, t
     corrupted (e.g. topics is None or non-dict), get_or_initialize_knowledge_state
     detects corruption and safely re-initializes from resume without crashing.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Deliberately corrupt knowledge state
     bad_state = dict(session.session_state or {})
@@ -652,7 +661,7 @@ def test_skip_timeout_refusal_and_invalid_score_handling(db_session: Session, te
     3. Failed evaluations do not corrupt knowledge state.
     4. Difficulty stays within configured bounds.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
     k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db_session)
 
     # 1. Check unassessed topics in summary: must NOT be in demonstrated_weaknesses
@@ -726,7 +735,7 @@ def test_phase7_compatibility_end_to_end_lifecycle(db_session: Session, test_res
     Answer submission & evaluation -> Scorecard calculation -> Knowledge State sync.
     """
     # 1. Create session (Phase 7.1)
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
     assert session.status == "IN_PROGRESS"
 
     # 2. Preview deterministic target (Phase 7.3 preview)

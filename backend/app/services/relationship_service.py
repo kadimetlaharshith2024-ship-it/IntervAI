@@ -157,6 +157,12 @@ def is_tech_only_line(line: str, alias_index: Dict[str, str]) -> bool:
     if TECH_STACK_PREFIX_RE.match(stripped):
         return True
 
+    # A 'Title — Subtitle ...' line is a project header unless its leading segment is a known tech
+    if "|" not in stripped and DASH_SUBTITLE_SPLIT_RE.search(stripped):
+        leading_seg = DASH_SUBTITLE_SPLIT_RE.split(stripped, maxsplit=1)[0].strip().lower()
+        if leading_seg and leading_seg not in alias_index and leading_seg.replace(" ", "") not in alias_index:
+            return False
+
     # Remove parenthetical lists before splitting so "React (Vite, Tailwind CSS), Java" stays intact
     outer_text = re.sub(r"\([^)]*\)", "", stripped).strip()
     parts = [p.strip() for p in re.split(r"[,;|/]+", outer_text) if p.strip()]

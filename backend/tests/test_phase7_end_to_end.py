@@ -53,6 +53,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -223,7 +226,7 @@ def test_scenario_a_weak_answer_adaptation_and_gap_followup(db_session: Session,
     4. Difficulty de-escalates from 3 to 2.
     5. The next question targets the weakness (GAP_FOLLOW_UP) with parent linkage.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     # Turn 1: Generate initial question
     mock_gen1 = make_mock_rag_side_effect(
@@ -290,7 +293,7 @@ def test_scenario_b_strong_answer_mastery_and_difficulty_escalation(db_session: 
     4. Difficulty escalates from 3 to 4.
     5. Next question selection probes advanced failure-mode/scalability trade-offs.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     mock_gen1 = make_mock_rag_side_effect(
         question_text="How does Python's GIL impact multithreaded CPU-bound versus I/O-bound performance?",
@@ -349,7 +352,7 @@ def test_scenario_c_partial_answer_and_targeted_clarification(db_session: Sessio
     3. The selector chooses PARTIAL_CLARIFICATION.
     4. Parent-child linkage and follow_up_reason are consistently populated without repeating Q1 verbatim.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     mock_gen1 = make_mock_rag_side_effect(
         question_text="How do you handle Redis cache invalidation and distributed lock leases?",
@@ -399,7 +402,7 @@ def test_scenario_d_evidence_backed_contradiction_vs_hypothetical(db_session: Se
     3. Adaptive selector chooses CONTRADICTION_CLARIFICATION.
     4. Confirm that hypothetical statements and unsupported additions do NOT trigger false contradiction.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     q = InterviewQuestion(
         resume_id=multi_turn_resume.id,
@@ -475,7 +478,7 @@ def test_scenario_e_resume_claim_verification_lifecycle(db_session: Session, mul
     2. Weak/refusal answer marks claim as INSUFFICIENT_EVIDENCE, NOT CONTRADICTED.
     3. Strong answer marks claim as SUPPORTED.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     q = InterviewQuestion(
         resume_id=multi_turn_resume.id,
@@ -554,7 +557,7 @@ def test_scenario_f_unanswered_refused_and_timed_out_answers(db_session: Session
     3. Fast-path refusal answers de-escalate difficulty safely without corrupting unassessed topics.
     4. Session continues safely.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     q = InterviewQuestion(
         resume_id=multi_turn_resume.id,
@@ -634,7 +637,7 @@ def test_scenario_g_repeated_attempts_history_and_idempotent_requests(db_session
     3. Retrying next-question request with request_idempotency_key returns cached response
        without creating duplicate questions or burning budget.
     """
-    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3)
+    session = session_service.create_session(resume_id=multi_turn_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
 
     q = InterviewQuestion(
         resume_id=multi_turn_resume.id,
@@ -724,7 +727,8 @@ def test_scenario_h_budget_exhaustion_recovery_and_final_scorecard(db_session: S
         resume_id=multi_turn_resume.id,
         db=db_session,
         initial_difficulty=3,
-        session_metadata={"adaptive_config": {"max_questions": 3}}
+        session_metadata={"adaptive_config": {"max_questions": 3}},
+        generate_question_plan=False,
     )
 
     # Run 3 turns

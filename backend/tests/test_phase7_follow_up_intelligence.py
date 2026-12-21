@@ -50,6 +50,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -136,7 +139,7 @@ def test_1_parent_child_linkage_and_followup_reason(db_session: Session, test_re
     - Exposes explainable follow_up_reason.
     - Fresh topics strictly set is_follow_up=False, parent_question_id=None.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Root question
     q1 = InterviewQuestion(
@@ -186,7 +189,7 @@ def test_2_partial_answer_clarification(db_session: Session, test_resume: Resume
     - Detects partially correct answer (50 <= score <= 75) omitting specific concept.
     - Asks targeted clarification on missing component without repeating parent question.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -237,7 +240,7 @@ def test_3_strong_answer_depth_followup(db_session: Session, test_resume: Resume
     - Score > 75 with solid confidence.
     - Follows up with escalated difficulty, failure-modes, or architectural resilience.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -287,7 +290,7 @@ def test_4_weakness_probing_based_on_demonstrated_evidence(db_session: Session, 
     - Probes demonstrated weakness only when sufficient evidence exists (score < 50.0).
     - Excludes unassessed topics from being labeled weaknesses.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -339,7 +342,7 @@ def test_5_resume_claim_verification(db_session: Session, test_resume: Resume):
     - Preserves links to claim ID and project context.
     - Never labels claim false solely because an answer is weak, refused, or skipped.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     req = AdaptiveQuestionSelectionRequest(force_strategy=AdaptiveStrategyType.CLAIM_VERIFICATION)
     selection = adaptive_selection_engine.determine_next_question_target(
@@ -397,7 +400,7 @@ def test_6_evidence_backed_contradiction_clarification(db_session: Session, test
     - Confirmed contradiction with verified evidence triggers CONTRADICTION_CLARIFICATION.
     - Unverified additions or hypothetical discussion do NOT trigger contradiction follow-up.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -468,7 +471,7 @@ def test_7_relationship_exploration_tracking(db_session: Session, test_resume: R
     - Explores technology/component relationship extracted from resume.
     - Avoids repeatedly testing the same relationship once tested.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     req = AdaptiveQuestionSelectionRequest(force_strategy=AdaptiveStrategyType.RELATIONSHIP_VERIFICATION)
     selection = adaptive_selection_engine.determine_next_question_target(
@@ -523,7 +526,7 @@ def test_8_duplicate_and_anti_loop_prevention(db_session: Session, test_resume: 
     - Selector will not propose identical (topic, category) pairs repeatedly.
     - Consecutive follow-up depth is bounded.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Add question on (Docker, Fundamentals)
     q = InterviewQuestion(
@@ -553,7 +556,7 @@ def test_9_uncovered_topic_after_followup_budget_exhaustion(db_session: Session,
     - When max_consecutive_followups is reached, selector MUST transition to an uncovered topic.
     - Transitioned question must have is_follow_up=False, parent_question_id=None.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Create root question + 2 follow-ups on FastAPI (depth = 2)
     q1 = InterviewQuestion(
@@ -624,7 +627,7 @@ def test_10_skipped_refused_and_unanswered_behavior(db_session: Session, test_re
     - Refusals and timeouts do not create DEMONSTRATED_WEAKNESS gaps.
     - Selector does not treat refusals as proof of poor knowledge for weakness follow-up.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -674,7 +677,7 @@ def test_11_generation_failure_and_session_recovery(db_session: Session, test_re
     - RAG generation rejection does not commit invalid question or increment count.
     - Session remains completely recoverable.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     # Mock RAG to return validation failure
     mock_rag_resp = QuestionGenerationResponse(
@@ -709,7 +712,7 @@ def test_12_compatibility_with_phases_7_1_through_7_4(db_session: Session, test_
     - Full end-to-end session flow: start -> evaluate -> adapt -> sync session state.
     - Verifies AskedQuestionState metadata includes is_follow_up and parent_question_id.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),

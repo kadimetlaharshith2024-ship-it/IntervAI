@@ -125,7 +125,7 @@ def test_score_below_5_targeted_weakness_probing(db_session: Session, populated_
     - Reduces difficulty from 3 to 2.
     - Rationale explains weakness de-escalation and remediation.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -180,7 +180,7 @@ def test_score_5_through_7_5_appropriate_intent_and_stable_difficulty(db_session
     - Difficulty remains stable (e.g. difficulty stays at 3).
     - Question intent focuses on practical implementation trade-offs and reasoning.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -233,7 +233,7 @@ def test_score_above_7_5_justified_difficulty_escalation(db_session: Session, po
     - Increases difficulty from 3 to 4.
     - Selects architecture, failure-mode, or advanced-depth questions.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -289,7 +289,7 @@ def test_confidence_aware_adaptation_high_score_low_confidence(db_session: Sessi
     Candidate answered briefly or evaluation was noisy; confidence is 0.40 (< 0.65).
     Difficulty must NOT escalate; it must remain stable at 3.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -336,7 +336,7 @@ def test_confidence_aware_adaptation_low_score_low_confidence(db_session: Sessio
     Candidate answer was ambiguous or evaluator was uncertain (confidence 0.35 < 0.50).
     Difficulty must NOT de-escalate; it remains stable to avoid noisy drops.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -381,7 +381,7 @@ def test_difficulty_remaining_stable_when_evidence_insufficient(db_session: Sess
     Edge Case: No evaluated answers available yet (e.g. initial question or pending evaluations).
     Difficulty remains stable at initial difficulty, no fake scores fabricated.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     # Question asked, but answer is PENDING
     q1 = InterviewQuestion(
@@ -420,7 +420,7 @@ def test_topic_selection_independent_from_difficulty_selection(db_session: Sessi
     Demonstrates that difficulty escalation decision is applied to an uncovered topic
     when breadth is chosen after a strong performance.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -471,7 +471,7 @@ def test_choosing_uncovered_topic_after_strong_answer_exhausted_budget(db_sessio
     Selector does not ask a 3rd question on Docker; it pivots to an important uncovered
     topic (e.g. FastAPI/PostgreSQL) at the newly escalated difficulty.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     # Q1 on Docker
     q1 = InterviewQuestion(
@@ -548,7 +548,7 @@ def test_difficulty_boundaries_min_and_max(db_session: Session, populated_resume
     - Session at difficulty 1 with a weak score (30.0) remains bounded at 1.
     """
     # Max bound test
-    session_max = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=5, db=db_session)
+    session_max = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=5, db=db_session, generate_question_plan=False)
     q_max = InterviewQuestion(
         id=uuid4(),
         session_id=session_max.id,
@@ -575,7 +575,7 @@ def test_difficulty_boundaries_min_and_max(db_session: Session, populated_resume
     assert sel_max.difficulty == 5  # Cannot exceed 5
 
     # Min bound test
-    session_min = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=1, db=db_session)
+    session_min = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=1, db=db_session, generate_question_plan=False)
     q_min = InterviewQuestion(
         id=uuid4(),
         session_id=session_min.id,
@@ -608,7 +608,7 @@ def test_refusal_fast_path_handling_without_fabrication(db_session: Session, pop
     Candidate refused ("I don't know"), evaluator identified fast_path_refusal.
     Difficulty is reduced if > 1 to provide approachable question, without fabricating false scores.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),
@@ -656,7 +656,7 @@ def test_difficulty_persistence_and_session_recovery(db_session: Session, popula
     When a question is selected and generated, session.current_difficulty is committed to PostgreSQL.
     Upon reloading the session from DB, the difficulty is restored.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     # Add strong answer to Docker (92.0)
     q1 = InterviewQuestion(
@@ -734,7 +734,7 @@ def test_scale_normalization_supports_10_point_scale_inputs(db_session: Session,
     Requirement Step 2: Explicit mapping between 10-point and 100-point scales.
     Verifies that a score passed as 8.5 / 10 maps to 85.0 / 100, correctly escalating difficulty.
     """
-    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session)
+    session = session_service.create_session(resume_id=populated_resume.id, initial_difficulty=3, db=db_session, generate_question_plan=False)
 
     q1 = InterviewQuestion(
         id=uuid4(),

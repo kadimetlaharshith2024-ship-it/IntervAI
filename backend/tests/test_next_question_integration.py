@@ -35,24 +35,31 @@ from app.services.adaptive_selection_service import adaptive_selection_service
 
 @pytest.fixture(scope="function")
 def pg_db_session():
-    """Provides a fresh PostgreSQL database session for each test."""
+    """Provides an isolated transactional PostgreSQL test session (never drops shared tables)."""
     Base.metadata.create_all(test_engine)
-    
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+    connection = test_engine.connect()
+    transaction = connection.begin()
+    TestingSessionLocal = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+    )
     session = TestingSessionLocal()
     try:
         yield session
     finally:
         session.close()
-        Base.metadata.drop_all(test_engine)
+        if transaction.is_active:
+            transaction.rollback()
+        connection.close()
 
 
 def create_full_test_setup(db_session):
     """Create complete test setup: user, resume, skills, session with questions."""
-    # Create user
     user = User(
         id=uuid4(),
-        email="test@example.com",
+        email=f"nextq-{uuid4().hex[:8]}@example.test",
         password_hash="hashed",
         full_name="Test User",
     )
@@ -70,9 +77,11 @@ def create_full_test_setup(db_session):
     db_session.add(resume)
     db_session.flush()
     
-    skill = Skill(canonical_name="Python", category="Programming Language")
-    db_session.add(skill)
-    db_session.flush()
+    skill = db_session.query(Skill).filter(Skill.canonical_name == "python").first()
+    if skill is None:
+        skill = Skill(canonical_name="python", display_name="Python", category="Programming Language")
+        db_session.add(skill)
+        db_session.flush()
     
     db_session.add(ResumeSkill(resume_id=resume.id, skill_id=skill.id, extraction_confidence=0.9))
     db_session.commit()

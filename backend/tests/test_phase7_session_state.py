@@ -68,6 +68,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -164,15 +167,15 @@ def test_start_interview_validation_errors(db_session: Session):
 # ==============================================================================
 
 def test_end_interview_incomplete_transitions_to_ended(db_session: Session, sample_resume: Resume):
-    """Ending an incomplete interview sets status to ENDED and records completion timestamp and reason."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
+    """Ending an interview with < 4 answered questions marks it ABANDONED (spec O4)."""
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
     ended = session_service.end_interview(
         session_id=session.id,
         db=db_session,
         reason="CANDIDATE_REQUEST",
         feedback_notes="Candidate requested early wrap-up."
     )
-    assert ended.status == "ENDED"
+    assert ended.status == "ABANDONED"
     assert ended.completed_at is not None
     assert ended.session_state.get("end_reason") == "CANDIDATE_REQUEST"
     assert ended.session_state.get("feedback_notes") == "Candidate requested early wrap-up."
@@ -180,35 +183,48 @@ def test_end_interview_incomplete_transitions_to_ended(db_session: Session, samp
 
 def test_end_interview_idempotent_repeated_calls(db_session: Session, sample_resume: Resume):
     """Repeated calls to end_interview are safe, return the already ended session, and do not crash."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
     ended1 = session_service.end_interview(session_id=session.id, db=db_session, reason="USER_COMPLETED")
     ended2 = session_service.end_interview(session_id=session.id, db=db_session, reason="USER_COMPLETED")
     assert ended1.id == ended2.id
-    assert ended2.status == "ENDED"
+    assert ended2.status == "ABANDONED"
 
 
 def test_end_interview_fully_evaluated_transitions_to_completed(db_session: Session, sample_resume: Resume):
-    """If all questions have evaluated answers, ending the interview records status COMPLETED."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
-    q = InterviewQuestion(
-        id=uuid4(),
-        resume_id=sample_resume.id,
-        session_id=session.id,
-        question_text="Explain Redis TTL caching.",
-        category="Architecture",
-        difficulty=3
-    )
-    db_session.add(q)
+    """With >= 4 answered slots, end_interview dispatches evaluation and transitions out of IN_PROGRESS."""
+    from unittest.mock import patch
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
+    questions = [
+        InterviewQuestion(
+            id=uuid4(),
+            resume_id=sample_resume.id,
+            session_id=session.id,
+            slot_position=i,
+            slot_type="skills",
+            question_text=f"Explain Redis caching pattern {i}.",
+            category="Architecture",
+            difficulty=3,
+        )
+        for i in range(1, 5)
+    ]
+    db_session.add_all(questions)
+    db_session.flush()
+    for q in questions:
+        db_session.add(InterviewAnswer(
+            id=uuid4(),
+            question_id=q.id,
+            session_id=session.id,
+            candidate_answer="Redis TTL caches expire keys automatically.",
+            status="EVALUATED",
+            overall_score=85.0,
+        ))
     db_session.commit()
 
-    evaluator = AnswerEvaluatorService(default_provider=MockEvaluationProvider())
-    evaluator.evaluate_answer(db=db_session, question_id=q.id, candidate_answer="Redis TTL caches expire keys automatically.", session_id=session.id)
-
-    concluded = session_service.end_interview(session_id=session.id, db=db_session)
-    assert concluded.status == "COMPLETED"
+    with patch("app.services.background_evaluation.dispatch_session_evaluation", return_value=True) as mock_dispatch:
+        concluded = session_service.end_interview(session_id=session.id, db=db_session)
+    assert mock_dispatch.called
     assert concluded.completed_at is not None
-    assert concluded.completed_questions == 1
-    assert concluded.total_questions == 1
+    assert concluded.total_questions == 4
 
 
 # ==============================================================================
@@ -217,13 +233,14 @@ def test_end_interview_fully_evaluated_transitions_to_completed(db_session: Sess
 
 def test_asked_question_tracking_and_attempt_integration(db_session: Session, sample_resume: Resume):
     """Interview state accurately tracks asked questions, attempt counts, and latest scores."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
 
     # 1. Associate 2 questions
     q1 = InterviewQuestion(
         id=uuid4(),
         resume_id=sample_resume.id,
         session_id=session.id,
+        slot_position=1,
         question_text="Q1 text",
         category="Architecture",
         difficulty=3,
@@ -234,6 +251,7 @@ def test_asked_question_tracking_and_attempt_integration(db_session: Session, sa
         id=uuid4(),
         resume_id=sample_resume.id,
         session_id=session.id,
+        slot_position=2,
         question_text="Q2 text",
         category="Implementation",
         difficulty=4,
@@ -272,8 +290,8 @@ def test_asked_question_tracking_and_attempt_integration(db_session: Session, sa
 # ==============================================================================
 
 def test_tested_skills_technologies_and_relationships_tracking(db_session: Session, sample_resume: Resume):
-    """Interview state aggregates tested technologies, skills, projects, and relationships."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
+    """Interview state aggregates tested technologies, skills, projects, and relationships from evaluated answers."""
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
 
     q = InterviewQuestion(
         id=uuid4(),
@@ -289,6 +307,15 @@ def test_tested_skills_technologies_and_relationships_tracking(db_session: Sessi
         expected_concepts=["Consumer groups", "Partition rebalance"]
     )
     db_session.add(q)
+    db_session.flush()
+    db_session.add(InterviewAnswer(
+        id=uuid4(),
+        question_id=q.id,
+        session_id=session.id,
+        candidate_answer="We used consumer groups with manual offset commits.",
+        status="EVALUATED",
+        overall_score=80.0,
+    ))
     db_session.commit()
 
     state = session_service.get_interview_state(session_id=session.id, db=db_session)
@@ -361,7 +388,7 @@ def test_update_difficulty_bounds(db_session: Session, sample_resume: Resume):
 
 def test_progress_tracking_and_duration_calculation(db_session: Session, sample_resume: Resume):
     """Interview state calculates accurate progress percentages and duration."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, generate_question_plan=False)
 
     # Empty session
     state_empty = session_service.get_interview_state(session_id=session.id, db=db_session)
@@ -374,10 +401,10 @@ def test_progress_tracking_and_duration_calculation(db_session: Session, sample_
 
 def test_session_recovery_after_reloading_persisted_state(db_session: Session, sample_resume: Resume):
     """State stored in PostgreSQL survives session close and reload."""
-    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, initial_difficulty=4)
+    session = session_service.create_session(resume_id=sample_resume.id, db=db_session, initial_difficulty=4, generate_question_plan=False)
     session_id = session.id
 
-    # Update difficulty and conclude
+    # Update difficulty and conclude (< 4 answered -> ABANDONED per O4)
     session_service.update_difficulty(session_id, 5, db_session)
     session_service.end_interview(session_id, db_session, reason="FINISHED_ALL")
 
@@ -388,7 +415,7 @@ def test_session_recovery_after_reloading_persisted_state(db_session: Session, s
     reloaded = db_session.query(InterviewSession).filter(InterviewSession.id == session_id).first()
     assert reloaded is not None
     assert reloaded.current_difficulty == 5
-    assert reloaded.status == "ENDED"
+    assert reloaded.status == "ABANDONED"
     assert reloaded.completed_at is not None
     assert reloaded.session_state.get("end_reason") == "FINISHED_ALL"
 
@@ -399,7 +426,7 @@ def test_session_recovery_after_reloading_persisted_state(db_session: Session, s
 
 def test_api_session_lifecycle_flow(client: TestClient, sample_resume: Resume):
     """End-to-end API test exercising POST /start, GET /state, PATCH /difficulty, POST /end."""
-    # 1. Start interview via POST /api/v1/sessions/start
+    # 1. Start interview via POST /api/v1/sessions/start (creates 6 slots atomically)
     start_resp = client.post(
         "/api/v1/sessions/start",
         json={"resume_id": str(sample_resume.id), "initial_difficulty": 3}
@@ -409,13 +436,14 @@ def test_api_session_lifecycle_flow(client: TestClient, sample_resume: Resume):
     session_id = sess_data["id"]
     assert sess_data["status"] == "IN_PROGRESS"
     assert sess_data["current_difficulty"] == 3
+    assert sess_data["total_questions"] == 6
 
     # 2. Get initial interview state via GET /api/v1/sessions/{id}/state
     state_resp1 = client.get(f"/api/v1/sessions/{session_id}/state")
     assert state_resp1.status_code == 200
     state1 = state_resp1.json()
     assert state1["session_id"] == session_id
-    assert state1["progress"]["total_questions"] == 0
+    assert state1["progress"]["total_questions"] == 6
 
     # 3. Update difficulty via PATCH /api/v1/sessions/{id}/difficulty
     patch_resp = client.patch(
@@ -425,18 +453,18 @@ def test_api_session_lifecycle_flow(client: TestClient, sample_resume: Resume):
     assert patch_resp.status_code == 200
     assert patch_resp.json()["current_difficulty"] == 4
 
-    # 4. End interview via POST /api/v1/sessions/{id}/end
+    # 4. End interview early (< 4 answered -> ABANDONED per O4)
     end_resp = client.post(
         f"/api/v1/sessions/{session_id}/end",
         json={"reason": "NORMAL_COMPLETION", "feedback_notes": "Well done."}
     )
     assert end_resp.status_code == 200
-    assert end_resp.json()["status"] == "ENDED"
+    assert end_resp.json()["status"] == "ABANDONED"
     assert end_resp.json()["completed_at"] is not None
 
     # 5. Verify concluded state
     state_resp2 = client.get(f"/api/v1/sessions/{session_id}/state")
     assert state_resp2.status_code == 200
     state2 = state_resp2.json()
-    assert state2["status"] == "ENDED"
+    assert state2["status"] == "ABANDONED"
     assert state2["completed_at"] is not None

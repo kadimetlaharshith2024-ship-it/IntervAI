@@ -24,13 +24,14 @@ from app.models.resume import Resume
 from app.models.skill import Skill, ResumeSkill, UserSkillLevel
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.user import User
+from app.models.question_bank import QuestionBankQuestion
 from app.models import Base
 from app.services.user_skill_level_service import UserSkillLevelService, get_user_skill_level_service
 from app.services.session_service import session_service
 
 
 def _create_completed_session(db_session: Session, user: User, resume: Resume, score: float) -> InterviewSession:
-    """Helper to create a completed session with given score."""
+    """Helper to create a completed session with 4 evaluated answers (spec O3)."""
     session = InterviewSession(
         id=uuid4(),
         user_id=user.id,
@@ -38,7 +39,7 @@ def _create_completed_session(db_session: Session, user: User, resume: Resume, s
         status="COMPLETED",
         current_difficulty=3,
         overall_score=score,
-        completed_questions=2,
+        completed_questions=4,
         total_questions=6,
         session_state={"end_reason": "USER_COMPLETED"},
         started_at=datetime.now(timezone.utc),
@@ -47,27 +48,29 @@ def _create_completed_session(db_session: Session, user: User, resume: Resume, s
     db_session.add(session)
     db_session.commit()
     
-    # Add 2 evaluated answers for Python
-    q1 = InterviewQuestion(
-        id=uuid4(), session_id=session.id, resume_id=resume.id,
-        question_text="Python Q1", category="Fundamentals", difficulty=3, target_entity="Python"
-    )
-    q2 = InterviewQuestion(
-        id=uuid4(), session_id=session.id, resume_id=resume.id,
-        question_text="Python Q2", category="Implementation", difficulty=3, target_entity="Python"
-    )
-    db_session.add_all([q1, q2])
+    # Add 4 evaluated answers for Python (spec O3 minimum = 4)
+    questions = [
+        InterviewQuestion(
+            id=uuid4(), session_id=session.id, resume_id=resume.id,
+            question_text=f"Python Q{i}", category="Fundamentals", difficulty=3,
+            slot_position=i if i <= 3 else i,
+            slot_type="skills" if i <= 3 else "project",
+            question_type="skills" if i <= 3 else "project",
+            target_entity="Python",
+        )
+        for i in range(1, 5)
+    ]
+    db_session.add_all(questions)
     db_session.flush()
     
-    ans1 = InterviewAnswer(
-        id=uuid4(), question_id=q1.id, session_id=session.id,
-        candidate_answer="Answer", status="EVALUATED", overall_score=score, evaluation_confidence=0.9
-    )
-    ans2 = InterviewAnswer(
-        id=uuid4(), question_id=q2.id, session_id=session.id,
-        candidate_answer="Answer", status="EVALUATED", overall_score=score, evaluation_confidence=0.9
-    )
-    db_session.add_all([ans1, ans2])
+    answers = [
+        InterviewAnswer(
+            id=uuid4(), question_id=q.id, session_id=session.id,
+            candidate_answer="Answer", status="EVALUATED", overall_score=score, evaluation_confidence=0.9
+        )
+        for q in questions
+    ]
+    db_session.add_all(answers)
     db_session.commit()
     
     return session
@@ -130,6 +133,25 @@ def test_resume(db_session: Session, test_user: User) -> Resume:
     rsk2 = ResumeSkill(resume_id=resume.id, skill_id=2, extraction_confidence=0.90)
     rsk3 = ResumeSkill(resume_id=resume.id, skill_id=3, extraction_confidence=0.88)
     db_session.add_all([rsk1, rsk2, rsk3])
+
+    # Seed minimal active bank questions (D2: empty bank is a clear error)
+    for sk in (sk1, sk2, sk3):
+        for lvl in (1, 2, 3, 4):
+            db_session.add(QuestionBankQuestion(
+                id=uuid4(),
+                question_id=f"TEST_{sk.canonical_name.upper()}_L{lvl}",
+                skill=sk.canonical_name.lower(),
+                skill_id=sk.id,
+                topic="Core",
+                difficulty_level=lvl,
+                question_type="concept",
+                question=f"How does {sk.canonical_name} handle level {lvl} workloads?",
+                expected_concepts=["design"],
+                key_points=["Explain mechanism", "Give example"],
+                is_active=True,
+                source="synthetic_test",
+            ))
+
     db_session.commit()
     db_session.refresh(resume)
     return resume
@@ -219,47 +241,35 @@ class TestUserSkillLevelService:
         test_session.session_state = {"end_reason": "USER_COMPLETED"}
         db_session.commit()
         
-        # Add evaluated answers for Python skill
+        # Add 4 evaluated answers (spec O3 minimum = 4)
         q1 = InterviewQuestion(
-            id=uuid4(),
-            session_id=test_session.id,
-            resume_id=test_resume.id,
-            question_text="Python question 1",
-            category="Fundamentals",
-            difficulty=3,
-            target_entity="Python"
+            id=uuid4(), session_id=test_session.id, resume_id=test_resume.id,
+            question_text="Python question 1", category="Fundamentals", difficulty=3,
+            slot_position=1, slot_type="skills", target_entity="Python"
         )
         q2 = InterviewQuestion(
-            id=uuid4(),
-            session_id=test_session.id,
-            resume_id=test_resume.id,
-            question_text="Python question 2",
-            category="Implementation",
-            difficulty=3,
-            target_entity="Python"
+            id=uuid4(), session_id=test_session.id, resume_id=test_resume.id,
+            question_text="Python question 2", category="Implementation", difficulty=3,
+            slot_position=2, slot_type="skills", target_entity="Python"
         )
-        db_session.add_all([q1, q2])
+        q3 = InterviewQuestion(
+            id=uuid4(), session_id=test_session.id, resume_id=test_resume.id,
+            question_text="Python question 3", category="Implementation", difficulty=3,
+            slot_position=3, slot_type="skills", target_entity="Python"
+        )
+        q4 = InterviewQuestion(
+            id=uuid4(), session_id=test_session.id, resume_id=test_resume.id,
+            question_text="Project question 4", category="Architecture", difficulty=3,
+            slot_position=4, slot_type="project", question_type="project", target_entity="FastAPI"
+        )
+        db_session.add_all([q1, q2, q3, q4])
         db_session.flush()
         
-        ans1 = InterviewAnswer(
-            id=uuid4(),
-            question_id=q1.id,
-            session_id=test_session.id,
-            candidate_answer="Excellent answer",
-            status="EVALUATED",
-            overall_score=90.0,
-            evaluation_confidence=0.9,
-        )
-        ans2 = InterviewAnswer(
-            id=uuid4(),
-            question_id=q2.id,
-            session_id=test_session.id,
-            candidate_answer="Excellent answer",
-            status="EVALUATED",
-            overall_score=88.0,
-            evaluation_confidence=0.9,
-        )
-        db_session.add_all([ans1, ans2])
+        ans1 = InterviewAnswer(id=uuid4(), question_id=q1.id, session_id=test_session.id, candidate_answer="Excellent answer", status="EVALUATED", overall_score=90.0, evaluation_confidence=0.9)
+        ans2 = InterviewAnswer(id=uuid4(), question_id=q2.id, session_id=test_session.id, candidate_answer="Excellent answer", status="EVALUATED", overall_score=88.0, evaluation_confidence=0.9)
+        ans3 = InterviewAnswer(id=uuid4(), question_id=q3.id, session_id=test_session.id, candidate_answer="Excellent answer", status="EVALUATED", overall_score=89.0, evaluation_confidence=0.9)
+        ans4 = InterviewAnswer(id=uuid4(), question_id=q4.id, session_id=test_session.id, candidate_answer="Excellent answer", status="EVALUATED", overall_score=90.0, evaluation_confidence=0.9)
+        db_session.add_all([ans1, ans2, ans3, ans4])
         db_session.commit()
         
         # Update levels
@@ -286,10 +296,9 @@ class TestUserSkillLevelService:
         db_session.add(level)
         db_session.commit()
         
-        # Create a COMPLETED session with very low score
-        # Need average low enough to push EWMA below 55 (level 2 threshold)
-        # EWMA = 0.3 * avg + 0.7 * 65 < 55 => 0.3 * avg < 55 - 45.5 = 9.5 => avg < 31.67
-        session = _create_completed_session(db_session, test_user, test_resume, 25.0)
+        # With O2 hysteresis margin=3.0, dropping from level 3 (low=55) requires EWMA < 52.0.
+        # 0.3 * 20 + 0.7 * 65 = 51.5 < 52.0
+        session = _create_completed_session(db_session, test_user, test_resume, 20.0)
         
         # Update levels
         result = service.update_levels_from_session(session.id)
@@ -481,46 +490,18 @@ class TestUserSkillLevelService:
         test_session.session_state = {"end_reason": "USER_COMPLETED"}
         db_session.commit()
         
-        q1 = InterviewQuestion(
-            id=uuid4(),
-            session_id=test_session.id,
-            resume_id=test_resume.id,
-            question_text="Python question 1",
-            category="Fundamentals",
-            difficulty=3,
-            target_entity="Python"
-        )
-        q2 = InterviewQuestion(
-            id=uuid4(),
-            session_id=test_session.id,
-            resume_id=test_resume.id,
-            question_text="Python question 2",
-            category="Implementation",
-            difficulty=3,
-            target_entity="Python"
-        )
-        db_session.add_all([q1, q2])
+        q1 = InterviewQuestion(id=uuid4(), session_id=test_session.id, resume_id=test_resume.id, question_text="Python question 1", category="Fundamentals", difficulty=3, slot_position=1, slot_type="skills", target_entity="Python")
+        q2 = InterviewQuestion(id=uuid4(), session_id=test_session.id, resume_id=test_resume.id, question_text="Python question 2", category="Implementation", difficulty=3, slot_position=2, slot_type="skills", target_entity="Python")
+        q3 = InterviewQuestion(id=uuid4(), session_id=test_session.id, resume_id=test_resume.id, question_text="Python question 3", category="Implementation", difficulty=3, slot_position=3, slot_type="skills", target_entity="Python")
+        q4 = InterviewQuestion(id=uuid4(), session_id=test_session.id, resume_id=test_resume.id, question_text="Project question 4", category="Architecture", difficulty=3, slot_position=4, slot_type="project", question_type="project", target_entity="FastAPI")
+        db_session.add_all([q1, q2, q3, q4])
         db_session.flush()
         
-        ans1 = InterviewAnswer(
-            id=uuid4(),
-            question_id=q1.id,
-            session_id=test_session.id,
-            candidate_answer="Good answer",
-            status="EVALUATED",
-            overall_score=85.0,
-            evaluation_confidence=0.9,
-        )
-        ans2 = InterviewAnswer(
-            id=uuid4(),
-            question_id=q2.id,
-            session_id=test_session.id,
-            candidate_answer="Good answer",
-            status="EVALUATED",
-            overall_score=87.0,
-            evaluation_confidence=0.9,
-        )
-        db_session.add_all([ans1, ans2])
+        ans1 = InterviewAnswer(id=uuid4(), question_id=q1.id, session_id=test_session.id, candidate_answer="Good answer", status="EVALUATED", overall_score=85.0, evaluation_confidence=0.9)
+        ans2 = InterviewAnswer(id=uuid4(), question_id=q2.id, session_id=test_session.id, candidate_answer="Good answer", status="EVALUATED", overall_score=87.0, evaluation_confidence=0.9)
+        ans3 = InterviewAnswer(id=uuid4(), question_id=q3.id, session_id=test_session.id, candidate_answer="Good answer", status="EVALUATED", overall_score=86.0, evaluation_confidence=0.9)
+        ans4 = InterviewAnswer(id=uuid4(), question_id=q4.id, session_id=test_session.id, candidate_answer="Good answer", status="EVALUATED", overall_score=85.0, evaluation_confidence=0.9)
+        db_session.add_all([ans1, ans2, ans3, ans4])
         db_session.commit()
         
         # First update
@@ -577,24 +558,35 @@ class TestUserSkillLevelService:
         )
         session2 = InterviewSession(
             id=uuid4(), user_id=user2.id, resume_id=resume2.id,
-            status="COMPLETED", current_difficulty=3, overall_score=40.0,
-            completed_questions=2, total_questions=6,
+            status="COMPLETED", current_difficulty=3, overall_score=30.0,
+            completed_questions=4, total_questions=6,
             session_state={"end_reason": "USER_COMPLETED"},
             started_at=datetime.now(timezone.utc), completed_at=datetime.now(timezone.utc)
         )
         db_session.add_all([session1, session2])
         db_session.commit()
         
-        # Add answers for both sessions
+        # Add 4 evaluated answers for both sessions (spec O3 minimum = 4)
         for sess in [session1, session2]:
-            q1 = InterviewQuestion(id=uuid4(), session_id=sess.id, resume_id=sess.resume_id, question_text="Q1", category="Fundamentals", difficulty=3, target_entity="Python")
-            q2 = InterviewQuestion(id=uuid4(), session_id=sess.id, resume_id=sess.resume_id, question_text="Q2", category="Implementation", difficulty=3, target_entity="Python")
-            db_session.add_all([q1, q2])
+            qs = [
+                InterviewQuestion(
+                    id=uuid4(), session_id=sess.id, resume_id=sess.resume_id,
+                    question_text=f"Q{i}", category="Fundamentals", difficulty=3,
+                    slot_position=i,
+                    slot_type="skills" if i <= 3 else "project",
+                    question_type="skills" if i <= 3 else "project",
+                    target_entity="Python" if i <= 3 else "FastAPI",
+                )
+                for i in range(1, 5)
+            ]
+            db_session.add_all(qs)
             db_session.flush()
-            
-            ans1 = InterviewAnswer(id=uuid4(), question_id=q1.id, session_id=sess.id, candidate_answer="Ans", status="EVALUATED", overall_score=sess.overall_score, evaluation_confidence=0.9)
-            ans2 = InterviewAnswer(id=uuid4(), question_id=q2.id, session_id=sess.id, candidate_answer="Ans", status="EVALUATED", overall_score=sess.overall_score, evaluation_confidence=0.9)
-            db_session.add_all([ans1, ans2])
+            for q in qs:
+                db_session.add(InterviewAnswer(
+                    id=uuid4(), question_id=q.id, session_id=sess.id,
+                    candidate_answer="Ans", status="EVALUATED",
+                    overall_score=sess.overall_score, evaluation_confidence=0.9,
+                ))
         db_session.commit()
         
         # Update levels for both
@@ -752,36 +744,35 @@ class TestWorkedExample:
         # EWMA = 0.3 * 90 + 0.7 * 50 = 27 + 35 = 62
         assert 60 <= updated.ewma_score <= 64
         
-        # Interview 2: Outlier (95) - should only go one more step to 4
+        # Interview 2: Outlier (95) -> EWMA = 0.3*95 + 0.7*62 = 71.9.
+        # With O2 hysteresis margin=3.0 (high_bound=70, needs >= 73.0), level holds at 3!
         session2 = _create_completed_session(db_session, test_user, test_resume, 95.0)
         result2 = service.update_levels_from_session(session2.id)
         
         assert result2["success"] is True
         assert result2["skills"][0]["old_level"] == 3
-        assert result2["skills"][0]["new_level"] == 4  # One step up
-        
-        updated = db_session.query(UserSkillLevel).filter(
-            UserSkillLevel.user_id == test_user.id,
-            UserSkillLevel.skill_id == 1
-        ).first()
-        assert updated.level == 4
-        # EWMA = 0.3 * 95 + 0.7 * 62 = 28.5 + 43.4 = 71.9
-        assert 70 <= updated.ewma_score <= 74
-        
-        # Interview 3: Back to normal (60) - should step down to 3
-        session3 = _create_completed_session(db_session, test_user, test_resume, 60.0)
-        result3 = service.update_levels_from_session(session3.id)
-        
-        assert result3["success"] is True
-        assert result3["skills"][0]["old_level"] == 4
-        assert result3["skills"][0]["new_level"] == 3  # One step down
+        assert result2["skills"][0]["new_level"] == 3
         
         updated = db_session.query(UserSkillLevel).filter(
             UserSkillLevel.user_id == test_user.id,
             UserSkillLevel.skill_id == 1
         ).first()
         assert updated.level == 3
-        # EWMA = 0.3 * 60 + 0.7 * 71.9 = 18 + 50.33 = 68.33
+        assert 70 <= updated.ewma_score <= 74
+        
+        # Interview 3: Back to normal (60) -> EWMA = 0.3*60 + 0.7*71.9 = 68.33, holds at 3
+        session3 = _create_completed_session(db_session, test_user, test_resume, 60.0)
+        result3 = service.update_levels_from_session(session3.id)
+        
+        assert result3["success"] is True
+        assert result3["skills"][0]["old_level"] == 3
+        assert result3["skills"][0]["new_level"] == 3
+        
+        updated = db_session.query(UserSkillLevel).filter(
+            UserSkillLevel.user_id == test_user.id,
+            UserSkillLevel.skill_id == 1
+        ).first()
+        assert updated.level == 3
         assert 66 <= updated.ewma_score <= 70
 
 

@@ -195,6 +195,37 @@ class TestPrivacyGateUnit:
 class TestPrivacyGateAPIIntegration:
     """Integration tests verifying HTTP 201 acceptance, automatic sanitization, and DB safety."""
 
+    @pytest.fixture(autouse=True)
+    def isolated_api_db(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+        from app.core.database import get_db
+        from app.models import Base
+
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+        def _override_get_db():
+            db = TestingSessionLocal()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = _override_get_db
+        try:
+            yield
+        finally:
+            app.dependency_overrides.clear()
+            Base.metadata.drop_all(engine)
+            engine.dispose()
+
     def test_upload_accepted_and_sanitizes_email(self):
         leaky_text = "Candidate With Email\nEmail: dev.leak@gmail.com\nPython, FastAPI Developer"
         with patch("app.services.resume_service.extract_pdf_content", return_value=leaky_text):

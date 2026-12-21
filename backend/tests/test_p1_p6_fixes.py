@@ -265,30 +265,31 @@ class TestDifficultyCarryOver:
             generate_question_plan=False
         )
         
-        # Add a skill question and answer with high score
-        skill_q = InterviewQuestion(
-            id=uuid4(), session_id=session1.id, resume_id=test_resume_with_projects.id,
-            question_text="Python question", difficulty=2, category="Fundamentals",
-            question_type="skills", target_entity="Python", slot_status="READY",
-            slot_position=1, source="bank", source_question_id=uuid4(),
-            slot_type="skills", evidence_ids=[], expected_concepts=["Python"],
-            rationale="Test", created_at=datetime.now(timezone.utc), version=1
-        )
-        db_session.add(skill_q)
-        db_session.flush()
-        
-        ans1 = InterviewAnswer(
-            id=uuid4(), question_id=skill_q.id, session_id=session1.id,
-            candidate_answer="Excellent answer", status="EVALUATED",
-            overall_score=95.0, evaluation_confidence=0.9
-        )
-        db_session.add(ans1)
+        # Add 4 evaluated answers with high score (spec O3 minimum = 4)
+        for pos in range(1, 5):
+            sq = InterviewQuestion(
+                id=uuid4(), session_id=session1.id, resume_id=test_resume_with_projects.id,
+                question_text=f"Python question {pos}", difficulty=2, category="Fundamentals",
+                question_type="skills" if pos <= 3 else "project",
+                target_entity="Python", slot_status="READY",
+                slot_position=pos, source="bank", source_question_id=uuid4() if pos <= 3 else None,
+                slot_type="skills" if pos <= 3 else "project",
+                evidence_ids=[], expected_concepts=["Python"],
+                rationale="Test", created_at=datetime.now(timezone.utc), version=1
+            )
+            db_session.add(sq)
+            db_session.flush()
+            db_session.add(InterviewAnswer(
+                id=uuid4(), question_id=sq.id, session_id=session1.id,
+                candidate_answer="Excellent answer", status="EVALUATED",
+                overall_score=95.0, evaluation_confidence=0.9
+            ))
         
         # End session with high score
         session1.status = "COMPLETED"
         session1.overall_score = 95.0
-        session1.completed_questions = 1
-        session1.total_questions = 1
+        session1.completed_questions = 4
+        session1.total_questions = 4
         session1.session_state = {**session1.session_state, "end_reason": "USER_COMPLETED"}
         db_session.commit()
         
@@ -338,28 +339,30 @@ class TestDifficultyCarryOver:
             generate_question_plan=False
         )
         
-        skill_q = InterviewQuestion(
-            id=uuid4(), session_id=session1.id, resume_id=test_resume_with_projects.id,
-            question_text="Python question", difficulty=3, category="Fundamentals",
-            question_type="skills", target_entity="Python", slot_status="READY",
-            slot_position=1, source="bank", source_question_id=uuid4(),
-            slot_type="skills", evidence_ids=[], expected_concepts=["Python"],
-            rationale="Test", created_at=datetime.now(timezone.utc), version=1
-        )
-        db_session.add(skill_q)
-        db_session.flush()
-        
-        ans1 = InterviewAnswer(
-            id=uuid4(), question_id=skill_q.id, session_id=session1.id,
-            candidate_answer="Poor answer", status="EVALUATED",
-            overall_score=25.0, evaluation_confidence=0.9
-        )
-        db_session.add(ans1)
+        # 4 evaluated answers with score 20.0 (EWMA = 0.3*20 + 0.7*65 = 51.5 < 52.0 hysteresis bound)
+        for pos in range(1, 5):
+            sq = InterviewQuestion(
+                id=uuid4(), session_id=session1.id, resume_id=test_resume_with_projects.id,
+                question_text=f"Python question {pos}", difficulty=3, category="Fundamentals",
+                question_type="skills" if pos <= 3 else "project",
+                target_entity="Python", slot_status="READY",
+                slot_position=pos, source="bank", source_question_id=uuid4() if pos <= 3 else None,
+                slot_type="skills" if pos <= 3 else "project",
+                evidence_ids=[], expected_concepts=["Python"],
+                rationale="Test", created_at=datetime.now(timezone.utc), version=1
+            )
+            db_session.add(sq)
+            db_session.flush()
+            db_session.add(InterviewAnswer(
+                id=uuid4(), question_id=sq.id, session_id=session1.id,
+                candidate_answer="Poor answer", status="EVALUATED",
+                overall_score=20.0, evaluation_confidence=0.9
+            ))
         
         session1.status = "COMPLETED"
-        session1.overall_score = 25.0
-        session1.completed_questions = 1
-        session1.total_questions = 1
+        session1.overall_score = 20.0
+        session1.completed_questions = 4
+        session1.total_questions = 4
         session1.session_state = {**session1.session_state, "end_reason": "USER_COMPLETED"}
         db_session.commit()
         

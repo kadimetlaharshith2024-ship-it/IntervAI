@@ -76,6 +76,9 @@ def db_session():
     engine = get_test_engine()
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -311,7 +314,7 @@ def test_knowledge_state_marks_topic_covered_after_question(db_session: Session,
     mock_select = QuestionBankMock(db_session)
 
     with patch.object(question_bank_service, 'select_questions_for_candidate', side_effect=mock_select):
-        session = session_service.create_session(resume_id=populated_resume.id, db=db_session)
+        session = session_service.create_session(resume_id=populated_resume.id, db=db_session, generate_question_plan=False)
         session_id = session.id
 
         # Generate first question (uses question bank for skills phase)
@@ -344,7 +347,7 @@ def test_knowledge_state_progression_through_multiple_questions(db_session: Sess
     mock_select = QuestionBankMock(db_session)
 
     with patch.object(question_bank_service, 'select_questions_for_candidate', side_effect=mock_select):
-        session = session_service.create_session(resume_id=populated_resume.id, db=db_session)
+        session = session_service.create_session(resume_id=populated_resume.id, db=db_session, generate_question_plan=False)
         session_id = session.id
 
         # Question 1
@@ -390,7 +393,7 @@ def test_knowledge_state_marks_adequately_assessed_after_good_score(db_session: 
     mock_select = QuestionBankMock(db_session)
 
     with patch.object(question_bank_service, 'select_questions_for_candidate', side_effect=mock_select):
-        session = session_service.create_session(resume_id=populated_resume.id, db=db_session)
+        session = session_service.create_session(resume_id=populated_resume.id, db=db_session, generate_question_plan=False)
         session_id = session.id
 
         # First question
@@ -492,7 +495,7 @@ def test_knowledge_state_persists_across_session_reload(db_session: Session, pop
     mock_select = QuestionBankMock(db_session)
 
     with patch.object(question_bank_service, 'select_questions_for_candidate', side_effect=mock_select):
-        session = session_service.create_session(resume_id=populated_resume.id, db=db_session)
+        session = session_service.create_session(resume_id=populated_resume.id, db=db_session, generate_question_plan=False)
         session_id = session.id
 
         resp = adaptive_selection_engine.select_and_generate_next_question(

@@ -235,7 +235,7 @@ def test_duplicate_candidate_automatically_skipped_and_different_valid_question_
     """
     # Create session without background generation (mock it)
     with patch('app.services.adaptive_selection_service.background_generate_project_question'):
-        session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+        session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
     
     # Pre-existing questions: Q1, Q2, Q3 (skills phase complete) so next is Q4 (project phase)
     q1 = InterviewQuestion(
@@ -433,7 +433,7 @@ def test_multiple_duplicate_candidates_skipped_until_valid_candidate_found(
     the engine discards each rejected candidate, accumulates exclusions, and continues
     until a valid alternative candidate passes validation.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
 
     # Pre-existing questions
     q1 = InterviewQuestion(
@@ -521,7 +521,7 @@ def test_rejected_candidates_not_persisted_or_counted_as_asked_questions(
     create ghost InterviewQuestion records, and never mark knowledge state topics
     as QUESTION_ASKED prematurely.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
     k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db_session)
 
     # Verify initial coverage status of Docker and Redis
@@ -579,7 +579,7 @@ def test_retry_attempts_exclude_previously_rejected_concepts(
     Proves that subsequent candidate attempts receive excluded_topics and
     excluded_question_texts from prior rejected candidate attempts.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
 
     rejected_text_1 = "How did you set up Redis caching?"
     captured_reqs = []
@@ -628,7 +628,7 @@ def test_timeout_or_exhausted_retry_budget_produces_recoverable_failure(
     2. Session status remains 'IN_PROGRESS' (does not end or corrupt session).
     3. User can retry safely.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
 
     # Insert 1 evaluated question/answer to ensure history exists
     existing_q = InterviewQuestion(
@@ -692,7 +692,7 @@ def test_candidate_timeout_produces_recoverable_failure(
     2. Returns status='EVIDENCE_UNAVAILABLE' with error_code='timeout'.
     3. Session status remains 'IN_PROGRESS'.
     """
-    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session)
+    session = session_service.create_session(resume_id=multi_topic_resume.id, db=db_session, generate_question_plan=False)
 
     # Set timeout budget to tiny fraction of second
     cfg = AdaptiveSelectionConfig(max_candidate_retries=4, candidate_timeout_seconds=0.001)
@@ -730,7 +730,8 @@ def test_genuine_question_budget_exhaustion_completes_session_correctly(
     session = session_service.create_session(
         resume_id=multi_topic_resume.id,
         db=db_session,
-        session_metadata={"adaptive_config": {"max_questions": 2}}
+        session_metadata={"adaptive_config": {"max_questions": 2}},
+        generate_question_plan=False,
     )
 
     # Add 2 questions and evaluated answers to reach budget
