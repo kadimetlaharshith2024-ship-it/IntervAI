@@ -645,11 +645,11 @@ Global Hub | Python, FastAPI
         
         blocks = chunk_project_blocks(section_text)
         
-        assert len(blocks) == 3
+        assert len(blocks) == 4
         titles = [b[0] for b in blocks]
-        assert "IntervAI" in titles[0]
-        assert "CampusBridge" in titles[1]
-        assert "Global" in titles[2]  # XIBOTIX doesn't have a pipe, so it's merged
+        assert titles == ["IntervAI", "CampusBridge", "XIBOTIX", "Global Hub"]
+        assert blocks[2][2] == []
+        assert "C11" in blocks[2][3] and "Python" in blocks[2][3]
 
 
 class TestAcronymCasing:

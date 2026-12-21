@@ -16,6 +16,7 @@ from app.core.canonicalizer import (
     sanitize_entity_label,
     extract_non_overlapping_entities,
     clean_project_title,
+    is_tech_stack_or_tool_list,
     CANONICAL_TAXONOMY,
     ALIAS_INDEX,
     DEPLOYMENT_TARGETS,
@@ -78,28 +79,331 @@ def calculate_calibrated_confidence(
     return round(min(max(score, 0.40), 0.99), 2)
 
 
+LINK_OR_REPO_LINE_RE = re.compile(
+    r"^(?:github|gitlab|bitbucket|live\s+demo|demo|view\s+code|repo|repository|deployed|website|link|url)\b|github\s+live\s+demo",
+    flags=re.IGNORECASE,
+)
+
+TECH_STACK_PREFIX_RE = re.compile(
+    r"(?i)^(?:tech(?:nology)?\s*stack|technologies(?:\s+used)?|tools(?:\s*(?:&|and)\s*technologies)?|"
+    r"environment|core\s*stack|frameworks|libraries|platforms|stack)\s*[:=]"
+)
+
+SECTION_HEADING_KEYWORDS = {
+    "projects", "experience", "education", "skills", "achievements",
+    "certifications", "publications", "languages", "leadership",
+    "summary", "objective", "profile", "about", "references",
+    "awards", "honors", "hackathons", "competitions", "courses",
+    "licenses", "patents", "volunteer", "interests",
+}
+
+DASH_SUBTITLE_SPLIT_RE = re.compile(r"\s+(?:[-–—]{1,2})\s+")
+
+CLAIM_VERB_RE = re.compile(
+    r"(?i)\b(?:achieved|improved|reduced|increased|optimized|built|designed|"
+    r"implemented|created|developed|engineered|secured|integrated|deployed)\b"
+)
+
+
+def is_body_line(raw_line: str) -> bool:
+    """Detect body lines by layout: indented lines or any non-alphanumeric leading glyph (including U+FFFD)."""
+    if not raw_line or not raw_line.strip():
+        return False
+    if raw_line.startswith(("  ", "\t")):
+        return True
+    first_char = raw_line.lstrip()[0]
+    return not first_char.isalnum()
+
+
+def strip_leading_marker(line: str) -> str:
+    """Remove any leading non-alphanumeric bullet glyph and surrounding whitespace."""
+    cleaned = line.strip()
+    while cleaned and not cleaned[0].isalnum():
+        cleaned = cleaned[1:].lstrip()
+    return cleaned
+
+
+def is_link_or_repo_line(line: str) -> bool:
+    return bool(LINK_OR_REPO_LINE_RE.search(line.strip()))
+
+
+def _dedupe_preserve_order(items: List[str]) -> List[str]:
+    seen: Set[str] = set()
+    result: List[str] = []
+    for item in items:
+        key = item.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(item.strip())
+    return result
+
+
+def _extract_technologies_from_text(text: str, alias_index: Dict[str, str]) -> List[str]:
+    entities = extract_non_overlapping_entities(text, alias_index)
+    techs = [
+        canon_ent
+        for canon_ent, _, _ in entities
+        if canon_ent and canon_ent.lower() not in {"github", "gitlab", "general", "unknown", "redacted"}
+    ]
+    return _dedupe_preserve_order(techs)
+
+
+def is_tech_only_line(line: str, alias_index: Dict[str, str]) -> bool:
+    """Return True when a line is a tech-stack header or contains only known technology tokens."""
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if TECH_STACK_PREFIX_RE.match(stripped):
+        return True
+
+    # Remove parenthetical lists before splitting so "React (Vite, Tailwind CSS), Java" stays intact
+    outer_text = re.sub(r"\([^)]*\)", "", stripped).strip()
+    parts = [p.strip() for p in re.split(r"[,;|/]+", outer_text) if p.strip()]
+    if not parts:
+        return False
+
+    matched_parts = 0
+    for part in parts:
+        key = re.sub(r"\s+", " ", part).strip().lower()
+        key_no_space = key.replace(" ", "")
+        if key in alias_index or key in DEPLOYMENT_TARGETS or key_no_space in alias_index:
+            matched_parts += 1
+
+    # Every token matching the skills table means this line is never a project title
+    if matched_parts == len(parts):
+        return True
+
+    # Handle bare comma-separated tech lists (no pipe header) when a majority are known skills
+    if (
+        "|" not in stripped
+        and len(parts) >= 2
+        and not stripped.endswith((".", "?", "!"))
+        and not re.search(r"\b(?:built|developed|implemented|using|with|under|supervision)\b", stripped, re.IGNORECASE)
+    ):
+        ratio = matched_parts / len(parts)
+        if ratio >= 0.65 or (len(parts) >= 4 and ratio >= 0.50):
+            return True
+
+    return False
+
+
+def _parse_project_header(line: str, alias_index: Dict[str, str]) -> Tuple[Optional[str], List[str]]:
+    """Parse a project header line into (title, header_technologies).
+
+    Supports:
+    - 'Title - Subtitle | tech, tech |' and 'Title | tech, tech'
+    - 'Title — Subtitle Tech1, Tech2'
+    - 'Title' (no technologies)
+    """
+    stripped = line.strip()
+    if not stripped or is_body_line(line) or is_link_or_repo_line(stripped):
+        return None, []
+    if is_tech_only_line(stripped, alias_index):
+        return None, []
+
+    header_techs: List[str] = []
+    if "|" in stripped:
+        pipe_parts = [p.strip() for p in stripped.split("|") if p.strip()]
+        if not pipe_parts:
+            return None, []
+        title_segment = pipe_parts[0]
+        for tech_part in pipe_parts[1:]:
+            header_techs.extend(_extract_technologies_from_text(tech_part, alias_index))
+    else:
+        title_segment = stripped
+
+    dash_parts = [p.strip() for p in DASH_SUBTITLE_SPLIT_RE.split(title_segment) if p.strip()]
+    candidate_title = dash_parts[0] if dash_parts else title_segment
+
+    # Guard against subtitle fragments, section headings, or tech-only prefixes
+    if not candidate_title or not candidate_title[0].isupper():
+        return None, []
+    if candidate_title.endswith((".", ",", ";", ":", "?", "!")):
+        return None, []
+    if candidate_title.lower() in SECTION_HEADING_KEYWORDS:
+        return None, []
+    if is_tech_only_line(candidate_title, alias_index):
+        return None, []
+
+    title = clean_project_title(candidate_title)
+    if not title:
+        return None, []
+
+    # Pull inline technologies from dash subtitles / trailing tokens (excluding the title itself)
+    if len(dash_parts) > 1:
+        remainder = " ".join(dash_parts[1:])
+        header_techs.extend(_extract_technologies_from_text(remainder, alias_index))
+
+    return title, _dedupe_preserve_order(header_techs)
+
+
 def chunk_project_blocks(section_text: str) -> List[Tuple[Optional[str], Optional[str], List[str], List[str]]]:
+    """Segment project blocks by layout into (title, header_line, body_lines, header_technologies).
+
+    Supports one-line 'Title | tech, tech |', 'Title — Subtitle tech...', two-line
+    title + tech line, and projects without technologies or without bullets.
     """
-    Segment project blocks by layout:
-    - Title line (capitalized, not bullet, not tech stack, not sentence)
-    - Optional technology line (tech stack prefix or comma-separated tech list)
-    - Body lines (bullets, indented, or sentence fragments)
-    
-    Returns list of tuples: (project_title, header_evidence_line, list_of_body_lines, header_technologies)
-    Technologies come from the header line AND from skill matches in body lines.
-    """
-    from project_parser_v2 import chunk_project_blocks_v2
-    return chunk_project_blocks_v2(section_text, ALIAS_INDEX)
+    alias_index = ALIAS_INDEX
+    raw_lines = section_text.split("\n")
+    project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]] = []
+
+    current_title: Optional[str] = None
+    current_header_line: Optional[str] = None
+    current_body_lines: List[str] = []
+    current_header_techs: List[str] = []
+
+    def flush_current() -> None:
+        nonlocal current_title, current_header_line, current_body_lines, current_header_techs
+        if current_title:
+            project_blocks.append((
+                current_title,
+                current_header_line,
+                current_body_lines,
+                _dedupe_preserve_order(current_header_techs),
+            ))
+        current_title = None
+        current_header_line = None
+        current_body_lines = []
+        current_header_techs = []
+
+    i = 0
+    while i < len(raw_lines):
+        raw_line = raw_lines[i]
+        stripped = raw_line.strip()
+
+        if not stripped:
+            flush_current()
+            i += 1
+            continue
+
+        if is_link_or_repo_line(stripped):
+            i += 1
+            continue
+
+        if is_body_line(raw_line):
+            if current_title:
+                current_body_lines.append(raw_line.rstrip())
+            i += 1
+            continue
+
+        if is_tech_only_line(stripped, alias_index):
+            if current_title:
+                techs = _extract_technologies_from_text(stripped, alias_index)
+                current_header_techs.extend(techs)
+                if not current_body_lines and current_header_line:
+                    current_header_line = f"{current_header_line} | {stripped}"
+            i += 1
+            continue
+
+        parsed_title, header_techs = _parse_project_header(raw_line, alias_index)
+        if parsed_title:
+            # A lone capitalized word inside an active bullet block (not followed by a tech line)
+            # is usually a wrapped word from the previous bullet, not a new project title.
+            next_is_tech = False
+            if i + 1 < len(raw_lines):
+                next_raw = raw_lines[i + 1]
+                next_stripped = next_raw.strip()
+                next_is_tech = bool(
+                    next_stripped
+                    and not is_body_line(next_raw)
+                    and is_tech_only_line(next_stripped, alias_index)
+                )
+            is_single_word_continuation = (
+                bool(current_title and current_body_lines)
+                and "|" not in stripped
+                and not DASH_SUBTITLE_SPLIT_RE.search(stripped)
+                and len(stripped.split()) == 1
+                and not next_is_tech
+            )
+            if is_single_word_continuation:
+                current_body_lines.append(raw_line.rstrip())
+                i += 1
+                continue
+
+            flush_current()
+            current_title = parsed_title
+            current_header_line = stripped
+            current_header_techs = list(header_techs)
+            current_body_lines = []
+
+            # Consume an immediately following tech-only line as part of this project's header
+            if next_is_tech:
+                next_stripped = raw_lines[i + 1].strip()
+                current_header_techs.extend(_extract_technologies_from_text(next_stripped, alias_index))
+                current_header_line = f"{current_header_line} | {next_stripped}"
+                i += 1
+            i += 1
+            continue
+
+        # Non-title, non-bullet continuation line belongs to the active project body
+        if current_title:
+            current_body_lines.append(raw_line.rstrip())
+        i += 1
+
+    flush_current()
+    return project_blocks
 
 
-def extract_and_store_projects(resume_id: uuid.UUID, db: Session, project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]]) -> List[Project]:
-    """
-    Creates or updates Project records from extracted project blocks.
-    REPLACES existing projects for this resume (no duplicates).
-    Technologies come from header line AND body lines (skill matches).
-    """
-    from project_parser_v2 import extract_and_store_projects_v2
-    return extract_and_store_projects_v2(resume_id, db, project_blocks, ALIAS_INDEX)
+def extract_and_store_projects(
+    resume_id: uuid.UUID,
+    db: Session,
+    project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]],
+) -> List[Project]:
+    """Replace all Project records for a resume from parsed project blocks (no duplicates)."""
+    # Replace rather than append so re-analysis never duplicates projects
+    db.query(Project).filter(Project.resume_id == resume_id).delete(synchronize_session=False)
+    db.flush()
+
+    projects: List[Project] = []
+    for idx, block in enumerate(project_blocks, 1):
+        context_title, header_line, body_lines, header_technologies = block
+        if not context_title:
+            continue
+
+        clean_title, _ = privacy_guard.sanitize_text(context_title)
+        clean_title = clean_title.strip()
+        if not clean_title:
+            continue
+
+        body_technologies: List[str] = []
+        evidence_texts: List[str] = []
+        claims: List[str] = []
+
+        for raw_body_line in body_lines:
+            cleaned_line = strip_leading_marker(raw_body_line)
+            if not cleaned_line or is_link_or_repo_line(cleaned_line):
+                continue
+            sanitized_line, _ = privacy_guard.sanitize_text(cleaned_line)
+            sanitized_line = sanitized_line.strip()
+            if not sanitized_line:
+                continue
+
+            evidence_texts.append(sanitized_line)
+            body_technologies.extend(_extract_technologies_from_text(sanitized_line, ALIAS_INDEX))
+            if CLAIM_VERB_RE.search(sanitized_line):
+                claims.append(sanitized_line)
+
+        all_technologies = _dedupe_preserve_order(list(header_technologies) + body_technologies)
+        clean_header, _ = privacy_guard.sanitize_text(header_line or clean_title)
+        description_parts = [clean_header.strip()] + evidence_texts
+        raw_description = "\n".join(p for p in description_parts if p)
+
+        project = Project(
+            resume_id=resume_id,
+            project_identifier=f"P{idx}",
+            name=clean_title,
+            raw_description=raw_description,
+            structured_summary="\n".join(evidence_texts) if evidence_texts else None,
+            technologies=all_technologies,
+            claims=claims,
+            evidence_texts=evidence_texts,
+        )
+        db.add(project)
+        projects.append(project)
+
+    db.flush()
+    return projects
 
 
 def parse_experience_section(section_text: str, known_skills: Dict[str, str]) -> List[RelationshipTriplet]:
@@ -712,7 +1016,7 @@ def extract_and_store_relationships_advanced(resume_id, db: Session) -> List[Rel
         # Extract and store Project records with P1, P2, P3 identifiers
         extract_and_store_projects(resume_id, db, project_blocks)
 
-        for context_title, header_line, lines in project_blocks:
+        for context_title, header_line, lines, header_technologies in project_blocks:
             # Anchor top-level Candidate -> DEVELOPED -> Project edge
             if context_title and "redact" not in context_title.lower():
                 raw_triplets.append(RelationshipTriplet(
@@ -725,6 +1029,21 @@ def extract_and_store_relationships_advanced(resume_id, db: Session) -> List[Rel
                     confidence=0.98,
                     extraction_method="section_structural"
                 ))
+
+            # Emit explicit BUILT_WITH edges for technologies parsed from the project header
+            if context_title and header_technologies:
+                for tech in header_technologies:
+                    if not is_same_entity(tech, context_title):
+                        raw_triplets.append(RelationshipTriplet(
+                            source_entity=context_title,
+                            relation_type="BUILT_WITH",
+                            target_entity=tech,
+                            section="Projects",
+                            context_entity=context_title,
+                            evidence_text=(header_line or context_title).strip()[:400],
+                            confidence=0.98,
+                            extraction_method="section_structural"
+                        ))
 
             # Extract technologies explicitly enumerated in the project's header line
             if header_line and context_title:

@@ -390,7 +390,12 @@ def clean_project_title(raw_title: str) -> Optional[str]:
     if "redact" in norm or norm.startswith("["):
         return None
 
-    cleaned = re.sub(r"(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}|present)\b.*", "", cleaned).strip()
+    cleaned = re.sub(
+        r"(?i)\b(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+        r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|\d{4}|present)\b.*",
+        "",
+        cleaned,
+    ).strip()
     cleaned = re.sub(r"(?i)\b(?:full stack developer|developer|engineer|lead|intern|personal project)\b", "", cleaned).strip()
     cleaned = re.sub(r"[\|\–\—\-]+$", "", cleaned).strip()
 
