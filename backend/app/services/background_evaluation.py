@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from threading import Lock
 from queue import Queue, Empty
 
+from collections import defaultdict
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 
 from app.models.interview import InterviewAnswer, InterviewSession, InterviewQuestion
 from app.services.evaluation.evaluator import answer_evaluator
@@ -273,97 +274,260 @@ def wait_for_session_evaluations(session_id: UUID, timeout: float = 60.0) -> Lis
     return pool.wait_for_session_evaluations(session_id, timeout)
 
 
-def evaluate_session_batch(db: Session, session_id: UUID) -> Dict[str, Any]:
+def _select_latest_answers_per_question(db: Session, session_id: UUID) -> List[InterviewAnswer]:
+    answers = (
+        db.query(InterviewAnswer)
+        .filter(InterviewAnswer.session_id == session_id)
+        .all()
+    )
+    by_question: Dict[UUID, List[InterviewAnswer]] = defaultdict(list)
+    for answer in answers:
+        by_question[answer.question_id].append(answer)
+
+    latest: List[InterviewAnswer] = []
+    for q_answers in by_question.values():
+        sorted_answers = sorted(
+            q_answers,
+            key=lambda a: (
+                getattr(a, "attempt_number", 0) or 0,
+                a.created_at or datetime.min,
+                str(a.id),
+            ),
+            reverse=True,
+        )
+        latest.append(sorted_answers[0])
+    return latest
+
+
+def _evaluate_one_answer_with_retries(
+    db_factory: Callable[[], Session],
+    session_id: UUID,
+    answer_id: UUID,
+    question_id: UUID,
+    candidate_answer: str,
+    max_retries: int,
+    base_backoff_s: float,
+    provider_override: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Evaluate a single answer row in place using its own SQLAlchemy session."""
+    last_error = "Unknown evaluation error"
+
+    for attempt in range(max_retries + 1):
+        worker_db = db_factory()
+        try:
+            answer = worker_db.query(InterviewAnswer).filter(InterviewAnswer.id == answer_id).first()
+            if answer is None:
+                return {"answer_id": str(answer_id), "status": "FAILED", "error": "Answer not found"}
+
+            if answer.status == "EVALUATED" and answer.overall_score is not None:
+                return {"answer_id": str(answer_id), "status": "SKIPPED", "score": answer.overall_score}
+
+            evaluated = answer_evaluator.evaluate_answer(
+                db=worker_db,
+                question_id=question_id,
+                candidate_answer=candidate_answer,
+                session_id=session_id,
+                provider_override=provider_override,
+                existing_answer=answer,
+                auto_update_session=False,
+            )
+            if evaluated.status == "EVALUATED" and evaluated.overall_score is not None:
+                return {"answer_id": str(answer_id), "status": "EVALUATED", "score": evaluated.overall_score}
+
+            last_error = evaluated.error_message or "Evaluation did not produce a score"
+        except Exception as exc:
+            worker_db.rollback()
+            last_error = str(exc)
+            logger.warning(
+                f"Evaluation attempt {attempt + 1}/{max_retries + 1} failed for answer {answer_id}: {last_error}"
+            )
+        finally:
+            worker_db.close()
+
+        if attempt < max_retries:
+            delay = base_backoff_s * (2 ** attempt)
+            if delay > 0:
+                time.sleep(delay)
+
+    # Record final failure after retries are exhausted so the UI can show why and offer Retry
+    worker_db = db_factory()
+    try:
+        answer = worker_db.query(InterviewAnswer).filter(InterviewAnswer.id == answer_id).first()
+        if answer is not None and answer.status != "EVALUATED":
+            answer.status = "FAILED"
+            answer.error_message = last_error[:1000]
+            worker_db.commit()
+    finally:
+        worker_db.close()
+
+    return {"answer_id": str(answer_id), "status": "FAILED", "error": last_error}
+
+
+def evaluate_session_batch(
+    db: Session,
+    session_id: UUID,
+    db_factory: Optional[Callable[[], Session]] = None,
+    provider_override: Optional[Any] = None,
+    max_retries: Optional[int] = None,
+    base_backoff_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Evaluate all latest unanswered/failed answers for a session in parallel.
+
+    Idempotent and resumable: skips answers already marked EVALUATED.
+    Updates session status to COMPLETED (+ level update once) if all succeed,
+    or EVALUATION_FAILED (no level update) if any answer still fails after retries.
     """
-    Evaluate ALL pending answers for a session in a single batch.
-    This is called when the interview is completed (after Q6 or End Interview).
-    Evaluates all PENDING answers sequentially and updates the scorecard.
-    Returns a summary of the evaluation results.
-    """
-    from app.models.interview import InterviewAnswer, InterviewSession
-    from app.services.evaluation.evaluator import answer_evaluator
-    from app.services.evaluation.scorecard import scorecard_aggregator
-    
-    logger.info(f"Starting batch evaluation for session {session_id}")
-    
-    # Get all PENDING answers for this session
-    pending_answers = db.query(InterviewAnswer).filter(
-        InterviewAnswer.session_id == session_id,
-        InterviewAnswer.status == "PENDING"
-    ).order_by(InterviewAnswer.attempt_number, InterviewAnswer.created_at).all()
-    
-    if not pending_answers:
-        logger.info(f"No pending answers for session {session_id}")
-        return {"evaluated": 0, "failed": 0, "skipped": 0}
-    
+    from app.core.database import SessionLocal
+
+    session_factory = db_factory or SessionLocal
+    retries = settings.EVAL_MAX_RETRIES if max_retries is None else max_retries
+    backoff_s = settings.EVAL_RETRY_BACKOFF_SECONDS if base_backoff_s is None else base_backoff_s
+    max_workers = max(1, getattr(settings, "BACKGROUND_EVAL_MAX_WORKERS", 3))
+
+    logger.info(f"Starting parallel batch evaluation for session {session_id}")
+    latest_answers = _select_latest_answers_per_question(db, session_id)
+    if not latest_answers:
+        return {"evaluated": 0, "failed": 0, "skipped": 0, "total": 0}
+
+    to_evaluate = []
+    skipped = 0
+    for answer in latest_answers:
+        if answer.status == "EVALUATED" and answer.overall_score is not None:
+            skipped += 1
+            continue
+        to_evaluate.append((answer.id, answer.question_id, answer.candidate_answer or ""))
+
     evaluated = 0
     failed = 0
-    
-    for answer in pending_answers:
-        question = db.query(InterviewQuestion).filter(InterviewQuestion.id == answer.question_id).first()
-        if not question:
-            logger.warning(f"Question not found for answer {answer.id}")
-            failed += 1
-            answer.status = "FAILED"
-            answer.error_message = "Question not found"
-            continue
-        
-        try:
-            # Run full evaluation
-            result = answer_evaluator.evaluate(
-                question={
-                    "question": question.question_text,
-                    "expected_concepts": question.expected_concepts or [],
-                    "key_points": question.expected_concepts or [],
-                    "evaluation_rubric": {},
-                    "difficulty": question.difficulty,
-                    "category": question.category,
-                },
-                answer=answer.candidate_answer or ""
-            )
-            
-            # Update answer with evaluation results
-            answer.status = "EVALUATED"
-            answer.overall_score = result.score
-            answer.key_points_covered = result.key_points_covered
-            answer.key_points_missed = result.key_points_missed
-            answer.missing_concepts = result.missing_concepts
-            answer.weaknesses = result.weaknesses
-            answer.evaluation_feedback = result.feedback
-            answer.evaluated_at = datetime.now(timezone.utc)
-            answer.latency_ms = result.latency_ms
-            
-            evaluated += 1
-            logger.info(f"Evaluated answer {answer.id}: score={result.score}")
-            
-        except Exception as e:
-            logger.error(f"Evaluation failed for answer {answer.id}: {e}")
-            answer.status = "FAILED"
-            answer.error_message = str(e)
-            failed += 1
-        
+
+    if to_evaluate:
+        worker_count = min(max_workers, len(to_evaluate))
+        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="session-eval") as pool:
+            futures = [
+                pool.submit(
+                    _evaluate_one_answer_with_retries,
+                    session_factory,
+                    session_id,
+                    ans_id,
+                    q_id,
+                    ans_text,
+                    retries,
+                    backoff_s,
+                    provider_override,
+                )
+                for ans_id, q_id, ans_text in to_evaluate
+            ]
+            for fut in as_completed(futures):
+                outcome = fut.result()
+                if outcome["status"] == "EVALUATED":
+                    evaluated += 1
+                elif outcome["status"] == "SKIPPED":
+                    skipped += 1
+                else:
+                    failed += 1
+
+    # Re-aggregate scorecard and knowledge state once after parallel workers finish
+    db.expire_all()
+    scorecard_aggregator.calculate_session_scorecard(db, session_id)
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+
+    if session is not None:
+        if failed == 0 and (evaluated + skipped) == len(latest_answers):
+            session.status = "COMPLETED"
+            if not session.completed_at:
+                session.completed_at = datetime.now(timezone.utc)
+        else:
+            session.status = "EVALUATION_FAILED"
         db.commit()
-    
-    # Recalculate scorecard for the session
-    try:
-        from app.services.evaluation.scorecard import scorecard_aggregator
-        scorecard_aggregator.calculate_session_scorecard(db, session_id)
-        logger.info(f"Scorecard recalculated for session {session_id}")
-    except Exception as e:
-        logger.error(f"Failed to recalculate scorecard for session {session_id}: {e}")
-    
-    logger.info(f"Batch evaluation complete for session {session_id}: evaluated={evaluated}, failed={failed}")
-    
+        db.refresh(session)
+
+        try:
+            from app.services.knowledge_state_service import knowledge_state_service
+            knowledge_state_service.reconcile_knowledge_state(session_id, db)
+        except Exception as ks_err:
+            logger.warning(f"Failed to reconcile knowledge state for session {session_id}: {ks_err}")
+
+        if session.status == "COMPLETED" and session.user_id:
+            try:
+                from app.services.user_skill_level_service import get_user_skill_level_service
+                level_result = get_user_skill_level_service(db).update_levels_from_session(session_id)
+                logger.info(f"Level update for session {session_id}: {level_result}")
+            except Exception as lvl_err:
+                logger.warning(f"Failed to update skill levels for session {session_id}: {lvl_err}")
+
+    logger.info(
+        f"Batch evaluation complete for session {session_id}: "
+        f"evaluated={evaluated}, skipped={skipped}, failed={failed}"
+    )
     return {
         "evaluated": evaluated,
+        "skipped": skipped,
         "failed": failed,
-        "total": len(pending_answers)
+        "total": len(latest_answers),
+        "status": session.status if session is not None else "UNKNOWN",
     }
 
 
+_session_eval_lock = Lock()
+_session_eval_pool: Optional[ThreadPoolExecutor] = None
+
+
+def _get_session_eval_pool() -> ThreadPoolExecutor:
+    global _session_eval_pool
+    with _session_eval_lock:
+        if _session_eval_pool is None:
+            workers = max(1, getattr(settings, "BACKGROUND_EVAL_MAX_WORKERS", 3))
+            _session_eval_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="session-batch-eval")
+        return _session_eval_pool
+
+
+def dispatch_session_evaluation(
+    session_id: UUID,
+    db: Session,
+    db_factory: Optional[Callable[[], Session]] = None,
+) -> bool:
+    """Atomically transition a session to EVALUATING and dispatch one background job."""
+    from app.core.database import SessionLocal
+
+    session_factory = db_factory or SessionLocal
+    result = db.execute(
+        update(InterviewSession)
+        .where(
+            InterviewSession.id == session_id,
+            InterviewSession.status.in_(["IN_PROGRESS", "EVALUATION_FAILED", "ENDED"]),
+        )
+        .values(status="EVALUATING")
+    )
+    db.commit()
+
+    if result.rowcount == 0:
+        return False
+
+    def _run_batch() -> None:
+        coord_db = session_factory()
+        try:
+            evaluate_session_batch(coord_db, session_id, db_factory=session_factory)
+        except Exception as exc:
+            logger.error(f"Unhandled error in background batch eval for session {session_id}: {exc}", exc_info=True)
+            coord_db.rollback()
+            sess = coord_db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+            if sess is not None and sess.status == "EVALUATING":
+                sess.status = "EVALUATION_FAILED"
+                coord_db.commit()
+        finally:
+            coord_db.close()
+
+    _get_session_eval_pool().submit(_run_batch)
+    return True
+
+
 def shutdown_background_evaluation_pool(wait: bool = True) -> None:
-    """Shutdown the global background evaluation pool."""
-    global _background_eval_pool
+    """Shutdown the global background evaluation pools."""
+    global _background_eval_pool, _session_eval_pool
     if _background_eval_pool:
         _background_eval_pool.shutdown(wait=wait)
         _background_eval_pool = None
+    with _session_eval_lock:
+        if _session_eval_pool is not None:
+            _session_eval_pool.shutdown(wait=wait)
+            _session_eval_pool = None

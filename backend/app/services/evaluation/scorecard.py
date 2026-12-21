@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
+from fastapi import HTTPException
 from app.core.config import settings
 from sqlalchemy.orm import Session
 
@@ -108,27 +109,13 @@ class ScorecardAggregatorService:
         session.overall_score = session_overall_score
         session.category_scores = category_scores
 
-        # 7. Session completion rules
-        # Completion criteria:
-        # - total_questions > 0 (an empty session must NOT be completed)
-        # - completed_questions == total_questions (all questions have valid evaluations)
-        if total_questions > 0 and completed_questions == total_questions:
+        # 7. Session completion rules (preserve in-flight EVALUATING, EVALUATION_FAILED, ABANDONED, ENDED)
+        if total_questions > 0 and completed_questions == total_questions and session.status != "ABANDONED":
             session.status = "COMPLETED"
             if not session.completed_at:
                 session.completed_at = datetime.now(timezone.utc)
-            
-            # 8. Calculate next interview difficulty recommendation (Interview-Level Adaptation)
-            # Only for completed interviews, not abandoned ones
-            next_difficulty = self._calculate_next_difficulty(session)
-            session.next_difficulty = next_difficulty
-            session.difficulty_progression_reason = self._get_progression_reason(
-                session.overall_score, 
-                session.current_difficulty, 
-                next_difficulty
-            )
-        elif session.status == "ENDED":
-            # Preserve explicit ENDED state and timestamp
-            if not session.completed_at:
+        elif session.status in ("ENDED", "EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+            if session.status in ("ENDED", "ABANDONED") and not session.completed_at:
                 session.completed_at = datetime.now(timezone.utc)
         else:
             session.status = "IN_PROGRESS"
@@ -183,6 +170,10 @@ class ScorecardAggregatorService:
         formatted_answers: List[EvaluationResponseSchema] = []
 
         # Deduplicate answers to only include the authoritative latest attempt per question
+        question_slots = {
+            q.id: q.slot_position
+            for q in (session.questions or [])
+        }
         answers = session.answers or []
         answers_by_question: Dict[UUID, List[InterviewAnswer]] = defaultdict(list)
         for ans in answers:
@@ -195,14 +186,25 @@ class ScorecardAggregatorService:
                 key=lambda a: (
                     getattr(a, "attempt_number", 0) or 0,
                     a.created_at or datetime.min,
-                    str(a.id)
+                    str(a.id),
                 ),
-                reverse=True
+                reverse=True,
             )
             latest_answers.append(sorted_ans[0])
 
-        # Sort the latest answers chronologically
-        latest_answers.sort(key=lambda a: (a.created_at or datetime.min, str(a.id)))
+        # Sort strictly by slot_position (unslotted legacy rows come after)
+        latest_answers.sort(
+            key=lambda a: (
+                question_slots.get(a.question_id) is None,
+                question_slots.get(a.question_id) or 0,
+                a.created_at or datetime.min,
+                str(a.id),
+            )
+        )
+
+        evaluated_count = sum(1 for a in latest_answers if a.status == "EVALUATED")
+        failed_count = sum(1 for a in latest_answers if a.status == "FAILED")
+        pending_count = sum(1 for a in latest_answers if a.status not in ("EVALUATED", "FAILED"))
 
         for ans in latest_answers:
             scores = None
@@ -247,6 +249,7 @@ class ScorecardAggregatorService:
                 EvaluationResponseSchema(
                     answer_id=ans.id,
                     question_id=ans.question_id,
+                    slot_position=question_slots.get(ans.question_id),
                     session_id=ans.session_id,
                     attempt_number=getattr(ans, "attempt_number", 1) or 1,
                     candidate_answer=ans.candidate_answer,
@@ -269,6 +272,10 @@ class ScorecardAggregatorService:
             overall_score=session.overall_score,
             completed_questions=session.completed_questions,
             total_questions=session.total_questions,
+            answered_count=len(latest_answers),
+            evaluated_count=evaluated_count,
+            failed_count=failed_count,
+            pending_count=pending_count,
             category_scores=session.category_scores or {},
             answers=formatted_answers,
             started_at=session.started_at,

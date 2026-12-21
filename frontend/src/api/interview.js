@@ -105,6 +105,15 @@ export async function getSessionScorecard(sessionId) {
 }
 
 /**
+ * Retries evaluation for failed or pending answers in a session.
+ * POST /api/v1/sessions/{session_id}/retry-evaluation
+ */
+export async function retrySessionEvaluation(sessionId) {
+  const response = await apiClient.post(`/sessions/${sessionId}/retry-evaluation`);
+  return response.data;
+}
+
+/**
  * Retrieves the full Candidate Knowledge State for the session.
  * GET /api/v1/sessions/{session_id}/knowledge-state
  */

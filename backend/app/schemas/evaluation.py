@@ -59,6 +59,7 @@ class SessionProgressSchema(BaseModel):
 class EvaluationResponseSchema(BaseModel):
     answer_id: UUID
     question_id: UUID
+    slot_position: Optional[int] = None
     session_id: Optional[UUID] = None
     attempt_number: int = Field(default=1, ge=1, description="Sequential attempt number for this question")
     candidate_answer: Optional[str] = Field(None, description="The candidate's submitted answer text")
@@ -84,6 +85,10 @@ class SessionScorecardSchema(BaseModel):
     overall_score: Optional[float] = None
     completed_questions: int = 0
     total_questions: int = 0
+    answered_count: int = 0
+    evaluated_count: int = 0
+    failed_count: int = 0
+    pending_count: int = 0
     category_scores: Dict[str, float] = Field(default_factory=dict)
     answers: List[EvaluationResponseSchema] = Field(default_factory=list)
     started_at: Optional[datetime] = None

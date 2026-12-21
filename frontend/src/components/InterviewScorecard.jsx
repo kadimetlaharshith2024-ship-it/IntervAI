@@ -17,7 +17,8 @@ import {
 import {
   getSessionScorecard,
   getSessionKnowledgeState,
-  getSessionKnowledgeGaps
+  getSessionKnowledgeGaps,
+  retrySessionEvaluation,
 } from '../api/interview';
 import { Button, Badge, Card, CardHeader, CardTitle, CardContent } from './ui';
 
@@ -37,33 +38,64 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
   const [knowledgeGaps, setKnowledgeGaps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [retrying, setRetrying] = useState(false);
   const [expandedAnswers, setExpandedAnswers] = useState({});
 
-  const fetchScorecardData = async () => {
-    setLoading(true);
-    setError(null);
+  const fetchScorecardData = async (isPoll = false) => {
+    if (!isPoll) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const [scorecardData, ksData, gapsData] = await Promise.all([
-        getSessionScorecard(sessionId),
-        getSessionKnowledgeState(sessionId).catch(() => null),
-        getSessionKnowledgeGaps(sessionId).catch(() => []),
-      ]);
-
+      const scorecardData = await getSessionScorecard(sessionId);
       setScorecard(scorecardData);
-      setKnowledgeState(ksData);
-      setKnowledgeGaps(gapsData || []);
+
+      if (scorecardData.status === 'COMPLETED' || scorecardData.status === 'ENDED') {
+        const [ksData, gapsData] = await Promise.all([
+          getSessionKnowledgeState(sessionId).catch(() => null),
+          getSessionKnowledgeGaps(sessionId).catch(() => []),
+        ]);
+        setKnowledgeState(ksData);
+        setKnowledgeGaps(gapsData || []);
+      }
     } catch (err) {
-      setError(err.message || 'Failed to load session scorecard telemetry.');
+      if (!isPoll) {
+        setError(err.message || 'Failed to load session scorecard.');
+      }
     } finally {
-      setLoading(false);
+      if (!isPoll) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (sessionId) {
-      fetchScorecardData();
+      fetchScorecardData(false);
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || scorecard?.status !== 'EVALUATING') return undefined;
+    const timer = setInterval(() => {
+      fetchScorecardData(true);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [sessionId, scorecard?.status]);
+
+  const handleRetryEvaluation = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    setError(null);
+    try {
+      const updated = await retrySessionEvaluation(sessionId);
+      setScorecard(updated);
+    } catch (err) {
+      setError(err.message || 'Unable to retry evaluation.');
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const toggleAnswerExpand = (index) => {
     setExpandedAnswers((prev) => ({
@@ -78,10 +110,10 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
         <Loader2 className="w-10 h-10 text-indigo-600 dark:text-indigo-400 animate-spin mx-auto" />
         <div className="space-y-1">
           <p className="text-sm font-bold text-slate-900 dark:text-white">
-            Synthesizing Adaptive Scorecard...
+            Loading Scorecard...
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Aggregating multi-dimensional rubric evaluations and updating candidate knowledge state.
+            Fetching your evaluation status and rubric breakdown.
           </p>
         </div>
       </div>
@@ -109,6 +141,73 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
 
   if (!scorecard) return null;
 
+  const answers = scorecard.answers || [];
+  const totalToScore = scorecard.answered_count || answers.length || scorecard.total_questions || 0;
+  const evaluatedCount = scorecard.evaluated_count ?? scorecard.completed_questions ?? 0;
+
+  if (scorecard.status === 'EVALUATING') {
+    const pct = totalToScore > 0 ? Math.min(100, Math.round((evaluatedCount / totalToScore) * 100)) : 0;
+    return (
+      <Card className="p-10 text-center space-y-5 max-w-lg mx-auto my-12 animate-fadeIn">
+        <Loader2 className="w-10 h-10 text-indigo-600 dark:text-indigo-400 animate-spin mx-auto" />
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            Evaluating your answers... {evaluatedCount} of {totalToScore}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Scoring your responses in parallel against the 6-criteria rubric. This page updates automatically.
+          </p>
+        </div>
+        <div className="w-full h-2 bg-slate-200 dark:bg-[#1D2333] rounded-full overflow-hidden">
+          <div
+            className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </Card>
+    );
+  }
+
+  if (scorecard.status === 'ABANDONED') {
+    return (
+      <Card className="p-8 text-center space-y-4 max-w-lg mx-auto my-12 animate-fadeIn">
+        <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            Interview Ended Early
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Fewer than 4 questions were answered, so this session was marked ABANDONED without scoring or changing your difficulty level.
+          </p>
+        </div>
+        <div className="pt-2">
+          <Button variant="primary" size="sm" iconLeft={RotateCw} onClick={onRestart || (() => (window.location.href = '/interview'))}>
+            Start a New Interview
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  const hasFailedAnswers = scorecard.status === 'EVALUATION_FAILED' || (scorecard.failed_count || 0) > 0;
+
+  // Derive fallback knowledge gaps from evaluated answer feedback when the knowledge-gaps endpoint is empty
+  const derivedGaps =
+    knowledgeGaps.length > 0
+      ? knowledgeGaps
+      : answers
+          .filter((a) => a.status === 'EVALUATED' && ((a.overall_score ?? 100) < 75 || (a.feedback?.missing_concepts?.length || 0) > 0))
+          .map((a, idx) => ({
+            gap_id: a.answer_id || `gap-${idx}`,
+            topic: `Question ${a.slot_position || idx + 1}`,
+            severity: (a.overall_score ?? 0) < 50 ? 'HIGH' : 'MEDIUM',
+            description:
+              a.feedback?.missing_concepts?.length > 0
+                ? `Missing concepts: ${a.feedback.missing_concepts.join(', ')}`
+                : (a.feedback?.weaknesses?.[0] || a.feedback?.summary || 'Review this topic and add more depth.'),
+            evidence_or_feedback: a.feedback?.key_takeaways || null,
+          }));
+
   const overallScore =
     scorecard.overall_score !== null && scorecard.overall_score !== undefined
       ? Math.round(scorecard.overall_score)
@@ -116,7 +215,6 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
 
   const tier = getScoreTier(overallScore);
 
-  const answers = scorecard.answers || [];
   const evaluatedAnswers = answers.filter((a) => a.scores);
 
   const rubricDimensions = [
@@ -136,20 +234,47 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
 
   return (
     <div className="space-y-8 animate-fadeIn max-w-5xl mx-auto pb-16">
+      {/* Evaluation Failure Banner with Retry */}
+      {hasFailedAnswers && (
+        <Card className="p-5 border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-rose-900 dark:text-rose-200">
+                Some answers could not be scored ({scorecard.failed_count || 0} failed)
+              </p>
+              <p className="text-xs text-rose-700 dark:text-rose-300">
+                Already scored answers are saved. Retry evaluation to finish scoring the failed responses and unlock your level update.
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            iconLeft={RotateCw}
+            isLoading={retrying}
+            disabled={retrying}
+            onClick={handleRetryEvaluation}
+          >
+            Retry evaluation
+          </Button>
+        </Card>
+      )}
+
       {/* Top Banner */}
       <Card className="p-6 sm:p-8 overflow-hidden relative">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2">
-              <Badge variant="emerald" size="sm" icon={CheckCircle2}>
+              <Badge variant={hasFailedAnswers ? 'rose' : 'emerald'} size="sm" icon={hasFailedAnswers ? AlertTriangle : CheckCircle2}>
                 Interview Concluded • {scorecard.status}
               </Badge>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              Adaptive Technical Interview Scorecard
+              Technical Interview Scorecard
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-              Performance breakdown synthesized from real-time question responses, grounded claim verifications, and multi-dimensional rubric evaluations.
+              Your complete rubric performance breakdown, strengths, knowledge gaps, and recommended topics to practise.
             </p>
           </div>
 
@@ -236,23 +361,27 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
               <span>Identified Knowledge Gaps & Priorities</span>
             </h2>
             <Badge variant="amber" size="sm">
-              {knowledgeGaps.length} Gaps Flagged
+              {derivedGaps.length} Gaps Flagged
             </Badge>
           </div>
 
-          {knowledgeGaps.length === 0 ? (
+          {derivedGaps.length === 0 ? (
             <div className="py-10 text-center space-y-2">
               <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto" />
               <p className="text-xs font-bold text-slate-900 dark:text-white">
-                No Critical Knowledge Gaps Detected
+                {evaluatedAnswers.length === 0
+                  ? 'Knowledge Gaps Pending Evaluation'
+                  : 'No Critical Knowledge Gaps Detected'}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
-                Candidate answers demonstrated solid conceptual foundation and architectural accuracy across tested areas.
+                {evaluatedAnswers.length === 0
+                  ? 'Retry evaluation to generate your rubric scores and topic gaps.'
+                  : 'Your answers demonstrated a solid conceptual foundation across tested areas.'}
               </p>
             </div>
           ) : (
             <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-              {knowledgeGaps.map((gap, idx) => {
+              {derivedGaps.map((gap, idx) => {
                 const isHigh = gap.severity === 'HIGH';
                 return (
                   <div
@@ -370,7 +499,7 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-xs flex-shrink-0 font-mono">
-                        Q{idx + 1}
+                        Q{ans.slot_position || idx + 1}
                       </div>
                       <div className="text-xs">
                         <span className="font-bold text-slate-900 dark:text-slate-100">
@@ -408,6 +537,13 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
 
                   {isExpanded && (
                     <div className="p-4 border-t border-slate-200/80 dark:border-[#202636] bg-white dark:bg-[#0E1118] space-y-4 text-xs animate-fadeIn">
+                      {/* Failure Reason */}
+                      {ans.status === 'FAILED' && ans.error_message && (
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200 text-[11px]">
+                          <strong>Evaluation error:</strong> {ans.error_message}
+                        </div>
+                      )}
+
                       {/* Full Answer Text */}
                       {ans.candidate_answer && (
                         <div className="space-y-1">

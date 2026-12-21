@@ -26,11 +26,11 @@ from app.schemas.evaluation import (
 )
 from app.services.evaluation import answer_evaluator, scorecard_aggregator
 from app.services.background_evaluation import (
+    dispatch_session_evaluation,
     get_background_evaluation_pool,
     submit_background_evaluation,
     wait_for_session_evaluations,
 )
-from app.services.fast_routing_evaluator import create_fast_routing_evaluator
 from app.services.session_service import (
     compute_current_question_and_counts,
     group_answers_by_question,
@@ -273,18 +273,38 @@ def get_session_scorecard(
     db: Session = Depends(get_db)
 ):
     """
-    Retrieves the aggregated session scorecard, category breakdowns, and answer evaluations.
-    Waits for in-flight background evaluations to complete before returning.
+    Retrieves the session scorecard, category breakdowns, and per-answer evaluation statuses.
+    Non-blocking so the UI can display live evaluation progress (n of m).
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    
-    # Wait for in-flight evaluations to complete (max 60s)
-    try:
-        wait_for_session_evaluations(session_id, timeout=60.0)
-    except Exception as e:
-        logger.warning(f"Timeout waiting for session {session_id} evaluations: {e}")
-    
-    session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.status not in ("EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+        session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    return scorecard_aggregator.format_scorecard_response(session)
+
+
+@router.post("/session/{session_id}/retry", response_model=SessionScorecardSchema)
+def retry_session_evaluation(
+    session_id: UUID,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """Retries failed or pending answer evaluations for a session."""
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.status == "COMPLETED":
+        return scorecard_aggregator.format_scorecard_response(session)
+    if session.status == "ABANDONED":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot evaluate an ABANDONED session with fewer than the minimum answered questions.",
+        )
+    dispatch_session_evaluation(session_id=session_id, db=db)
+    db.refresh(session)
     return scorecard_aggregator.format_scorecard_response(session)
 
 

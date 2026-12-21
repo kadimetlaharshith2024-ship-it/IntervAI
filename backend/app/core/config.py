@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     INTERVIEW_DIFFICULTY_MAINTAIN_RANGE: tuple = (40.0, 80.0)  # Maintain current difficulty
     INTERVIEW_MAX_DIFFICULTY: int = 5
     INTERVIEW_MIN_DIFFICULTY: int = 1
+    EWMA_ALPHA: float = 0.3
+    LEVEL_HYSTERESIS_MARGIN: float = 3.0
+    MIN_EVALUATED_ANSWERS_FOR_LEVEL_UPDATE: int = 4
+    MIN_EVALUATED_ANSWERS_EARLY_END: int = 4
+    BACKGROUND_EVAL_MAX_WORKERS: int = 3
+    EVAL_MAX_RETRIES: int = 3
+    EVAL_RETRY_BACKOFF_SECONDS: float = 0.5
 
     # Latency Budget & Retry Limits (Phase 1.6 Job Architecture)
     TOTAL_QUESTION_DEADLINE_SECONDS: float = 45.0

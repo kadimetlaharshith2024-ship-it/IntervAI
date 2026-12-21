@@ -303,10 +303,39 @@ def get_session_scorecard(
     db: Session = Depends(get_db)
 ):
     """
-    Retrieves the aggregated session scorecard, category breakdowns, and answer evaluations.
+    Retrieves the session scorecard, per-answer evaluation status, and progress counts.
+    Non-blocking: returns immediately while status is EVALUATING so the UI can show progress.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    session = session_service.get_session(session_id=session_id, db=db)
+    if session.status not in ("EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+        session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    return scorecard_aggregator.format_scorecard_response(session)
+
+
+@router.post("/{session_id}/retry-evaluation", response_model=SessionScorecardSchema)
+def retry_session_evaluation(
+    session_id: UUID,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """
+    Resumes evaluation for FAILED or PENDING answers in a session without re-scoring EVALUATED ones.
+    """
+    from app.services.background_evaluation import dispatch_session_evaluation
+
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    session = session_service.get_session(session_id=session_id, db=db)
+    if session.status == "COMPLETED":
+        return scorecard_aggregator.format_scorecard_response(session)
+    if session.status == "ABANDONED":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot evaluate an ABANDONED session with fewer than the minimum answered questions.",
+        )
+
+    dispatch_session_evaluation(session_id=session_id, db=db)
+    db.refresh(session)
     return scorecard_aggregator.format_scorecard_response(session)
 
 

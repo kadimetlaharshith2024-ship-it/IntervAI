@@ -1328,74 +1328,62 @@ class InterviewSessionService:
         reason: str = "USER_COMPLETED",
         feedback_notes: Optional[str] = None
     ) -> InterviewSession:
+        """Conclude an interview session without blocking on LLM calls.
+
+        - With >= MIN_EVALUATED_ANSWERS_EARLY_END (default 4) answered slots:
+          transitions atomically to EVALUATING and dispatches one parallel batch job.
+        - With fewer than 4 answered slots:
+          marks ABANDONED with no scoring and no level update.
+        Idempotent for COMPLETED, EVALUATING, and ABANDONED sessions.
         """
-        Ends an interview session, evaluates ALL pending answers in a single batch,
-        calculates final scorecard aggregation, and transitions the status to 
-        COMPLETED (if all questions evaluated) or ENDED.
-        Idempotent: Repeated end calls return the already ended session safely.
-        
-        Also updates user skill levels based on the session results (if COMPLETED).
-        """
+        from app.core.config import settings
+        from app.services.background_evaluation import dispatch_session_evaluation
+
         session = self.get_session(session_id, db)
 
-        # If already concluded, return safely (idempotent)
-        if session.status in ["ENDED", "COMPLETED"]:
+        if session.status in ["COMPLETED", "EVALUATING", "ABANDONED"]:
             return session
 
-        # Evaluate ALL pending answers in a single batch job
-        # This replaces the old per-answer background evaluation
-        try:
-            from app.services.background_evaluation import evaluate_session_batch
-            eval_result = evaluate_session_batch(db, session_id)
-            logger.info(f"Batch evaluation for session {session_id}: {eval_result}")
-        except Exception as e:
-            logger.error(f"Error during batch evaluation for session {session_id}: {e}")
+        # If already ENDED earlier with evaluated scores, keep idempotent
+        if session.status == "ENDED" and session.overall_score is not None:
+            return session
 
-        # Calculate final scorecard on all answers submitted so far
-        try:
-            scorecard_aggregator.calculate_session_scorecard(db, session_id)
-            db.refresh(session)
-        except Exception as e:
-            logger.warning(f"Error calculating scorecard during session {session_id} conclusion: {e}")
+        questions = query_session_questions_ordered(db, session_id)
+        answers = (
+            db.query(InterviewAnswer)
+            .filter(InterviewAnswer.session_id == session_id)
+            .all()
+        )
+        answers_by_question = group_answers_by_question(answers)
+        answered_count = sum(1 for q in questions if answers_by_question.get(q.id))
+        min_answers = getattr(settings, "MIN_EVALUATED_ANSWERS_EARLY_END", 4)
 
-        # Transition status
         now_utc = datetime.now(timezone.utc)
-        if session.total_questions > 0 and session.completed_questions == session.total_questions:
-            session.status = "COMPLETED"
-        else:
-            session.status = "ENDED"
-
-        session.completed_at = now_utc
-
-        # Persist conclusion metadata in session_state
         state = dict(session.session_state or {})
         state["end_reason"] = reason
         if feedback_notes:
             state["feedback_notes"] = feedback_notes
         session.session_state = state
+        session.total_questions = len(questions)
+        session.completed_at = now_utc
 
-        # Sync full state
-        self.sync_session_state(session, db)
+        if answered_count < min_answers:
+            session.status = "ABANDONED"
+            db.commit()
+            db.refresh(session)
+            logger.info(
+                f"Interview session {session_id} marked ABANDONED "
+                f"(answered={answered_count} < min={min_answers}, reason={reason})"
+            )
+            return session
 
         db.commit()
+        dispatched = dispatch_session_evaluation(session_id=session_id, db=db)
         db.refresh(session)
-        
-        # Update user skill levels for COMPLETED or ENDED sessions (if enough answers evaluated)
-        if session.status in ["COMPLETED", "ENDED"] and session.user_id:
-            try:
-                from app.services.user_skill_level_service import get_user_skill_level_service
-                skill_service = get_user_skill_level_service(db)
-                result = skill_service.update_levels_from_session(session_id)
-                if result.get("success"):
-                    logger.info(f"Updated user skill levels for session {session_id}: {result}")
-                elif result.get("skipped"):
-                    logger.info(f"Skipped level update for session {session_id}: {result.get('reason')}")
-                else:
-                    logger.warning(f"Failed to update skill levels for session {session_id}: {result.get('error')}")
-            except Exception as e:
-                logger.warning(f"Error updating skill levels for session {session_id}: {e}")
-
-        logger.info(f"Interview session {session_id} concluded with status '{session.status}' (reason={reason})")
+        logger.info(
+            f"Interview session {session_id} transitioned to '{session.status}' "
+            f"(answered={answered_count}, dispatched={dispatched}, reason={reason})"
+        )
         return session
 
     def get_session(self, session_id: UUID, db: Session) -> InterviewSession:

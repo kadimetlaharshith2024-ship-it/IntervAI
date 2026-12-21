@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from uuid import UUID
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.user import User
 from app.models.skill import Skill, UserSkillLevel
@@ -34,19 +35,19 @@ class UserSkillLevelService:
     
     # EWMA alpha parameter (weight for latest score)
     EWMA_ALPHA = 0.3
-    
-    # Score to level mapping thresholds (0-100 scale)
+
+    # Score to level mapping thresholds (0-100 scale, spec O2)
     LEVEL_THRESHOLDS = {
-        1: (0, 40),      # 0-39
-        2: (40, 55),     # 40-54
+        1: (0, 35),      # 0-34
+        2: (35, 55),     # 35-54
         3: (55, 70),     # 55-69
         4: (70, 85),     # 70-84
         5: (85, 100),    # 85-100
     }
-    
-    # Minimum answers required for a valid update
-    MIN_EVALUATED_ANSWERS = 1
-    
+
+    # Minimum evaluated answers required for a valid level update (spec O3)
+    MIN_EVALUATED_ANSWERS = 4
+
     # Minimum answers required for level update on early end (ENDED sessions)
     MIN_EVALUATED_ANSWERS_EARLY_END = 4
     
@@ -95,20 +96,34 @@ class UserSkillLevelService:
         ).all()
     
     def _score_to_level(self, score: float) -> int:
-        """Map a score (0-100) to a level (1-5)."""
-        for level, (low, high) in self.LEVEL_THRESHOLDS.items():
-            if low <= score <= high:
-                return level
-        # Handle edge cases
-        if score < 40:
+        """Map a score (0-100) to a level (1-5) using configured O2 thresholds."""
+        if score < 35:
             return 1
+        if score < 55:
+            return 2
+        if score < 70:
+            return 3
+        if score < 85:
+            return 4
         return 5
-    
+
+    def _calculate_next_level_with_hysteresis(self, current_level: int, ewma_score: float) -> int:
+        """Move at most one level up/down with a hysteresis margin to avoid boundary flapping."""
+        margin = getattr(settings, "LEVEL_HYSTERESIS_MARGIN", 3.0)
+        low_bound, high_bound = self.LEVEL_THRESHOLDS.get(current_level, (35, 55))
+
+        if current_level < 5 and ewma_score >= high_bound + margin:
+            return current_level + 1
+        if current_level > 1 and ewma_score < low_bound - margin:
+            return current_level - 1
+        return current_level
+
     def _calculate_ewma(self, current_ewma: Optional[float], new_score: float) -> float:
-        """Calculate Exponentially Weighted Moving Average."""
+        """Calculate Exponentially Weighted Moving Average (initialized from first real score)."""
+        alpha = getattr(settings, "EWMA_ALPHA", self.EWMA_ALPHA)
         if current_ewma is None:
             return new_score
-        return self.EWMA_ALPHA * new_score + (1 - self.EWMA_ALPHA) * current_ewma
+        return alpha * new_score + (1 - alpha) * current_ewma
     
     def _should_update_session(self, session: InterviewSession) -> Tuple[bool, str]:
         """
@@ -137,9 +152,11 @@ class UserSkillLevelService:
             )
         ).count()
         
-        # For COMPLETED sessions, use MIN_EVALUATED_ANSWERS (default 2)
-        # For ENDED sessions (early end), use MIN_EVALUATED_ANSWERS_EARLY_END (default 4)
-        min_required = self.MIN_EVALUATED_ANSWERS if session.status == "COMPLETED" else self.MIN_EVALUATED_ANSWERS_EARLY_END
+        min_required = getattr(
+            settings,
+            "MIN_EVALUATED_ANSWERS_FOR_LEVEL_UPDATE" if session.status == "COMPLETED" else "MIN_EVALUATED_ANSWERS_EARLY_END",
+            self.MIN_EVALUATED_ANSWERS if session.status == "COMPLETED" else self.MIN_EVALUATED_ANSWERS_EARLY_END,
+        )
         
         if evaluated_count < min_required:
             return False, f"Only {evaluated_count} evaluated answers (minimum {min_required} for {session.status})"
@@ -206,18 +223,10 @@ class UserSkillLevelService:
             avg_score = sum(scores) / len(scores)
             level_record = self.get_user_skill_level(user_id, skill_id)
             
-            # Calculate new EWMA
+            # Calculate new EWMA and apply hysteresis + max 1-step change
             new_ewma = self._calculate_ewma(level_record.ewma_score, avg_score)
-            
-            # Determine new level from EWMA
-            new_level = self._score_to_level(new_ewma)
-            
-            # One level step max per interview
             old_level = level_record.level
-            if new_level > old_level:
-                new_level = min(old_level + 1, 5)
-            elif new_level < old_level:
-                new_level = max(old_level - 1, 1)
+            new_level = self._calculate_next_level_with_hysteresis(old_level, new_ewma)
             
             # Update record
             level_record.level = new_level
@@ -250,16 +259,9 @@ class UserSkillLevelService:
             overall_level_record = self.get_user_skill_level(user_id, skill_id)
         
         old_overall = overall_level_record.overall_level or 2
-        # Use overall_ewma_score for overall level calculation
         current_overall_ewma = overall_level_record.overall_ewma_score
         new_overall_ewma = self._calculate_ewma(current_overall_ewma, overall_score)
-        new_overall_level = self._score_to_level(new_overall_ewma)
-        
-        # One level step max
-        if new_overall_level > old_overall:
-            new_overall_level = min(old_overall + 1, 5)
-        elif new_overall_level < old_overall:
-            new_overall_level = max(old_overall - 1, 1)
+        new_overall_level = self._calculate_next_level_with_hysteresis(old_overall, new_overall_ewma)
         
         overall_level_record.overall_level = new_overall_level
         overall_level_record.last_score = overall_score
@@ -271,6 +273,7 @@ class UserSkillLevelService:
         state["levels_updated"] = True
         state["levels_updated_at"] = datetime.now(timezone.utc).isoformat()
         session.session_state = state
+        flag_modified(session, "session_state")
         
         self.db.commit()
         

@@ -82,6 +82,8 @@ class AnswerEvaluatorService:
         session_id: Optional[UUID] = None,
         provider_override: Optional[BaseLLMProvider] = None,
         background_tasks: Optional[Any] = None,
+        existing_answer: Optional[InterviewAnswer] = None,
+        auto_update_session: bool = True,
     ) -> InterviewAnswer:
         """
         Main entrypoint for evaluating a candidate's answer.
@@ -148,27 +150,35 @@ class AnswerEvaluatorService:
             )
         stage_timings["injection_scan_ms"] = round((time.perf_counter() - t_inj_start) * 1000, 2)
 
-        # 4. Determine sequential attempt number safely within transaction and create new InterviewAnswer record
-        max_attempt_query = db.query(func.max(InterviewAnswer.attempt_number)).filter(
-            InterviewAnswer.question_id == question_id
-        )
-        if session_id is not None:
-            max_attempt_query = max_attempt_query.filter(InterviewAnswer.session_id == session_id)
+        # 4. Reuse existing answer row in place when called from the batch evaluator
+        if existing_answer is not None:
+            answer = existing_answer
+            answer.candidate_answer = cleaned_answer
+            answer.status = "PENDING"
+            answer.error_message = None
+            attempt_number = answer.attempt_number or 1
+            db.flush()
         else:
-            max_attempt_query = max_attempt_query.filter(InterviewAnswer.session_id.is_(None))
+            max_attempt_query = db.query(func.max(InterviewAnswer.attempt_number)).filter(
+                InterviewAnswer.question_id == question_id
+            )
+            if session_id is not None:
+                max_attempt_query = max_attempt_query.filter(InterviewAnswer.session_id == session_id)
+            else:
+                max_attempt_query = max_attempt_query.filter(InterviewAnswer.session_id.is_(None))
 
-        max_attempt = max_attempt_query.scalar()
-        attempt_number = (max_attempt or 0) + 1
+            max_attempt = max_attempt_query.scalar()
+            attempt_number = (max_attempt or 0) + 1
 
-        answer = InterviewAnswer(
-            question_id=question_id,
-            session_id=session_id,
-            candidate_answer=cleaned_answer,
-            status="PENDING",
-            attempt_number=attempt_number,
-        )
-        db.add(answer)
-        db.flush()
+            answer = InterviewAnswer(
+                question_id=question_id,
+                session_id=session_id,
+                candidate_answer=cleaned_answer,
+                status="PENDING",
+                attempt_number=attempt_number,
+            )
+            db.add(answer)
+            db.flush()
 
         # 5. Fast-path: Check for explicit refusal or non-substantive filler
         t_fast_start = time.perf_counter()
@@ -205,7 +215,7 @@ class AnswerEvaluatorService:
             db.commit()
             db.refresh(answer)
 
-            if answer.session_id:
+            if answer.session_id and auto_update_session:
                 try:
                     scorecard_aggregator.calculate_session_scorecard(db, answer.session_id)
                 except Exception as e:
@@ -462,7 +472,7 @@ class AnswerEvaluatorService:
         stage_timings["persistence_ms"] = round((time.perf_counter() - t_persist_start) * 1000, 2)
 
         t_scorecard_start = time.perf_counter()
-        if answer.session_id:
+        if answer.session_id and auto_update_session:
             try:
                 scorecard_aggregator.calculate_session_scorecard(db, answer.session_id)
             except Exception as e:
@@ -470,7 +480,7 @@ class AnswerEvaluatorService:
         stage_timings["scorecard_update_ms"] = round((time.perf_counter() - t_scorecard_start) * 1000, 2)
 
         t_ks_start = time.perf_counter()
-        if answer.session_id:
+        if answer.session_id and auto_update_session:
             try:
                 from app.services.knowledge_state_service import knowledge_state_service
                 knowledge_state_service.update_from_evaluation(
@@ -481,61 +491,6 @@ class AnswerEvaluatorService:
                 )
             except Exception as e:
                 logger.warning(f"Failed to auto-update knowledge state for session {answer.session_id}: {e}")
-
-            # --- FAST ROUTING EVALUATION ---
-            # Run immediately after evaluation to drive adaptive next-question selection
-            try:
-                from app.services.adaptive_selection_service import adaptive_selection_service
-                from app.services.fast_routing_evaluator import create_fast_routing_evaluator
-                
-                question_obj = db.query(InterviewQuestion).filter(InterviewQuestion.id == question_id).first()
-                if question_obj:
-                    routing_evaluator = create_fast_routing_evaluator(force_mock=False)
-                    routing_result = routing_evaluator.evaluate(
-                        question={
-                            "question": question_obj.question_text,
-                            "expected_concepts": question_obj.expected_concepts or [],
-                            "key_points": question_obj.expected_concepts or [],
-                            "evaluation_rubric": {},
-                            "difficulty": question_obj.difficulty,
-                            "category": question_obj.category,
-                        },
-                        answer=answer.candidate_answer or ""
-                    )
-                    
-                    # Store routing result in session_state for next question selection
-                    sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
-                    if sess:
-                        sess_state = dict(sess.session_state or {})
-                        sess_state["last_routing_result"] = {
-                            "score": routing_result.score,
-                            "key_points_covered": routing_result.key_points_covered,
-                            "key_points_missed": routing_result.key_points_missed,
-                            "action": routing_result.action.value,
-                            "confidence": routing_result.confidence,
-                            "reasoning": routing_result.reasoning,
-                            "latency_ms": routing_result.latency_ms,
-                            "fallback_used": routing_result.fallback_used,
-                            "evaluated_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        sess.session_state = sess_state
-                        flag_modified(sess, "session_state")
-                        db.commit()
-                        logger.info(f"Fast routing evaluation for session {answer.session_id}: action={routing_result.action.value}, score={routing_result.score}, fallback={routing_result.fallback_used}, latency_ms={routing_result.latency_ms}")
-            except Exception as routing_e:
-                logger.warning(f"Fast routing evaluation failed for session {answer.session_id}: {routing_e}")
-
-            try:
-                from app.services.adaptive_selection_service import adaptive_selection_service
-                sess = db.query(InterviewSession).filter(InterviewSession.id == answer.session_id).first()
-                if sess and sess.status == "IN_PROGRESS":
-                    adaptive_selection_service.schedule_prefetch_after_evaluation(
-                        session=sess,
-                        background_tasks=background_tasks,
-                        db=db
-                    )
-            except Exception as pf_e:
-                logger.warning(f"Failed to trigger prefetch after evaluation for session {answer.session_id}: {pf_e}")
         stage_timings["knowledge_state_update_ms"] = round((time.perf_counter() - t_ks_start) * 1000, 2)
 
         total_eval_ms = round((time.perf_counter() - t_eval_start) * 1000, 2)
