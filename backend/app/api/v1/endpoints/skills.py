@@ -46,7 +46,7 @@ def get_resume_entities(
     )
     entities = [
         ExtractedEntity(
-            name=link.skill.canonical_name,
+            name=link.skill.display_name or link.skill.canonical_name,
             category=link.skill.category or "Other",
             confidence=link.extraction_confidence
         )

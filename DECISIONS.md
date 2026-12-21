@@ -57,3 +57,23 @@
 - **What**: All tests mock LLM; no real LLM calls in test suite
 - **Why**: Deterministic tests, no API costs, no rate limit issues
 - **Alternative**: Real LLM in tests (rejected - flaky, expensive)
+
+## 2026-12-21: Module 5 / Phase 5 - Difficulty Option C (Ramp + Tight Band + MAX_QUESTION_LEVEL=4)
+- **What**: Keep the spec's Q1–Q3 ramp `(base-1, base, base+1)` (configurable via `SKILL_SLOT_RAMP_OFFSETS`), clipped to `[MIN_QUESTION_LEVEL, MAX_QUESTION_LEVEL]`. `MAX_QUESTION_LEVEL` defaults to `4` for now; revisit after L5 bank questions are recalibrated to 2–3 minute student answers.
+- **Why**: L5 bank questions are not yet calibrated for 2–3 minute student answers, and per-skill ramps previously jumped from L1 to L5 inside one session.
+- **Alternative**: Option A (smooth `(base-1, base, base)` ramp, rejected by owner) or Option B (allow L5 immediately, rejected until L5 recalibration).
+
+## 2026-12-21: Module 5 / Phase 5 - Tight Session Band & Band-Aware Fallback
+- **What**: Use ONE session base per interview (median of the per-skill levels of the 3 chosen skills, or `overall_level` if fewer than 3). Each skill's own level shifts its slot by at most `±SKILL_SLOT_MAX_SHIFT` (`±1`) from the session base, clamped to `[band_low, band_high]` so the three requested levels never differ by more than 2. If a requested level is missing, prefer nearest level of the same skill inside the band, then another candidate skill inside the band, then common bank skills inside the band (out-of-band only as last resort, still `<= MAX_QUESTION_LEVEL`). Log every fallback.
+- **Why**: Keeps difficulty coherent inside a single interview while still reflecting per-skill strengths.
+- **Alternative**: Independent per-skill ramps (rejected — caused L1/L1/L5 jump in session `c70fdda2`).
+
+## 2026-12-21: Module 5 / Phase 5 - Skill Selection, Soft Exclusion & Level Update Rules
+- **What**: Order candidate skills by resume prominence (stored project tech & evidence mentions + extraction confidence), then least recently tested by this user, then lowercase `canonical_name` tie-break (never DB order). Cross-session question exclusion is SOFT (unseen first, then least recently seen). Per-skill levels update from skill slots (Q1–Q3) ONLY; `overall_level` updates from the whole session score. First-time EWMA initialization must still respect the D4 `±1` step cap relative to `DEFAULT_USER_LEVEL` (`2`). Keep `PROJECT_SPEC` promotion thresholds (`O2`) and hysteresis (`3.0`), all configurable in `config.py`.
+- **Why**: Prevents project slots (`Vite`, `Render`) from inflating per-skill levels, eliminates DB-order repetition, and avoids jarring single-interview jumps.
+- **Alternative**: Tightening promotion thresholds immediately (rejected by owner — gather real data first).
+
+## 2026-12-21: Module 5 / Phase 5 - Lowercase Skill Keys & Alias Merge (D7)
+- **What**: Reversible migration `d7a1b2c3e4f5` enforces lowercase `skills.canonical_name`, preserves proper casing in `display_name`, merges compact-key duplicate skills via aliases, realigns misdirected aliases (e.g., `my-sql` → `mysql`), aligns `question_bank_questions.skill` to lowercase keys, and restores taxonomy categories for core CS subjects/tools marked `Concept`. Lossless snapshot table enables exact `downgrade()`.
+- **Why**: Mixed-case and spacing variants (`my sql` vs `mysql`, `Python` vs `python`) split question counts and broke level updates.
+- **Alternative**: Direct SQL edits on `intervai` (rejected — violates D13 and Section 11).

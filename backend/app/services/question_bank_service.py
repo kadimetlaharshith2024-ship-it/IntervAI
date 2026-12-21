@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from app.models.skill import Skill, SkillAlias
+from app.models.interview import InterviewQuestion, InterviewSession
 from app.models.question_bank import QuestionBankQuestion, CandidateQuestionHistory
 from app.schemas.question_bank import (
     QuestionBankSelectionRequest,
@@ -19,6 +20,7 @@ from app.schemas.question_bank import (
     QuestionBankCoverageSummary,
     QuestionBankCoverageReport,
 )
+from app.core.canonicalizer import normalize_skill_key
 from app.core.config import settings
 
 SKILL_ALIASES_PATH = Path(__file__).parent.parent.parent / "data" / "skill_aliases.yaml"
@@ -132,13 +134,8 @@ class QuestionBankService:
 
     @staticmethod
     def _normalize_text(text: str) -> str:
-        """Normalize text for consistent matching: lowercase, trim, collapse whitespace, unify separators."""
-        if not text:
-            return ""
-        cleaned = text.lower().strip()
-        cleaned = cleaned.replace('_', ' ').replace('-', ' ')
-        cleaned = re.sub(r'\s+', ' ', cleaned)
-        return cleaned
+        """Delegate to the single D7 normalization function."""
+        return normalize_skill_key(text)
 
     def resolve_skill(self, skill: str, db: Optional[Session] = None) -> Optional[int]:
         """Resolve a skill name to its skill_id.
@@ -157,6 +154,68 @@ class QuestionBankService:
         if not canonical:
             return None
         return self._skill_id_index.get(canonical)
+
+    def get_candidate_seen_times(self, candidate_id: Optional[UUID]) -> Dict[UUID, datetime]:
+        """Return latest seen timestamp per question bank ID across history and sessions."""
+        if candidate_id is None or self._db is None:
+            return {}
+
+        seen: Dict[UUID, datetime] = {}
+
+        def _record(qid: Optional[UUID], ts: Optional[datetime]) -> None:
+            if qid is None:
+                return
+            stamp = ts or datetime.min.replace(tzinfo=timezone.utc)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            prev = seen.get(qid)
+            if prev is None or stamp > prev:
+                seen[qid] = stamp
+
+        history_rows = self._db.query(
+            CandidateQuestionHistory.question_bank_question_id,
+            CandidateQuestionHistory.asked_at,
+        ).filter(
+            CandidateQuestionHistory.candidate_id == candidate_id
+        ).all()
+        for qid, asked_at in history_rows:
+            _record(qid, asked_at)
+
+        session_rows = (
+            self._db.query(
+                InterviewQuestion.source_question_id,
+                func.coalesce(InterviewQuestion.served_at, InterviewQuestion.created_at),
+            )
+            .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+            .filter(
+                InterviewSession.user_id == candidate_id,
+                InterviewQuestion.source_question_id.isnot(None),
+            )
+            .all()
+        )
+        for qid, used_at in session_rows:
+            _record(qid, used_at)
+
+        return seen
+
+    @staticmethod
+    def _sort_candidates_soft_exclusion(
+        questions: List[QuestionBankQuestion],
+        seen_at_by_qid: Dict[UUID, datetime],
+        selected_topics: set,
+    ) -> List[QuestionBankQuestion]:
+        """Sort unseen first, then least recently seen, then topic diversity, then id."""
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        return sorted(
+            questions,
+            key=lambda q: (
+                q.id in seen_at_by_qid,
+                seen_at_by_qid.get(q.id, epoch),
+                q.topic in selected_topics,
+                q.topic or "",
+                str(q.id),
+            ),
+        )
 
     def select_questions_for_candidate(
         self,
@@ -197,16 +256,9 @@ class QuestionBankService:
             else:
                 normalized_skills.append(s)
         
-        # Get candidate's history to avoid repetition
-        excluded_ids = set()
-        if request.candidate_id:
-            history = self._db.query(CandidateQuestionHistory).filter(
-                CandidateQuestionHistory.candidate_id == request.candidate_id
-            ).all()
-            excluded_ids = {h.question_bank_question_id for h in history}
-        
-        if request.exclude_question_ids:
-            excluded_ids.update(request.exclude_question_ids)
+        # Within-session exclusion is HARD; cross-session exclusion is SOFT (unseen -> LRU)
+        excluded_ids = set(request.exclude_question_ids or [])
+        seen_at_by_qid = self.get_candidate_seen_times(request.candidate_id)
         
         # Prepare difficulties per slot
         difficulties = request.difficulties
@@ -251,6 +303,7 @@ class QuestionBankService:
                 normalized_skills=normalized_skills,
                 resolved_skill_names=resolved_skill_names,
                 excluded_ids=excluded_ids,
+                seen_at_by_qid=seen_at_by_qid,
                 selected=selected,
                 selected_topics=selected_topics,
                 request=request,
@@ -304,20 +357,23 @@ class QuestionBankService:
         normalized_skills: List[str],
         resolved_skill_names: set,
         excluded_ids: set,
+        seen_at_by_qid: Dict[UUID, datetime],
         selected: List,
         selected_topics: set,
         request: QuestionBankSelectionRequest,
         fallback_to_adjacent: bool,
         max_level_delta: int,
     ):
-        """Fill a single slot with the best available question."""
+        """Fill a single slot with the best available question (soft cross-session exclusion)."""
         from app.schemas.question_bank import QuestionSlotResult, SlotStatus
-        
+
+        chosen_topics = {qt.topic for qt in selected if hasattr(qt, "topic")}
+        max_level = getattr(settings, "MAX_QUESTION_LEVEL", 4)
+        min_level = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+
         # Try exact match first (using skill_id for better performance)
         if target_skill:
-            # Get skill_id for target_skill
             target_skill_id = self.resolve_skill(target_skill)
-            
             if target_skill_id:
                 questions = self._db.query(QuestionBankQuestion).filter(
                     QuestionBankQuestion.skill_id == target_skill_id,
@@ -325,23 +381,21 @@ class QuestionBankService:
                     QuestionBankQuestion.is_active == True,
                     QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
                 ).all()
-                
                 if questions:
-                    # Sort by topic diversity (prefer topics not yet selected)
-                    selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
-                    questions.sort(key=lambda q: (q.topic in {qt.topic for qt in selected if hasattr(qt, 'topic')}, q.topic))
-                    
-                    for q in questions:
-                        return QuestionSlotResult(
-                            slot_index=slot_index,
-                            target_difficulty=target_difficulty,
-                            target_skill=target_skill,
-                            status=SlotStatus.FILLED,
-                            question=QuestionBankQuestionResponse.model_validate(q),
-                        )
-        
-        # Fallback 1: Try other covered skills at same difficulty
-        if target_skill:
+                    ordered = self._sort_candidates_soft_exclusion(
+                        questions, seen_at_by_qid, chosen_topics
+                    )
+                    q = ordered[0]
+                    return QuestionSlotResult(
+                        slot_index=slot_index,
+                        target_difficulty=target_difficulty,
+                        target_skill=target_skill,
+                        status=SlotStatus.FILLED,
+                        question=QuestionBankQuestionResponse.model_validate(q),
+                    )
+
+        # Fallback 1: Other candidate skills at same difficulty (only when allowed by caller)
+        if fallback_to_adjacent and target_skill:
             for skill in normalized_skills:
                 if skill == target_skill:
                     continue
@@ -353,56 +407,54 @@ class QuestionBankService:
                         QuestionBankQuestion.is_active == True,
                         QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
                     ).all()
-                    
                     if questions:
-                        selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
-                        questions.sort(key=lambda q: (q.topic in {qt.topic for qt in selected if hasattr(qt, 'topic')}, q.topic))
-                        
-                        for q in questions:
-                            return QuestionSlotResult(
-                                slot_index=slot_index,
-                                target_difficulty=target_difficulty,
-                                target_skill=target_skill,
-                                status=SlotStatus.FALLBACK_USED,
-                                reason=f"Skill '{target_skill}' not available at level {target_difficulty}; used '{skill}' instead",
-                                question=QuestionBankQuestionResponse.model_validate(q),
-                                fallback_details={"fallback_type": "skill_substitution", "original_skill": target_skill, "used_skill": skill},
-                            )
-        
-        # Fallback 2: Try adjacent difficulty levels for same skill
-        if target_skill:
+                        ordered = self._sort_candidates_soft_exclusion(
+                            questions, seen_at_by_qid, chosen_topics
+                        )
+                        q = ordered[0]
+                        return QuestionSlotResult(
+                            slot_index=slot_index,
+                            target_difficulty=target_difficulty,
+                            target_skill=target_skill,
+                            status=SlotStatus.FALLBACK_USED,
+                            reason=f"Skill '{target_skill}' not available at level {target_difficulty}; used '{skill}' instead",
+                            question=QuestionBankQuestionResponse.model_validate(q),
+                            fallback_details={"fallback_type": "skill_substitution", "original_skill": target_skill, "used_skill": skill},
+                        )
+
+        # Fallback 2: Adjacent difficulty levels for same skill (only when allowed by caller)
+        if fallback_to_adjacent and target_skill:
             target_skill_id = self.resolve_skill(target_skill)
             if target_skill_id:
-                for delta in range(1, 3):  # max 2 levels up/down
+                for delta in range(1, max_level_delta + 1):
                     for direction in [-1, 1]:
                         adj_difficulty = target_difficulty + (delta * direction)
-                        if 1 <= adj_difficulty <= 5:
+                        if min_level <= adj_difficulty <= max_level:
                             questions = self._db.query(QuestionBankQuestion).filter(
                                 QuestionBankQuestion.skill_id == target_skill_id,
                                 QuestionBankQuestion.difficulty_level == adj_difficulty,
                                 QuestionBankQuestion.is_active == True,
                                 QuestionBankQuestion.id.notin_(excluded_ids) if excluded_ids else True
                             ).all()
-                            
                             if questions:
-                                selected_topics = {q.topic for q in selected if hasattr(q, 'topic')}
-                                questions.sort(key=lambda q: (q.topic in {qt.topic for qt in selected if hasattr(qt, 'topic')}, q.topic))
-                                
-                                for q in questions:
-                                    return QuestionSlotResult(
-                                        slot_index=slot_index,
-                                        target_difficulty=target_difficulty,
-                                        target_skill=target_skill,
-                                        status=SlotStatus.FALLBACK_USED,
-                                        reason=f"No questions at level {target_difficulty} for '{target_skill}'; using level {adj_difficulty}",
-                                        question=QuestionBankQuestionResponse.model_validate(q),
-                                        fallback_details={
-                                            "fallback_type": "level_adjustment",
-                                            "original_difficulty": target_difficulty,
-                                            "used_difficulty": adj_difficulty,
-                                        },
-                                    )
-        
+                                ordered = self._sort_candidates_soft_exclusion(
+                                    questions, seen_at_by_qid, chosen_topics
+                                )
+                                q = ordered[0]
+                                return QuestionSlotResult(
+                                    slot_index=slot_index,
+                                    target_difficulty=target_difficulty,
+                                    target_skill=target_skill,
+                                    status=SlotStatus.FALLBACK_USED,
+                                    reason=f"No questions at level {target_difficulty} for '{target_skill}'; using level {adj_difficulty}",
+                                    question=QuestionBankQuestionResponse.model_validate(q),
+                                    fallback_details={
+                                        "fallback_type": "level_adjustment",
+                                        "original_difficulty": target_difficulty,
+                                        "used_difficulty": adj_difficulty,
+                                    },
+                                )
+
         # No question found
         reason = "Skill not in question bank" if target_skill and target_skill not in resolved_skill_names else f"No questions at difficulty {target_difficulty} for skill '{target_skill}'"
         status = SlotStatus.MISSING_SKILL if target_skill and target_skill not in resolved_skill_names else SlotStatus.MISSING_LEVEL

@@ -19,6 +19,8 @@ from app.core.canonicalizer import (
     CANONICAL_TAXONOMY,
     ALIAS_INDEX,
     canonicalize_entity,
+    normalize_skill_key,
+    resolve_skill_record,
     strip_formatting_artifacts,
     extract_non_overlapping_entities
 )
@@ -160,16 +162,19 @@ def extract_and_store_resume_entities(resume_id, db: Session) -> List[ExtractedE
     # Identify target skill records
     active_skill_ids = set()
     for entity in extracted:
-        skill = db.query(Skill).filter(Skill.canonical_name.ilike(entity.name)).first()
+        norm_key = normalize_skill_key(entity.name)
+        skill = resolve_skill_record(db, entity.name)
         if not skill:
-            skill = Skill(canonical_name=entity.name, category=entity.category)
+            skill = Skill(
+                canonical_name=norm_key,
+                display_name=entity.name,
+                category=entity.category,
+            )
             db.add(skill)
             db.flush()
-        else:
-            # Ensure the skill has the proper canonical casing from taxonomy
-            if skill.canonical_name.lower() == entity.name.lower() and skill.canonical_name != entity.name:
-                skill.canonical_name = entity.name
-                db.flush()
+        elif not skill.display_name:
+            skill.display_name = entity.name
+            db.flush()
         active_skill_ids.add(skill.id)
 
         existing_link = db.query(ResumeSkill).filter(

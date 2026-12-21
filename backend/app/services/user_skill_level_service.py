@@ -16,9 +16,33 @@ from app.models.user import User
 from app.models.skill import Skill, UserSkillLevel
 from app.models.interview import InterviewSession, InterviewAnswer
 from app.models.resume import Resume
+from app.core.canonicalizer import resolve_skill_record
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _is_skill_slot(question) -> bool:
+    """Return True only for skill slots (Q1-Q3), never for project slots (Q4-Q6)."""
+    if question is None:
+        return False
+    slot_pos = getattr(question, "slot_position", None)
+    if slot_pos is not None and slot_pos > 3:
+        return False
+    raw_type = (
+        getattr(question, "slot_type", None)
+        or getattr(question, "question_type", None)
+        or ""
+    ).strip().lower()
+    if raw_type == "project":
+        return False
+    return True
+
+
+def _clamp_level_step(old_level: int, candidate_level: int, min_level: int, max_level: int) -> int:
+    """Enforce D4: at most one level step up or down per interview, within [min_level, max_level]."""
+    step_clamped = max(old_level - 1, min(old_level + 1, candidate_level))
+    return max(min_level, min(max_level, step_clamped))
 
 
 class UserSkillLevelService:
@@ -64,10 +88,11 @@ class UserSkillLevelService:
         ).first()
         
         if not level:
+            default_level = getattr(settings, "DEFAULT_USER_LEVEL", 2)
             level = UserSkillLevel(
                 user_id=user_id,
                 skill_id=skill_id,
-                level=2,  # Default level
+                level=default_level,
                 overall_level=None,
                 interviews_count=0,
             )
@@ -95,28 +120,36 @@ class UserSkillLevelService:
             UserSkillLevel.user_id == user_id
         ).all()
     
+    def _get_thresholds(self) -> Dict[int, Tuple[float, float]]:
+        return getattr(settings, "LEVEL_THRESHOLDS", self.LEVEL_THRESHOLDS)
+
     def _score_to_level(self, score: float) -> int:
         """Map a score (0-100) to a level (1-5) using configured O2 thresholds."""
-        if score < 35:
-            return 1
-        if score < 55:
-            return 2
-        if score < 70:
-            return 3
-        if score < 85:
-            return 4
-        return 5
+        thresholds = self._get_thresholds()
+        for lvl in sorted(thresholds.keys()):
+            low, high = thresholds[lvl]
+            if lvl == max(thresholds.keys()) or score < high:
+                if score >= low:
+                    return lvl
+        min_lvl = min(thresholds.keys())
+        return min_lvl if score < thresholds[min_lvl][0] else max(thresholds.keys())
 
     def _calculate_next_level_with_hysteresis(self, current_level: int, ewma_score: float) -> int:
         """Move at most one level up/down with a hysteresis margin to avoid boundary flapping."""
         margin = getattr(settings, "LEVEL_HYSTERESIS_MARGIN", 3.0)
-        low_bound, high_bound = self.LEVEL_THRESHOLDS.get(current_level, (35, 55))
+        min_lvl = getattr(settings, "INTERVIEW_MIN_DIFFICULTY", 1)
+        max_lvl = getattr(settings, "INTERVIEW_MAX_DIFFICULTY", 5)
+        thresholds = self._get_thresholds()
+        low_bound, high_bound = thresholds.get(current_level, (35.0, 55.0))
 
-        if current_level < 5 and ewma_score >= high_bound + margin:
-            return current_level + 1
-        if current_level > 1 and ewma_score < low_bound - margin:
-            return current_level - 1
-        return current_level
+        raw_next = current_level
+        if current_level < max_lvl and ewma_score >= high_bound + margin:
+            raw_next = current_level + 1
+        elif current_level > min_lvl and ewma_score < low_bound - margin:
+            raw_next = current_level - 1
+
+        # Always cap at +/-1 step relative to current_level (including first update from default)
+        return _clamp_level_step(current_level, raw_next, min_lvl, max_lvl)
 
     def _calculate_ewma(self, current_ewma: Optional[float], new_score: float) -> float:
         """Calculate Exponentially Weighted Moving Average (initialized from first real score)."""
@@ -202,31 +235,37 @@ class UserSkillLevelService:
             )
         ).all()
         
-         # Get skill levels for tested skills
+        # Per-skill levels update ONLY from skill slots (Q1-Q3), never from project slots (Q4-Q6)
         skill_scores: Dict[int, List[float]] = {}
-        from sqlalchemy import func
         for ans in answers:
             question = ans.question
-            if question and question.target_entity:
-                # Try to find the skill (case-insensitive)
-                skill = self.db.query(Skill).filter(
-                    func.lower(Skill.canonical_name) == question.target_entity.lower()
-                ).first()
-                if skill:
-                    if skill.id not in skill_scores:
-                        skill_scores[skill.id] = []
-                    skill_scores[skill.id].append(ans.overall_score)
+            if not _is_skill_slot(question):
+                continue
+            if not question.target_entity:
+                continue
+            skill = resolve_skill_record(self.db, question.target_entity)
+            if skill is None:
+                logger.warning(
+                    f"Unknown skill '{question.target_entity}' in session {session_id} slot {question.slot_position}; skipping per-skill level update"
+                )
+                continue
+            skill_scores.setdefault(skill.id, []).append(ans.overall_score)
         
+        min_lvl = getattr(settings, "INTERVIEW_MIN_DIFFICULTY", 1)
+        max_lvl = getattr(settings, "INTERVIEW_MAX_DIFFICULTY", 5)
+        default_lvl = getattr(settings, "DEFAULT_USER_LEVEL", 2)
+
         # Update per-skill levels
         updated_skills = []
         for skill_id, scores in skill_scores.items():
             avg_score = sum(scores) / len(scores)
             level_record = self.get_user_skill_level(user_id, skill_id)
             
-            # Calculate new EWMA and apply hysteresis + max 1-step change
+            # Initializing EWMA from the first real score must still respect +/-1 step from old/default level
+            old_level = level_record.level if level_record.level is not None else default_lvl
             new_ewma = self._calculate_ewma(level_record.ewma_score, avg_score)
-            old_level = level_record.level
-            new_level = self._calculate_next_level_with_hysteresis(old_level, new_ewma)
+            candidate_level = self._calculate_next_level_with_hysteresis(old_level, new_ewma)
+            new_level = _clamp_level_step(old_level, candidate_level, min_lvl, max_lvl)
             
             # Update record
             level_record.level = new_level
@@ -243,7 +282,7 @@ class UserSkillLevelService:
                 "ewma_score": round(new_ewma, 1),
             })
         
-        # Update overall level (for project questions)
+        # Update overall level from the whole session score (for project questions)
         overall_level_record = self.db.query(UserSkillLevel).filter(
             and_(
                 UserSkillLevel.user_id == user_id,
@@ -253,15 +292,15 @@ class UserSkillLevelService:
         
         if not overall_level_record:
             # Create a new record for overall level if none exists
-            # Use the first skill as a placeholder (the skill doesn't matter for overall level)
-            first_skill = self.db.query(Skill).first()
+            first_skill = self.db.query(Skill).order_by(Skill.id.asc()).first()
             skill_id = first_skill.id if first_skill else 1
             overall_level_record = self.get_user_skill_level(user_id, skill_id)
         
-        old_overall = overall_level_record.overall_level or 2
+        old_overall = overall_level_record.overall_level if overall_level_record.overall_level is not None else default_lvl
         current_overall_ewma = overall_level_record.overall_ewma_score
         new_overall_ewma = self._calculate_ewma(current_overall_ewma, overall_score)
-        new_overall_level = self._calculate_next_level_with_hysteresis(old_overall, new_overall_ewma)
+        candidate_overall = self._calculate_next_level_with_hysteresis(old_overall, new_overall_ewma)
+        new_overall_level = _clamp_level_step(old_overall, candidate_overall, min_lvl, max_lvl)
         
         overall_level_record.overall_level = new_overall_level
         overall_level_record.last_score = overall_score
@@ -312,8 +351,7 @@ class UserSkillLevelService:
         # Get overall level
         overall_level = self.get_user_overall_level(user_id)
         if overall_level is None:
-            # Default from experience level if known, else 2
-            overall_level = 2
+            overall_level = getattr(settings, "DEFAULT_USER_LEVEL", 2)
         
         return {
             "skill_levels": skill_levels,
@@ -322,22 +360,31 @@ class UserSkillLevelService:
     
     def calculate_q1_q3_difficulties(self, base_level: int, count: int = 3) -> List[int]:
         """
-        Calculate Q1-3 difficulties with ramp around base level.
-        Default: base-1, base, base+1 (clipped to 1-5).
+        Calculate Q1-3 difficulties with configurable ramp around base level,
+        clipped to [MIN_QUESTION_LEVEL, MAX_QUESTION_LEVEL].
         """
+        min_lvl = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+        max_lvl = getattr(settings, "MAX_QUESTION_LEVEL", 4)
+        offsets = list(getattr(settings, "SKILL_SLOT_RAMP_OFFSETS", [-1, 0, 1]))
+        if not offsets:
+            offsets = [-1, 0, 1]
+
+        clipped_base = max(min_lvl, min(max_lvl, base_level))
         difficulties = []
         for i in range(count):
-            diff = base_level - 1 + i  # base-1, base, base+1
-            diff = max(1, min(5, diff))  # Clip to 1-5
+            offset = offsets[i % len(offsets)]
+            diff = max(min_lvl, min(max_lvl, clipped_base + offset))
             difficulties.append(diff)
         return difficulties
     
     def calculate_q4_q6_difficulties(self, overall_level: int, count: int = 3) -> List[int]:
         """
-        Calculate Q4-6 difficulties at overall level.
-        All at overall level (clipped to 1-5).
+        Calculate Q4-6 difficulties at overall level,
+        clipped to [MIN_QUESTION_LEVEL, MAX_QUESTION_LEVEL].
         """
-        diff = max(1, min(5, overall_level))
+        min_lvl = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+        max_lvl = getattr(settings, "MAX_QUESTION_LEVEL", 4)
+        diff = max(min_lvl, min(max_lvl, overall_level))
         return [diff] * count
 
 

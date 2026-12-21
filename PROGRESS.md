@@ -1,5 +1,53 @@
 # IntervAI Project Progress
 
+## Current Status Snapshot (2026-12-21)
+
+**Branch:** `fix/phase0-safety` (HEAD: `217eb77`)  
+**Live Backend:** `http://127.0.0.1:8000` (PID `36884`, started without `--reload` to avoid stale Windows workers)  
+**Working Tree:** All Module 0–4 code changes committed; `backend/app/logs/fallback_log.jsonl` and older untracked debug/check scripts are left untouched.
+
+### Module-to-PROJECT_SPEC Phase Mapping
+
+| Module | PROJECT_SPEC Phase | Commit | Status | Notes |
+|--------|-------------------|--------|--------|-------|
+| Module 0 (Safety guard) | Phase 0: Baseline and safety | `41c2cfb` | DONE | Pytest refuses to run unless target DB is `intervai_test` (`backend/tests/conftest.py`). Pre-M5 backup created: `backend/intervai_backup_before_m5.dump`. |
+| Module 1 (Interview flow) | Phase 1: Make the interview flow correct (I-01, I-07, I-10) | `c0bcf79` | DONE & VERIFIED LIVE | Slot-ordered `1 → 6` helper, `current_question` = lowest slot without submitted answer, read-only `GET /state`, slim payloads (`start` ~1.1 KB, `state` ~6.5 KB), idempotent `POST /evaluation/submit`, StrictMode `AbortController`, clean 404 screen, no live feedback/preparing UI. |
+| Module 2 (Resume parsing & scope) | Phase 2: Resume parsing and stored data (I-03) | `a572c43` | DONE & VERIFIED | Inlined layout-based parser in `relationship_service.py`, supports `U+FFFD` + other bullets, one-line `Title \| tech \|`, dash subtitles, two-line headers, no-tech/no-bullet projects, replace-not-duplicate on re-analysis, strict scope (D6). |
+| Module 3 (Post-interview eval, scorecard & levels) | Phase 3: Evaluation after the interview and level updates (I-02, I-11) | `a5bac36` | DONE & VERIFIED LIVE | Parallel bounded-pool evaluator (scores latest answer per slot in place, 3 retries with backoff, idempotent/resumable), non-blocking `end_interview()`, `POST .../retry-evaluation`, UI polling, EWMA hysteresis levels. |
+| Module 4 (Project question quality & CAS upgrade) | Phase 4: Project question quality (I-04) | `217eb77` | DONE & VERIFIED LIVE | 11 distinct archetypes (`PROJECT_ARCHETYPES`), eligibility-only baseline templates, structural validator (`validate_project_question`), shared bounded pool with Gemini CAS upgrade. Live session `c70fdda2-89ee-4094-a0b6-eeb6118bcebc` upgraded 3/3 project slots to `source='llm'`, `version=2`. |
+| Module 5 (Anti-repeat, Option C difficulty, skills & question bank) | Phase 5: Skills and question bank integrity (I-05, I-06) | pending commit | DONE (first seeding pass complete; resumable for remaining gaps) | Option C ramp `(base-1, base, base+1)` + tight band (median base, `±1` per-skill shift, span `≤ 2`), `MAX_QUESTION_LEVEL=4` default (configurable), band-aware fallback + logging, prominence→recency→lowercase-key skill ordering, soft cross-session exclusion, fixed `user_skill_level_service.py` (skill slots only + D7 alias resolution + explicit `±1` cap on first EWMA update), reversible migration `d7a1b2c3e4f5` tested on copy DB (`intervai_mig_copy`) and applied to `intervai` (`175→170` skills, `0` non-lowercase, `mysql` merged `12+2→14`, `0` mismatched QB rows), `key_points` + FastEmbed quality gates + completed resumable L2–L4 seeding pass (`182/400` calls, top-40 coverage `677→1,258`, `L2: 245→541`, `L3: 59→262`, `L4: 42→124`, `KP: 4→585`). |
+| Module 6 (Full test suite cleanup) | Phase 6: Test suite and tooling (I-08) | — | PENDING | Update outdated tests and audit full suite counts. |
+| Module 7 (Security, deploy, backups, docs) | Phase 7: Security, deployment and documents (I-13, I-15, I-16, I-17, D16) | — | PENDING | Key rotation check, deployment, load test, README/deck updates. |
+
+### Verified Live Sessions (`intervai`)
+- `21d43512-68a4-452f-b8c1-f8edb4919fdb` — `COMPLETED`, `overall_score=83.92`, `6/6` evaluated in place (`gemini-3.1-flash-lite`), `levels_updated=true`.
+- `28da829e-d028-4907-b792-a2e1cafa7392` — `COMPLETED`, `overall_score=84.12` (confirmed base-name validator bug for dashed titles; fixed in `217eb77`).
+- `c70fdda2-89ee-4094-a0b6-eeb6118bcebc` — `COMPLETED`, `overall_score=56.92`, `current_difficulty=4`, Q4–Q6 all **`source='llm'`, `version=2`**, zero `generation_error`.
+
+### Key Findings / Open Items for Next Session
+1. **Deferred — AI-era markup & editor deprioritization (Module 5 follow-up, revisit later):**
+   - `html` and `css` are currently categorized as `Language` (alongside `python`, `java`, `c++`, `sql`), while `html5`/`css3` are separate `Frontend` rows instead of versioned aliases under `html`/`css` (D7). Result: `css` (`42`) + `css3` (`30`) = `72` CSS questions, while `dbms` has `0` and `operating systems`/`fastapi`/`postgresql`/`spring boot` have `0` at L3–L4.
+   - `Tool/DevOps` mixes high-signal tools (`docker`, `kubernetes`, `git`) with editors/IDEs (`vs code`, `intellij idea`).
+   - Saved plan when revisited: (1) reversible migration recategorizing markup/styling as `Markup/Styling`, merging `html5→html` and `css3→css` as aliases, deactivating excess `css3` rows (reversible, no deletes); (2) add `SKILL_CATEGORY_PRIORITY` and `SEED_TARGET_BY_CATEGORY` in `backend/app/core/config.py` (high-signal → `30`, tools/cloud/testing → `10`, markup/tools/misc → `0`); (3) update `_order_candidate_skills()` and `seed_question_bank.py` with zero hardcoded skill names; (4) run targeted `--resume` seeding for `dbms`, `operating systems`, `oop`, `fastapi`, `postgresql`, `spring boot`, `react`, `computer networks`, `data structures & algorithms`, `express.js`, `go`.
+2. **Module 5 — Remaining open items:**
+   - First L2–L4 seeding pass completed (`182/400` calls, `1,151 → 1,736` active, `KP: 0 → 585`), but several high-signal buckets stopped early on transient errors/drops and are still under target `30`.
+   - `served_at` stays `None` when the UI only uses `POST /start` + read-only `GET /state` (D9).
+   - Module 5 code/migration/docs changes are currently **uncommitted** on branch `fix/phase0-safety`.
+   - `intervai_test` full suite (before unique-suffix fix in `test_module5_option_c_and_levels.py`): `576` total — `432 passed, 140 failed, 1 error, 3 skipped`.
+3. **Database hygiene (no destructive edits made):**
+   - `intervai.interview_answers` has `33` historical duplicate `(session_id, question_id)` pairs across `166` rows (new duplicates blocked by Module 1 idempotency; take `pg_dump` backup before any dedupe + unique-index migration).
+   - `intervai.relationships` has legacy non-project rows (`Experience=244`, `Achievements=34`, `Education=31`, `Certifications=19`, `Languages=9`; `Projects=1,627`).
+   - Older resumes in `intervai` retain pre-Module-2 unordered `technologies` arrays until re-analyzed.
+4. **Known outdated tests (Module 6):**
+   - `test_phase7_session_state.py`: 5 tests call `create_session()` without `generate_question_plan=False` and expect `total_questions == 0`.
+   - `test_user_skill_levels.py`: 6 tests insert only 2 evaluated answers while spec O3 requires `MIN_EVALUATED_ANSWERS = 4`.
+   - `test_resume_intelligence_godmode.py` & `benchmark_resume_godmode.py`: still unpack `chunk_project_blocks` as a 3-tuple instead of 4-tuple.
+   - `Muriki_Supratik_Resume.pdf` extracted PDF text lacks spaces (pdfplumber spacing issue).
+
+---
+
+## Historical Notes (Before 2026-12-21)
+
 ## Phase 0 - Findings (Complete)
 - [x] Run real count queries to verify question/skill counts
 - [x] Flag level 4-5 questions that exceed 1-3 minute answer time

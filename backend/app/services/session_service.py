@@ -581,6 +581,9 @@ class InterviewSessionService:
         resolved_user_id = user_id or resume.user_id
 
         # Get user's skill levels for this resume's skills
+        from app.core.config import settings
+        min_q_lvl = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+        max_q_lvl = getattr(settings, "MAX_QUESTION_LEVEL", 4)
         if resolved_user_id:
             skill_service = get_user_skill_level_service(db)
             levels = skill_service.get_session_start_levels(resolved_user_id, resume_id)
@@ -596,6 +599,7 @@ class InterviewSessionService:
         
         if initial_difficulty < 1 or initial_difficulty > 5:
             raise HTTPException(status_code=400, detail="initial_difficulty must be between 1 and 5.")
+        initial_difficulty = max(min_q_lvl, min(max_q_lvl, initial_difficulty))
 
         now_utc = datetime.now(timezone.utc)
         initial_state = {
@@ -718,131 +722,163 @@ class InterviewSessionService:
     ) -> List[SessionQuestionPlanItem]:
         """
         Generates a fixed 6-question plan for the interview session:
-        - Q1-Q3: Skills-based questions (from Question Bank - centralized curated questions)
-        - Q4-Q6: Project-based questions (from Projects section - LLM generated)
-        
-        The plan is generated based on the resume's extracted skills and projects.
-        Q1-Q3 are ALWAYS skill-based from the Question Bank. NEVER fall back to project questions.
-        
-        Q1-3 difficulties follow a ramp around the user's base level per skill (base-1, base, base+1).
-        Q4-6 use the user's overall level.
+        - Q1-Q3: Skills-based questions (from Question Bank, Option C ramp + tight band)
+        - Q4-Q6: Project-based questions (from Projects section, clipped to MAX_QUESTION_LEVEL)
+
+        Skill selection orders candidate skills by resume prominence, then least recently tested
+        by this user, with a deterministic lowercase-key tie-break. Never database order.
         """
-        from app.core.canonicalizer import canonicalize_entity
-        from app.services.question_bank_service import get_question_bank_service
-        from app.schemas.question_bank import QuestionBankSelectionRequest
+        import statistics
+        from app.core.canonicalizer import normalize_skill_key, resolve_skill_record
+        from app.core.config import settings
         from app.services.user_skill_level_service import get_user_skill_level_service
-        
+
+        min_level = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+        max_level = getattr(settings, "MAX_QUESTION_LEVEL", 4)
+        max_shift = getattr(settings, "SKILL_SLOT_MAX_SHIFT", 1)
+        default_level = getattr(settings, "DEFAULT_USER_LEVEL", 2)
+        ramp_offsets = list(getattr(settings, "SKILL_SLOT_RAMP_OFFSETS", [-1, 0, 1]))
+        if not ramp_offsets:
+            ramp_offsets = [-1, 0, 1]
+
         plan: List[SessionQuestionPlanItem] = []
-        
-        # 1. Get skills from resume
-        resume_skills = (
-            db.query(ResumeSkill, Skill)
-            .join(Skill, ResumeSkill.skill_id == Skill.id)
-            .filter(ResumeSkill.resume_id == resume_id)
-            .all()
-        )
-        
-        # Extract skill names for question bank selection
-        # Filter out concepts and skills with no questions in bank
-        skill_names = []
-        for rs, skill in resume_skills:
-            # Skip concepts
-            if skill.category == 'Concept':
-                continue
-            # Check if skill has questions in bank
-            q_count = db.query(QuestionBankQuestion).filter(
-                QuestionBankQuestion.skill_id == skill.id,
-                QuestionBankQuestion.is_active == True
-            ).count()
-            if q_count == 0:
-                logger.debug(f"Skipping skill {skill.canonical_name} - no questions in bank")
-                continue
-            skill_names.append(skill.canonical_name)
-        
-        # If no skills extracted from resume (or all filtered out), fall back to most common skills in question bank
-        if not skill_names:
-            # Get top 5 skills by question count in bank
-            top_skills = db.query(
-                QuestionBankQuestion.skill,
-                func.count(QuestionBankQuestion.id).label('count')
-            ).filter(
-                QuestionBankQuestion.is_active == True
-            ).group_by(
-                QuestionBankQuestion.skill
-            ).order_by(
-                func.count(QuestionBankQuestion.id).desc()
-            ).limit(5).all()
-            
-            skill_names = [s.skill for s in top_skills] if top_skills else ["Python", "JavaScript", "Java"]
-            logger.warning(f"No skills extracted from resume {resume_id}, using fallback skills: {skill_names}")
-        
-        # 2. Get projects from resume
+
+        # 1. Load projects first so skill prominence can use project technologies and evidence
         projects = db.query(Project).filter(Project.resume_id == resume_id).order_by(Project.project_identifier).all()
-        
-        # 3. Generate Q1-Q3: Skills-based questions from Question Bank (ALWAYS)
-        # Q1-Q3 MUST be skill-based from the Question Bank - NEVER fall back to project questions
-        # Use user's skill levels for difficulty ramp
-        if skill_levels is None:
-            skill_levels = {}
-        
-        # Calculate Q1-3 difficulties per skill (ramp: base-1, base, base+1)
-        q1_q3_difficulties = {}
-        for skill_name in skill_names:
-            base_level = skill_levels.get(skill_name, initial_difficulty)
-            q1_q3_difficulties[skill_name] = [
-                max(1, min(5, base_level - 1)),
-                base_level,
-                max(1, min(5, base_level + 1)),
-            ]
-        
+
+        # 2. Load resume skills and compute prominence + least-recently-tested order
+        ordered_skills = self._order_candidate_skills(
+            db=db,
+            resume_id=resume_id,
+            projects=projects,
+            user_id=user_id,
+            max_level=max_level,
+        )
+
+        # Fallback to most common active skills in DB if resume has zero bank-covered skills
+        if not ordered_skills:
+            top_skills = db.query(
+                Skill.canonical_name,
+                func.count(QuestionBankQuestion.id).label("count"),
+            ).join(
+                QuestionBankQuestion, QuestionBankQuestion.skill_id == Skill.id
+            ).filter(
+                QuestionBankQuestion.is_active == True,
+                QuestionBankQuestion.difficulty_level <= max_level,
+            ).group_by(
+                Skill.canonical_name
+            ).order_by(
+                func.count(QuestionBankQuestion.id).desc(),
+                func.lower(Skill.canonical_name).asc(),
+            ).limit(5).all()
+
+            ordered_skills = [row[0] for row in top_skills]
+            logger.warning(
+                f"No bank-covered skills found for resume {resume_id}; using top DB bank skills: {ordered_skills}"
+            )
+
+        if not ordered_skills:
+            raise ValueError("Question bank has no active questions available for skill slots.")
+
+        # 3. Resolve overall level and per-skill levels (normalized keys, D7)
+        overall_level = max(min_level, min(max_level, initial_difficulty))
+        if user_id:
+            stored_overall = get_user_skill_level_service(db).get_user_overall_level(user_id)
+            if stored_overall is not None:
+                overall_level = max(min_level, min(max_level, stored_overall))
+
+        normalized_skill_levels: Dict[str, int] = {}
+        for k, v in (skill_levels or {}).items():
+            normalized_skill_levels[normalize_skill_key(k)] = v
+
+        chosen_skills = [ordered_skills[i % len(ordered_skills)] for i in range(3)]
+        unique_chosen = list(dict.fromkeys(ordered_skills[:3]))
+        chosen_levels = [
+            max(
+                min_level,
+                min(
+                    max_level,
+                    normalized_skill_levels.get(normalize_skill_key(name), default_level),
+                ),
+            )
+            for name in unique_chosen
+        ]
+
+        # Option C tight band: ONE session base (median of >=3 chosen skills, else overall_level)
+        if len(unique_chosen) >= 3:
+            session_base = int(statistics.median(chosen_levels))
+        else:
+            session_base = overall_level
+        session_base = max(min_level, min(max_level, session_base))
+
+        band_low = max(min_level, session_base - max_shift)
+        band_high = min(max_level, session_base + max_shift)
+
+        logger.info(
+            f"Option C difficulty band: base={session_base}, band=[{band_low}, {band_high}], "
+            f"max_level={max_level}, chosen_skills={unique_chosen}, skill_levels={chosen_levels}"
+        )
+
+        # 4. Select Q1-Q3 inside the tight band with soft cross-session exclusion
         skills_question_count = 0
-        selected_questions = []  # Track selected questions to avoid duplicates
-        
-        # Try to select questions for each of the 3 skill slots
-        for i in range(1, 4):
-            # Determine target skill for this slot (cycle through skills)
-            target_skill = skill_names[(i - 1) % len(skill_names)]
-            target_difficulty = q1_q3_difficulties.get(target_skill, [initial_difficulty] * 3)[(i - 1) % 3]
-            
-            # Try to select a question for this skill at this difficulty
+        selected_questions = []
+
+        for idx in range(3):
+            position = idx + 1
+            target_skill = chosen_skills[idx]
+            skill_lvl = max(
+                min_level,
+                min(
+                    max_level,
+                    normalized_skill_levels.get(normalize_skill_key(target_skill), session_base),
+                ),
+            )
+            ramp_offset = ramp_offsets[idx % len(ramp_offsets)]
+            skill_delta = max(-max_shift, min(max_shift, skill_lvl - session_base))
+            target_difficulty = max(band_low, min(band_high, session_base + ramp_offset + skill_delta))
+
             question = self._select_question_for_skill_slot(
                 db=db,
                 target_skill=target_skill,
                 target_difficulty=target_difficulty,
                 selected_questions=selected_questions,
-                candidate_id=user_id
+                candidate_id=user_id,
+                candidate_skills=ordered_skills,
+                band_low=band_low,
+                band_high=band_high,
+                max_level=max_level,
             )
-            
+
             if question:
                 selected_questions.append(question)
+                served_diff = min(max_level, question.difficulty_level)
                 plan.append(SessionQuestionPlanItem(
-                    position=i,
+                    position=position,
                     question_type="skills",
                     target_entity=question.skill,
                     category=question.topic,
-                    difficulty=target_difficulty,
+                    difficulty=served_diff,
                     source="bank",
                     source_question_id=question.id,
                 ))
                 skills_question_count += 1
             else:
-                logger.error(f"Question bank missing questions for slot {i} for skill {target_skill} at difficulty {target_difficulty}")
-        
-        # Q1-Q3 MUST be skill-based - NO FALLBACK to project questions
-        # If question bank doesn't have enough questions, we still create placeholders
-        # with skill-based type and log the issue for monitoring
+                logger.error(
+                    f"Question bank missing questions for slot {position} "
+                    f"(skill={target_skill}, requested={target_difficulty}, band=[{band_low}, {band_high}])"
+                )
+
         if skills_question_count < 3:
-            logger.error(f"Question bank insufficient for 3 skill questions (got {skills_question_count}/3). "
-                        f"Skills requested: {skill_names}. Session will have reduced skill questions.")
-            
-            # Fill remaining slots with skill-based placeholders (will be filled by next-question with fallback)
+            logger.error(
+                f"Question bank insufficient for 3 skill questions (got {skills_question_count}/3). "
+                f"Skills ordered: {ordered_skills}"
+            )
             while skills_question_count < 3:
                 skills_question_count += 1
                 position = skills_question_count
-                target_skill = skill_names[(position - 1) % len(skill_names)]
-                base_level = skill_levels.get(target_skill, initial_difficulty)
-                difficulty = max(1, min(5, base_level - 1 + (position - 1)))
-                
+                target_skill = chosen_skills[position - 1]
+                ramp_offset = ramp_offsets[(position - 1) % len(ramp_offsets)]
+                difficulty = max(band_low, min(band_high, session_base + ramp_offset))
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="skills",
@@ -850,14 +886,8 @@ class InterviewSessionService:
                     category="Fundamentals",
                     difficulty=difficulty
                 ))
-        
-        # 4. Generate Q4-Q6: Project-based questions
-        # Use overall level for project questions
-        overall_level = initial_difficulty
-        if user_id:
-            skill_service = get_user_skill_level_service(db)
-            overall_level = skill_service.get_user_overall_level(user_id) or initial_difficulty
-        
+
+        # 5. Generate Q4-Q6: Project-based questions at overall_level (clipped to MAX_QUESTION_LEVEL)
         project_question_count = 0
         # Use 1 question per project for the first 3 projects (Q4, Q5, Q6)
         for proj in projects[:3]:
@@ -1169,132 +1199,237 @@ class InterviewSessionService:
         logger.info(f"Created {len(all_questions)} interview questions for session {session.id}")
 
 
+    def _order_candidate_skills(
+        self,
+        db: Session,
+        resume_id: UUID,
+        projects: List[Project],
+        user_id: Optional[UUID],
+        max_level: int,
+    ) -> List[str]:
+        """Order resume skills by prominence, then least recently tested, then lowercase key."""
+        from app.core.canonicalizer import normalize_skill_key, resolve_skill_record
+
+        resume_skills = (
+            db.query(ResumeSkill, Skill)
+            .join(Skill, ResumeSkill.skill_id == Skill.id)
+            .filter(ResumeSkill.resume_id == resume_id)
+            .all()
+        )
+        if not resume_skills:
+            return []
+
+        # Count how often each skill appears across stored project technologies and evidence
+        project_mentions: Dict[int, float] = defaultdict(float)
+        for proj in projects:
+            seen_in_project: Set[int] = set()
+            for raw_tech in (proj.technologies or []):
+                if not isinstance(raw_tech, str) or not raw_tech.strip():
+                    continue
+                resolved = resolve_skill_record(db, raw_tech)
+                if resolved is not None and resolved.id not in seen_in_project:
+                    project_mentions[resolved.id] += 2.0
+                    seen_in_project.add(resolved.id)
+            evidence_blob = " ".join(proj.evidence_texts or []).lower()
+            if evidence_blob:
+                for _, skill in resume_skills:
+                    key = normalize_skill_key(skill.canonical_name)
+                    if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", evidence_blob):
+                        project_mentions[skill.id] += 1.0
+
+        # Track when this user was last tested on each skill (skill slots only)
+        last_tested_by_skill: Dict[int, datetime] = {}
+        if user_id is not None:
+            past_rows = (
+                db.query(
+                    InterviewQuestion.target_entity,
+                    InterviewQuestion.slot_type,
+                    InterviewQuestion.question_type,
+                    InterviewQuestion.slot_position,
+                    func.coalesce(InterviewQuestion.served_at, InterviewQuestion.created_at),
+                )
+                .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+                .filter(InterviewSession.user_id == user_id)
+                .all()
+            )
+            for entity, slot_type, q_type, slot_pos, tested_at in past_rows:
+                if slot_pos is not None and slot_pos > 3:
+                    continue
+                kind = (slot_type or q_type or "").strip().lower()
+                if kind == "project" or not entity:
+                    continue
+                resolved = resolve_skill_record(db, entity)
+                if resolved is None or tested_at is None:
+                    continue
+                stamp = tested_at if tested_at.tzinfo else tested_at.replace(tzinfo=timezone.utc)
+                prev = last_tested_by_skill.get(resolved.id)
+                if prev is None or stamp > prev:
+                    last_tested_by_skill[resolved.id] = stamp
+
+        # Keep only assessable skills that have active questions within max_level
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        eligible: List[Tuple[float, bool, datetime, str, str]] = []
+        for rs, skill in resume_skills:
+            if (skill.category or "").strip() == "Concept":
+                continue
+            q_count = db.query(QuestionBankQuestion).filter(
+                QuestionBankQuestion.skill_id == skill.id,
+                QuestionBankQuestion.is_active == True,
+                QuestionBankQuestion.difficulty_level <= max_level,
+            ).count()
+            if q_count == 0:
+                logger.debug(f"Skipping skill {skill.canonical_name} - no active questions <= L{max_level}")
+                continue
+            prominence = project_mentions.get(skill.id, 0.0) + float(rs.extraction_confidence or 0.0)
+            last_tested = last_tested_by_skill.get(skill.id)
+            eligible.append((
+                -prominence,
+                last_tested is not None,
+                last_tested or epoch,
+                normalize_skill_key(skill.canonical_name),
+                skill.canonical_name,
+            ))
+
+        eligible.sort()
+        return [item[4] for item in eligible]
+
     def _select_question_for_skill_slot(
         self,
         db: Session,
         target_skill: str,
         target_difficulty: int,
         selected_questions: List,
-        candidate_id: Optional[UUID] = None
+        candidate_id: Optional[UUID] = None,
+        candidate_skills: Optional[List[str]] = None,
+        band_low: Optional[int] = None,
+        band_high: Optional[int] = None,
+        max_level: Optional[int] = None,
     ):
+        """Select a question respecting the Option C tight band and logging every fallback.
+
+        Order:
+        1. Exact (target_skill, target_difficulty)
+        2. Nearest level of the same skill inside [band_low, band_high] (lower first)
+        3. Another candidate skill inside [band_low, band_high] (exact level, then nearest)
+        4. Most common active skills in bank inside [band_low, band_high]
+        5. Last resort outside the band (still <= MAX_QUESTION_LEVEL)
         """
-        Select a question for a skill slot with fallback logic:
-        1. Try exact (skill, difficulty) match
-        2. Fallback to adjacent difficulty (lower first, then higher) of SAME skill
-        3. Fallback to another skill of the candidate (with same level preference)
-        4. Fallback to most common skills in bank
-        Logs every fallback with skill, requested level, served level.
-        """
+        from app.core.config import settings
         from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
-        from uuid import UUID
-        
-        # Handle both QuestionBankQuestion objects and UUIDs
-        excluded_ids = set()
-        for q in selected_questions:
-            if isinstance(q, UUID):
-                excluded_ids.add(q)
-            else:
-                excluded_ids.add(q.id)
-        
-        # Try exact match first
-        selection_result = get_question_bank_service(db).select_questions_for_candidate(
-            QuestionBankSelectionRequest(
-                candidate_skills=[target_skill],
-                difficulties=[target_difficulty],
-                count=1,
-                candidate_id=candidate_id,
-                exclude_question_ids=list(excluded_ids),
-                fallback_to_adjacent_levels=False
+
+        min_lvl = getattr(settings, "MIN_QUESTION_LEVEL", 1)
+        cap_lvl = getattr(settings, "MAX_QUESTION_LEVEL", 4) if max_level is None else max_level
+        low_bound = min_lvl if band_low is None else max(min_lvl, band_low)
+        high_bound = cap_lvl if band_high is None else min(cap_lvl, band_high)
+        requested = max(low_bound, min(high_bound, target_difficulty))
+
+        excluded_ids = [
+            q if isinstance(q, UUID) else q.id
+            for q in selected_questions
+        ]
+        qb_service = get_question_bank_service(db)
+
+        def _try_pick(skill_name: str, level: int):
+            if level < min_lvl or level > cap_lvl:
+                return None
+            result = qb_service.select_questions_for_candidate(
+                QuestionBankSelectionRequest(
+                    candidate_skills=[skill_name],
+                    difficulties=[level],
+                    count=1,
+                    candidate_id=candidate_id,
+                    exclude_question_ids=excluded_ids,
+                    fallback_to_adjacent_levels=False,
+                )
             )
-        )
-        
-        if selection_result.slots and selection_result.slots[0].question:
-            q = selection_result.slots[0].question
-            logger.info(f"Selected exact match: skill={target_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level}")
+            if result.slots and result.slots[0].question:
+                return result.slots[0].question
+            return None
+
+        def _nearest_levels(center: int, lo: int, hi: int) -> List[int]:
+            candidates = [lvl for lvl in range(lo, hi + 1) if lvl != center]
+            candidates.sort(key=lambda lvl: (abs(lvl - center), lvl))
+            return candidates
+
+        # 1. Exact match
+        q = _try_pick(target_skill, requested)
+        if q:
+            logger.info(
+                f"Selected exact match: skill={target_skill}, requested_diff={requested}, "
+                f"served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
+            )
             return q
-        
-        # Fallback 1: Adjacent difficulty of SAME skill (lower first, then higher)
-        for delta in [-1, 1, -2, 2]:
-            adj_diff = max(1, min(5, target_difficulty + delta))
-            if adj_diff == target_difficulty:
-                continue
-            selection_result = get_question_bank_service(db).select_questions_for_candidate(
-                QuestionBankSelectionRequest(
-                    candidate_skills=[target_skill],
-                    difficulties=[adj_diff],
-                    count=1,
-                    candidate_id=candidate_id,
-                    exclude_question_ids=list(excluded_ids),
-                    fallback_to_adjacent_levels=False
+
+        # 2. Nearest level of SAME skill inside the band (lower first)
+        for adj_diff in _nearest_levels(requested, low_bound, high_bound):
+            q = _try_pick(target_skill, adj_diff)
+            if q:
+                logger.warning(
+                    f"Fallback (same_skill_in_band): skill={target_skill}, requested_diff={requested}, "
+                    f"served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
                 )
-            )
-            if selection_result.slots and selection_result.slots[0].question:
-                q = selection_result.slots[0].question
-                logger.warning(f"Fallback: skill={target_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (adjacent)")
                 return q
-        
-        # Fallback 2: Another skill of the candidate (cycle through other skills)
-        # Get all skills from the question bank that have questions at this difficulty
-        from app.models.question_bank import QuestionBankQuestion
-        from sqlalchemy import func
-        
-        # Get skills that have questions at target_difficulty (excluding already used)
-        other_skills = db.query(QuestionBankQuestion.skill).filter(
-            QuestionBankQuestion.is_active == True,
-            QuestionBankQuestion.difficulty_level == target_difficulty,
-            QuestionBankQuestion.skill != target_skill,
-            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True
-        ).distinct().limit(5).all()
-        
-        for skill_row in other_skills:
-            other_skill = skill_row[0]
-            selection_result = get_question_bank_service(db).select_questions_for_candidate(
-                QuestionBankSelectionRequest(
-                    candidate_skills=[other_skill],
-                    difficulties=[target_difficulty],
-                    count=1,
-                    candidate_id=candidate_id,
-                    exclude_question_ids=list(excluded_ids),
-                    fallback_to_adjacent_levels=False
-                )
-            )
-            if selection_result.slots and selection_result.slots[0].question:
-                q = selection_result.slots[0].question
-                logger.warning(f"Fallback: skill={target_skill} -> {other_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (different skill)")
-                return q
-        
-        # Fallback 3: Most common skills in bank at any difficulty
+
+        # 3. Another candidate skill inside the band (avoid breaking band)
+        other_candidate_skills = [
+            s for s in (candidate_skills or [])
+            if s.lower() != target_skill.lower()
+        ]
+        for level in [requested] + _nearest_levels(requested, low_bound, high_bound):
+            for other_skill in other_candidate_skills:
+                q = _try_pick(other_skill, level)
+                if q:
+                    logger.warning(
+                        f"Fallback (other_candidate_skill_in_band): skill={target_skill} -> {other_skill}, "
+                        f"requested_diff={requested}, served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
+                    )
+                    return q
+
+        # 4. Most common active skills in bank inside the band
         common_skills = db.query(
             QuestionBankQuestion.skill,
-            func.count(QuestionBankQuestion.id).label('count')
+            func.count(QuestionBankQuestion.id).label("count"),
         ).filter(
             QuestionBankQuestion.is_active == True,
-            QuestionBankQuestion.skill != target_skill,
-            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True
-        ).group_by(QuestionBankQuestion.skill).order_by(
-            func.count(QuestionBankQuestion.id).desc()
+            QuestionBankQuestion.difficulty_level >= low_bound,
+            QuestionBankQuestion.difficulty_level <= high_bound,
+            func.lower(QuestionBankQuestion.skill) != target_skill.lower(),
+            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True,
+        ).group_by(
+            QuestionBankQuestion.skill
+        ).order_by(
+            func.count(QuestionBankQuestion.id).desc(),
+            func.lower(QuestionBankQuestion.skill).asc(),
         ).limit(10).all()
-        
-        for skill_row in common_skills:
-            common_skill = skill_row[0]
-            selection_result = get_question_bank_service(db).select_questions_for_candidate(
-                QuestionBankSelectionRequest(
-                    candidate_skills=[common_skill],
-                    difficulties=[target_difficulty],
-                    count=1,
-                    candidate_id=candidate_id,
-                    exclude_question_ids=list(excluded_ids),
-                    fallback_to_adjacent_levels=True
+
+        for level in [requested] + _nearest_levels(requested, low_bound, high_bound):
+            for skill_row in common_skills:
+                common_skill = skill_row[0]
+                q = _try_pick(common_skill, level)
+                if q:
+                    logger.warning(
+                        f"Fallback (common_bank_skill_in_band): skill={target_skill} -> {common_skill}, "
+                        f"requested_diff={requested}, served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
+                    )
+                    return q
+
+        # 5. Last resort outside the band (still clipped to <= MAX_QUESTION_LEVEL)
+        for adj_diff in _nearest_levels(requested, min_lvl, cap_lvl):
+            if low_bound <= adj_diff <= high_bound:
+                continue
+            q = _try_pick(target_skill, adj_diff)
+            if q:
+                logger.warning(
+                    f"Fallback (same_skill_out_of_band): skill={target_skill}, requested_diff={requested}, "
+                    f"served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
                 )
-            )
-            if selection_result.slots and selection_result.slots[0].question:
-                q = selection_result.slots[0].question
-                logger.warning(f"Fallback: skill={target_skill} -> {common_skill}, requested_diff={target_difficulty}, served_diff={q.difficulty_level} (common skill)")
                 return q
-        
-        # Ultimate fallback: return any available question
-        logger.error(f"All fallbacks exhausted for skill={target_skill}, diff={target_difficulty}")
+
+        logger.error(
+            f"All fallbacks exhausted for skill={target_skill}, requested_diff={requested}, "
+            f"band=[{low_bound}, {high_bound}], max_level={cap_lvl}"
+        )
         return None
 
     def _generate_baseline_project_question(

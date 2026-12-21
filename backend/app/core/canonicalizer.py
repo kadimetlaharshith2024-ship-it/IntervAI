@@ -185,6 +185,62 @@ def normalize_text_token(token: str) -> str:
     cleaned = re.sub(r"[\s\-_]+", " ", cleaned)
     return cleaned
 
+
+def normalize_skill_key(name: str) -> str:
+    """Single D7 matching key: lowercase, trimmed, unified separators, collapsed spaces."""
+    if not name:
+        return ""
+    cleaned = name.lower().strip()
+    cleaned = cleaned.replace("_", " ").replace("-", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned
+
+
+def collapse_skill_key(name: str) -> str:
+    """Whitespace-free normalized key for detecting spacing variants (keeps + and #)."""
+    return re.sub(r"\s+", "", normalize_skill_key(name))
+
+
+def resolve_skill_record(db, raw_name: str):
+    """Resolve a skill name/alias to its Skill ORM row using D7 normalization.
+
+    Returns None if unknown so callers can log and continue without crashing.
+    """
+    from sqlalchemy import func
+    from app.models.skill import Skill, SkillAlias
+
+    norm = normalize_skill_key(raw_name)
+    if not norm:
+        return None
+
+    skill = db.query(Skill).filter(func.lower(Skill.canonical_name) == norm).first()
+    if skill is not None:
+        return skill
+
+    alias_row = (
+        db.query(Skill)
+        .join(SkillAlias, SkillAlias.skill_id == Skill.id)
+        .filter(func.lower(SkillAlias.alias) == norm)
+        .first()
+    )
+    if alias_row is not None:
+        return alias_row
+
+    compact = collapse_skill_key(raw_name)
+    for candidate in db.query(Skill).all():
+        if collapse_skill_key(candidate.canonical_name) == compact:
+            return candidate
+
+    for alias_entry, candidate in (
+        db.query(SkillAlias, Skill)
+        .join(Skill, SkillAlias.skill_id == Skill.id)
+        .all()
+    ):
+        if collapse_skill_key(alias_entry.alias) == compact:
+            return candidate
+
+    return None
+
 def canonicalize_entity(raw_name: str) -> Tuple[str, str]:
     if not raw_name or not raw_name.strip():
         return "", "Unknown"

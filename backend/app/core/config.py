@@ -44,13 +44,36 @@ class Settings(BaseSettings):
     INTERVIEW_DIFFICULTY_MAINTAIN_RANGE: tuple = (40.0, 80.0)  # Maintain current difficulty
     INTERVIEW_MAX_DIFFICULTY: int = 5
     INTERVIEW_MIN_DIFFICULTY: int = 1
+    DEFAULT_USER_LEVEL: int = 2
+    MIN_QUESTION_LEVEL: int = 1
+    MAX_QUESTION_LEVEL: int = 4  # L5 bank questions not yet calibrated to 2-3 min answers
+    SKILL_SLOT_RAMP_OFFSETS: list[int] = [-1, 0, 1]
+    SKILL_SLOT_MAX_SHIFT: int = 1  # Max shift per skill from session base (keeps band <= 2)
     EWMA_ALPHA: float = 0.3
     LEVEL_HYSTERESIS_MARGIN: float = 3.0
+    LEVEL_THRESHOLDS: dict[int, tuple[float, float]] = {
+        1: (0.0, 35.0),
+        2: (35.0, 55.0),
+        3: (55.0, 70.0),
+        4: (70.0, 85.0),
+        5: (85.0, 100.0),
+    }
     MIN_EVALUATED_ANSWERS_FOR_LEVEL_UPDATE: int = 4
     MIN_EVALUATED_ANSWERS_EARLY_END: int = 4
     BACKGROUND_EVAL_MAX_WORKERS: int = 3
     EVAL_MAX_RETRIES: int = 3
     EVAL_RETRY_BACKOFF_SECONDS: float = 0.5
+
+    # Offline Question Bank Seeding Settings
+    SEED_TARGET_PER_SKILL_LEVEL: int = 30
+    SEED_TOP_SKILLS_LIMIT: int = 40
+    SEED_MIN_LEVEL: int = 2
+    SEED_MAX_LEVEL: int = 4
+    SEED_MAX_LLM_CALLS: int = 400
+    SEED_BATCH_SIZE: int = 12
+    SEED_MIN_KEY_POINTS: int = 2
+    SEED_MAX_WORDS: int = 45
+    SEED_NEAR_DUPLICATE_THRESHOLD: float = 0.82
 
     # Latency Budget & Retry Limits (Phase 1.6 Job Architecture)
     TOTAL_QUESTION_DEADLINE_SECONDS: float = 45.0
