@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any, Set, Tuple
 from uuid import UUID, uuid4
+from threading import Lock
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import exists, func, update
 
 from app.models.resume import Resume
 from app.models.project import Project
@@ -158,6 +159,308 @@ def compute_current_question_and_counts(
 
 # Track active executors for graceful shutdown
 _active_executors: List[ThreadPoolExecutor] = []
+_project_upgrade_pool: Optional[ThreadPoolExecutor] = None
+_project_upgrade_lock = Lock()
+
+# 11 distinct interview archetypes rotated across Q4-Q6 so no two slots share one
+PROJECT_ARCHETYPES: List[str] = [
+    "design_decision",
+    "trade_off",
+    "hardest_challenge",
+    "failure_handling",
+    "testing",
+    "scaling",
+    "security",
+    "data_consistency",
+    "debugging",
+    "observability",
+    "maintainability",
+]
+
+# Templates declare only real stored fields ({project}, {tech}, {alt_tech}).
+# Unknown details use "how would you..." instead of claiming "you did...".
+PROJECT_TEMPLATES: Dict[str, List[str]] = {
+    "design_decision": [
+        "In {project}, walk me through the main design decision behind using {tech} and what shaped that choice?",
+        "In {project}, how would you structure the core modules around {tech} so changes stay isolated?",
+        "Walk me through the overall architecture of {project} and the key design decision you would revisit first?",
+    ],
+    "trade_off": [
+        "In {project}, what trade-off did choosing {tech} introduce alongside {alt_tech}, and how would you defend it?",
+        "In {project}, what main trade-off does choosing {tech} introduce for complexity or maintenance?",
+        "In {project}, which design trade-off matters most and how would you defend it?",
+    ],
+    "hardest_challenge": [
+        "In {project}, what was the trickiest problem you would expect when building with {tech} and how would you solve it?",
+        "In {project}, what is the hardest technical challenge to get right and how would you break it down?",
+    ],
+    "failure_handling": [
+        "In {project}, how would you handle a sudden failure or timeout in the {tech} layer without losing data?",
+        "In {project}, how would you design graceful error recovery if a core dependency goes down?",
+    ],
+    "testing": [
+        "In {project}, how would you write automated tests for the {tech} layer without making the suite slow or brittle?",
+        "In {project}, how would you decide which flows need unit tests versus integration tests?",
+    ],
+    "scaling": [
+        "In {project}, what bottleneck would appear first with {tech} at ten times the current load and how would you relieve it?",
+        "In {project}, how would you redesign the hottest path to handle ten times more concurrent users?",
+    ],
+    "security": [
+        "In {project}, what security risk would you check first around {tech} and how would you mitigate it?",
+        "In {project}, how would you protect user actions and data boundaries from unauthorized access?",
+    ],
+    "data_consistency": [
+        "In {project}, how would you keep state consistent if two requests update the same {tech} record concurrently?",
+        "In {project}, how would you prevent partial or duplicate writes when a request retries midway?",
+    ],
+    "debugging": [
+        "In {project}, if requests suddenly slowed down in the {tech} layer, how would you isolate the root cause?",
+        "In {project}, how would you track down an intermittent bug that only appears under concurrent traffic?",
+    ],
+    "observability": [
+        "In {project}, which logs or metrics would you add around {tech} to catch failures before users report them?",
+        "In {project}, what health signals would you monitor to confirm the system is running correctly?",
+    ],
+    "maintainability": [
+        "In {project}, how would you keep the {tech} code maintainable as more contributors add features?",
+        "In {project}, what refactor would you prioritize first to make future changes safer and easier to review?",
+    ],
+}
+
+
+def validate_project_question(
+    text: str,
+    project_name: str,
+    existing_texts: Optional[List[str]] = None,
+    max_words: int = 45,
+) -> Tuple[bool, str]:
+    """Check project question structure only (no phrase stoplists)."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False, "Question text is empty"
+    if re.search(r"\{[a-zA-Z0-9_]+\}", cleaned):
+        return False, "Unresolved template placeholder"
+    if not project_name:
+        return False, "Project name is empty"
+
+    lower_text = cleaned.lower()
+    base_name = re.split(r"\s+(?:[-–—]+)\s+|:\s+", project_name, maxsplit=1)[0].strip()
+    matches_full = project_name.lower() in lower_text
+    matches_base = len(base_name) >= 3 and base_name.lower() in lower_text
+    if not matches_full and not matches_base:
+        return False, f"Project name '{project_name}' missing from question"
+    if re.search(r"[.!]{2,}|\.\?|!\?|\?\?", cleaned):
+        return False, "Malformed punctuation"
+    if cleaned.count("?") != 1 or not cleaned.endswith("?"):
+        return False, "Must be a single focused question ending with '?'"
+
+    word_count = len(cleaned.split())
+    if word_count < 8:
+        return False, f"Too short ({word_count} words)"
+    if word_count > max_words:
+        return False, f"Too long ({word_count} words, max {max_words})"
+
+    if existing_texts:
+        norm = re.sub(r"\s+", " ", cleaned.lower()).strip()
+        for other in existing_texts:
+            other_norm = re.sub(r"\s+", " ", (other or "").lower()).strip()
+            if norm == other_norm:
+                return False, "Duplicate question in session"
+
+    return True, ""
+
+
+def _select_eligible_template(
+    archetype: str,
+    project_name: str,
+    technologies: List[str],
+) -> Tuple[str, Dict[str, str]]:
+    """Pick the first template whose required fields are all stored and non-empty."""
+    clean_techs = [t.strip() for t in technologies if isinstance(t, str) and t.strip()]
+    available: Dict[str, str] = {"project": project_name.strip()}
+    if len(clean_techs) >= 1:
+        available["tech"] = clean_techs[0]
+    if len(clean_techs) >= 2:
+        available["alt_tech"] = clean_techs[1]
+
+    candidates = PROJECT_TEMPLATES.get(archetype) or PROJECT_TEMPLATES["design_decision"]
+    for template in candidates:
+        placeholders = set(re.findall(r"\{(\w+)\}", template))
+        if all(ph in available and available[ph] for ph in placeholders):
+            return template, available
+
+    minimal = f"In {project_name}, which design trade-off matters most and how would you defend it?"
+    return minimal, {"project": project_name.strip()}
+
+
+def get_project_upgrade_pool() -> ThreadPoolExecutor:
+    """Return the shared bounded pool for background LLM project-question upgrades."""
+    global _project_upgrade_pool
+    with _project_upgrade_lock:
+        if _project_upgrade_pool is None:
+            from app.core.config import settings
+            workers = max(1, getattr(settings, "BACKGROUND_GENERATION_MAX_WORKERS", 3))
+            _project_upgrade_pool = ThreadPoolExecutor(
+                max_workers=workers,
+                thread_name_prefix="bg-proj-upgrade",
+            )
+        return _project_upgrade_pool
+
+
+def upgrade_project_slot_with_llm(
+    session_id: UUID,
+    question_id: UUID,
+    expected_version: int,
+    archetype: str,
+    db_factory: Optional[Any] = None,
+    provider_override: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Generate a grounded LLM question for one project slot and CAS-swap it in.
+
+    Only updates the row if served_at IS NULL, version matches, and no answer exists.
+    Never leaves a slot empty: keeps the baseline question intact on any error.
+    """
+    from app.core.config import settings
+    from app.core.database import SessionLocal
+    from app.services.llm.factory import get_llm_provider
+
+    session_factory = db_factory or SessionLocal
+    db = session_factory()
+    try:
+        slot = db.query(InterviewQuestion).filter(InterviewQuestion.id == question_id).first()
+        if slot is None:
+            return {"upgraded": False, "reason": "slot_not_found"}
+        if slot.served_at is not None or slot.version != expected_version:
+            return {"upgraded": False, "reason": "slot_already_changed_or_served"}
+
+        already_answered = db.query(InterviewAnswer.id).filter(
+            InterviewAnswer.question_id == question_id
+        ).first()
+        if already_answered is not None:
+            return {"upgraded": False, "reason": "slot_already_answered"}
+
+        project = None
+        if slot.target_project:
+            project = (
+                db.query(Project)
+                .filter(
+                    Project.resume_id == slot.resume_id,
+                    Project.name == slot.target_project,
+                )
+                .first()
+            )
+        if project is None:
+            return {"upgraded": False, "reason": "project_not_found"}
+
+        other_texts = [
+            row[0]
+            for row in db.query(InterviewQuestion.question_text)
+            .filter(
+                InterviewQuestion.session_id == session_id,
+                InterviewQuestion.id != question_id,
+            )
+            .all()
+        ]
+
+        tech_list = [t for t in (project.technologies or []) if isinstance(t, str) and t.strip()]
+        evidence_lines = [e for e in (project.evidence_texts or []) if isinstance(e, str) and e.strip()][:5]
+        facts_block = "\n".join(f"- {line}" for line in evidence_lines) or "- (no bullet details stored)"
+        tech_text = ", ".join(tech_list) if tech_list else "(none listed)"
+
+        system_instruction = (
+            "You are a technical interviewer. Output ONLY valid JSON with keys "
+            "\"question_text\" (string) and \"expected_concepts\" (array of 2-4 short strings). "
+            "Rules: write exactly one open-ended question, at most 45 words, ending with '?'. "
+            "Include the exact project name. Use only the stored project facts; never invent "
+            "features, metrics, or technologies. If a detail is unknown, ask 'how would you...'."
+        )
+        prompt = (
+            f"Project name: {project.name}\n"
+            f"Stored technologies: {tech_text}\n"
+            f"Stored facts:\n{facts_block}\n"
+            f"Target archetype: {archetype.replace('_', ' ')}\n"
+            f"Difficulty level: {slot.difficulty} (1=fundamentals, 2=application, 3=implementation, 4=architecture, 5=advanced)\n"
+            f"Avoid repeating these questions:\n"
+            + ("\n".join(f"- {t}" for t in other_texts) if other_texts else "- (none)")
+        )
+
+        provider = provider_override or get_llm_provider(role="generation")
+        gen_result = provider.generate_structured(
+            prompt=prompt,
+            system_instruction=system_instruction,
+            temperature=0.2,
+            timeout=getattr(settings, "LLM_REQUEST_TIMEOUT", 20.0),
+        )
+        payload = gen_result.parsed_json or {}
+        candidate_text = str(payload.get("question_text") or payload.get("question") or "").strip()
+
+        is_valid, invalid_reason = validate_project_question(
+            text=candidate_text,
+            project_name=project.name,
+            existing_texts=other_texts,
+        )
+        if not is_valid:
+            db.execute(
+                update(InterviewQuestion)
+                .where(
+                    InterviewQuestion.id == question_id,
+                    InterviewQuestion.served_at.is_(None),
+                    InterviewQuestion.version == expected_version,
+                )
+                .values(generation_error=f"LLM rejected by validator: {invalid_reason}"[:500])
+            )
+            db.commit()
+            return {"upgraded": False, "reason": invalid_reason}
+
+        raw_concepts = payload.get("expected_concepts")
+        updated_concepts = (
+            [str(c).strip() for c in raw_concepts if str(c).strip()][:5]
+            if isinstance(raw_concepts, list) and raw_concepts
+            else list(slot.expected_concepts or [])
+        )
+
+        has_answer = exists().where(InterviewAnswer.question_id == InterviewQuestion.id)
+        updated = db.execute(
+            update(InterviewQuestion)
+            .where(
+                InterviewQuestion.id == question_id,
+                InterviewQuestion.served_at.is_(None),
+                InterviewQuestion.version == expected_version,
+                ~has_answer,
+            )
+            .values(
+                question_text=candidate_text,
+                source="llm",
+                version=expected_version + 1,
+                expected_concepts=updated_concepts,
+                generation_error=None,
+            )
+        )
+        db.commit()
+        if updated.rowcount == 0:
+            return {"upgraded": False, "reason": "cas_conflict"}
+        return {"upgraded": True, "archetype": archetype, "question_text": candidate_text}
+    except Exception as exc:
+        db.rollback()
+        err_msg = str(exc)[:500]
+        logger.warning(f"Project slot {question_id} LLM upgrade failed (keeping baseline): {err_msg}")
+        try:
+            db.execute(
+                update(InterviewQuestion)
+                .where(
+                    InterviewQuestion.id == question_id,
+                    InterviewQuestion.served_at.is_(None),
+                    InterviewQuestion.version == expected_version,
+                )
+                .values(generation_error=err_msg)
+            )
+            db.commit()
+        except Exception as log_exc:
+            logger.warning(f"Could not persist generation_error for slot {question_id}: {log_exc}")
+        return {"upgraded": False, "reason": err_msg}
+    finally:
+        db.close()
 
 
 def register_executor(executor: ThreadPoolExecutor):
@@ -167,7 +470,7 @@ def register_executor(executor: ThreadPoolExecutor):
 
 def shutdown_session_service_pools():
     """Gracefully shutdown all tracked executors."""
-    global _active_executors
+    global _active_executors, _project_upgrade_pool
     logger.info(f"Shutting down {len(_active_executors)} session service executors...")
     for executor in _active_executors:
         try:
@@ -175,6 +478,10 @@ def shutdown_session_service_pools():
         except Exception as e:
             logger.warning(f"Executor shutdown warning: {e}")
     _active_executors.clear()
+    with _project_upgrade_lock:
+        if _project_upgrade_pool is not None:
+            _project_upgrade_pool.shutdown(wait=True)
+            _project_upgrade_pool = None
 
 
 def mark_abandoned_sessions(db: Session) -> int:
@@ -355,38 +662,41 @@ class InterviewSessionService:
             db.commit()
             db.refresh(session)
 
-        # Dispatch background project question generation for slots 4-6 (Q4-Q6)
-        # These run in parallel on a bounded thread pool while candidate answers Q1-Q3
-        try:
-            from app.services.adaptive_selection_service import background_generate_project_question
-            from app.core.config import settings
-            from concurrent.futures import ThreadPoolExecutor
-            
-            # Bounded thread pool for background project question generation (max 3 workers)
-            max_workers = getattr(settings, "BACKGROUND_GENERATION_MAX_WORKERS", 3)
-            
-            # Create executor and register for graceful shutdown
-            executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="bg-proj-gen")
-            register_executor(executor)
-            
-            # Trigger background generation for Q4, Q5, Q6 (indices 0, 1, 2)
-            def _bg_gen(idx, version):
-                try:
-                    from app.core.database import SessionLocal
-                    db_bg = SessionLocal()
-                    try:
-                        background_generate_project_question(session.id, version, idx)
-                    finally:
-                        db_bg.close()
-                except Exception as e:
-                    logger.warning(f"Background project question {idx} generation failed: {e}")
-            
-            for project_question_index in range(3):
-                expected_version = adaptive_selection_engine._get_state_version(session, db)
-                executor.submit(_bg_gen, project_question_index, expected_version)
-                logger.info(f"Dispatched background project question generation for Q{project_question_index + 4} (session {session.id})")
-        except Exception as e:
-            logger.warning(f"Failed to dispatch background project question generation: {e}")
+        # Dispatch bounded background LLM upgrades for project slots Q4-Q6 using CAS
+        if generate_question_plan:
+            try:
+                prior_sessions = (
+                    db.query(InterviewSession)
+                    .filter(InterviewSession.resume_id == resume_id)
+                    .count()
+                )
+                offset = max(0, prior_sessions - 1)
+                project_slots = (
+                    db.query(InterviewQuestion)
+                    .filter(
+                        InterviewQuestion.session_id == session.id,
+                        InterviewQuestion.slot_position.in_([4, 5, 6]),
+                        InterviewQuestion.question_type == "project",
+                    )
+                    .order_by(InterviewQuestion.slot_position.asc())
+                    .all()
+                )
+                pool = get_project_upgrade_pool()
+                for idx, slot in enumerate(project_slots):
+                    archetype = PROJECT_ARCHETYPES[(offset + idx) % len(PROJECT_ARCHETYPES)]
+                    pool.submit(
+                        upgrade_project_slot_with_llm,
+                        session.id,
+                        slot.id,
+                        slot.version,
+                        archetype,
+                    )
+                    logger.info(
+                        f"Dispatched CAS LLM upgrade for Q{slot.slot_position} "
+                        f"(archetype={archetype}, session={session.id})"
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to dispatch background project question upgrade: {e}")
 
         logger.info(f"Created interview session {session.id} for resume {resume_id} (difficulty={initial_difficulty})")
         
@@ -997,16 +1307,7 @@ class InterviewSessionService:
         db: Session,
         resume_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
-        """
-        Generate a baseline project question from stored project data without LLM.
-        Uses deterministic templates based on project data and difficulty level.
-        NEVER returns empty question_text - guarantees valid interview question.
-        """
-        from app.models.project import Project
-        from app.models.skill import Skill
-        import re
-        
-        # Get the project - filter by resume_id if provided to avoid duplicates
+        """Generate a grounded baseline project question using eligibility rules (no fillers)."""
         query = db.query(Project).filter(Project.name == target_project)
         if resume_id:
             query = query.filter(Project.resume_id == resume_id)
@@ -1014,219 +1315,49 @@ class InterviewSessionService:
         if not project:
             logger.warning(f"Project not found for baseline generation: {target_project}")
             return self._get_fallback_baseline_question(category, difficulty, target_project)
-        
-        # Extract project technologies
-        technologies = project.technologies or []
-        if target_entity and target_entity not in technologies:
-            technologies.insert(0, target_entity)
-        
-        # Get project description/bullets
-        description = project.structured_summary or ""
-        
-        # Select template based on category and difficulty
-        templates = self._get_baseline_templates(category, difficulty)
-        
-        # Check if we have enough project-specific data
-        has_technologies = bool(technologies)
-        capabilities = self._extract_capabilities(description, technologies)
-        has_capabilities = bool(capabilities)
-        
-        # Minimal templates that only need project name (no tech_a, tech_b, capability)
-        minimal_templates = [
-            "In {project}, walk me through the design decisions for the {category} aspects. What trade-offs did you consider?",
-            "Describe the {category} challenges you faced in {project} and how you addressed them.",
-            "What were the key {category} decisions in {project}? How did they impact the project outcome?",
-        ]
-        
-        # If we lack project-specific data, use minimal templates
-        if not has_technologies and not has_capabilities:
-            template = minimal_templates[position % len(minimal_templates)]
-            tech_a = tech_b = capability = ""  # Not used in minimal templates
-        else:
-            template = templates[position % len(templates)]
-            
-            # Fill template with actual data - ONLY use stored data, no defaults
-            tech_a = technologies[0] if technologies else None
-            tech_b = technologies[1] if len(technologies) > 1 else tech_a
-            capability = capabilities[0] if capabilities else None
-            
-            # ELIGIBILITY CHECK: Template is only eligible if ALL its placeholders have non-empty values
-            # Check which templates are eligible based on available data
-            eligible_templates = []
-            for idx, tmpl in enumerate(templates):
-                placeholders = set(re.findall(r'\{(\w+)\}', tmpl))
-                eligible = True
-                for ph in placeholders:
-                    if ph == 'tech_a' and not tech_a:
-                        eligible = False
-                        break
-                    elif ph == 'tech_b' and not tech_b:
-                        eligible = False
-                        break
-                    elif ph == 'capability' and not capability:
-                        eligible = False
-                        break
-                if eligible:
-                    eligible_templates.append(tmpl)
-            
-            # If no templates are eligible, use minimal templates that only need project name
-            if not eligible_templates:
-                template = minimal_templates[position % len(minimal_templates)]
-            else:
-                template = eligible_templates[position % len(eligible_templates)]
-            
-            # Fill template with available data (empty string for missing)
-            tech_a = tech_a or ""
-            tech_b = tech_b or ""
-            capability = capability or ""
-        
-        # Format the question - GUARANTEE non-empty result
-        try:
-            question_text = template.format(
-                project=target_project,
-                tech_a=tech_a if 'tech_a' in locals() else "",
-                tech_b=tech_b if 'tech_b' in locals() else "",
-                capability=capability if 'capability' in locals() else "",
-                category=category,
-                difficulty=difficulty
-            )
-        except (KeyError, ValueError) as e:
-            logger.warning(f"Template formatting failed for {target_project}: {e}, using fallback")
-            question_text = f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?"
-        
-        # SAFEGUARD: Never allow empty question_text
-        if not question_text or not question_text.strip():
-            question_text = f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?"
-        
-        # Expected concepts for evaluation
-        expected_concepts = []
-        if has_technologies:
-            expected_concepts.extend(technologies[:3])
-        if has_capabilities:
-            expected_concepts.extend(capabilities[:2])
-        if not expected_concepts:
-            expected_concepts = [category.lower()]
-        
+
+        # Copy list so ORM attribute is never mutated in memory
+        technologies = [t for t in (project.technologies or []) if isinstance(t, str) and t.strip()]
+        if target_entity and target_entity.strip() and target_entity not in technologies:
+            technologies.insert(0, target_entity.strip())
+
+        # Rotate strictly across distinct archetypes for slots 4, 5, 6
+        slot_index = max(0, position - 4)
+        archetype = PROJECT_ARCHETYPES[slot_index % len(PROJECT_ARCHETYPES)]
+        template, values = _select_eligible_template(archetype, target_project, technologies)
+        question_text = template.format(**values)
+
+        is_valid, reason = validate_project_question(question_text, target_project)
+        if not is_valid:
+            logger.warning(f"Baseline template invalid for {target_project} ({reason}); using minimal template")
+            question_text = f"In {target_project}, which design trade-off matters most and how would you defend it?"
+
+        expected_concepts = list(technologies[:3]) if technologies else [archetype.replace("_", " ")]
         return {
             "question_text": question_text,
-            "evidence_ids": [target_project] + (technologies[:3] if has_technologies else []),
-            "expected_concepts": expected_concepts
+            "evidence_ids": [target_project] + technologies[:3],
+            "expected_concepts": expected_concepts,
         }
-    
+
     def _get_baseline_templates(self, category: str, difficulty: int) -> List[str]:
-        """Get baseline templates for a category and difficulty level."""
-        # Base templates by category
-        base_templates = {
-            "Architecture": [
-                "In {project}, you used {tech_a} for the architecture. Walk me through how {capability} is implemented and why you chose this design over alternatives?",
-                "How does {project} handle {capability} using {tech_a}? What trade-offs did you consider in the system design?",
-                "Describe the architectural patterns in {project} that enable {capability}. How does {tech_a} interact with {tech_b}?",
-            ],
-            "Implementation": [
-                "In {project}, how did you implement {capability} using {tech_a}? Walk me through the key implementation details and any challenges you faced?",
-                "How does {project} leverage {tech_a} for {capability}? What specific features of {tech_a} did you utilize?",
-                "Walk me through the implementation of {capability} in {project} using {tech_a}. How does it integrate with {tech_b}?",
-            ],
-            "Security": [
-                "How does {project} secure {capability}? What authentication and authorization mechanisms did you implement with {tech_a}?",
-                "Describe the security measures in {project} for {capability}. How does {tech_a} protect against common vulnerabilities?",
-                "In {project}, how did you implement authentication/authorization for {capability} using {tech_a}? What threats does this mitigate?",
-            ],
-            "Performance": [
-                "How does {project} optimize {capability} for performance? What bottlenecks did you identify and how did you resolve them using {tech_a}?",
-                "In {project}, how did you scale {capability} using {tech_a}? What metrics did you use to measure performance?",
-                "Describe the performance optimization strategies in {project} for {capability}. How does {tech_a} help with throughput/latency?",
-            ],
-            "Testing": [
-                "How did you test {capability} in {project}? What testing strategies and tools did you use with {tech_a}?",
-                "Describe the testing approach for {capability} in {project}. How did you ensure reliability using {tech_a}?",
-                "In {project}, how did you validate {capability}? What test frameworks and methodologies did you apply with {tech_a}?",
-            ],
-            "Trade-Offs": [
-                "In {project}, you chose {tech_a} for {capability}. What alternatives did you consider (e.g., {tech_b}), and what were the trade-offs?",
-                "Walk me through the decision to use {tech_a} over {tech_b} for {capability} in {project}. What factors drove this choice?",
-                "What were the key trade-offs in {project} when selecting {tech_a} for {capability}? How would the system differ with {tech_b}?",
-            ],
-            "Scaling": [
-                "How does {project} scale {capability} using {tech_a}? What happens when load increases 10x?",
-                "Describe the scaling strategy for {capability} in {project}. How does {tech_a} handle horizontal vs vertical scaling?",
-                "In {project}, how did you design {capability} to scale with {tech_a}? What are the scaling limits?",
-            ],
-            "Debugging": [
-                "Describe a challenging bug in {project} related to {capability}. How did you diagnose and fix it using {tech_a}?",
-                "In {project}, how did you debug a production issue with {capability}? What tools and approaches did you use with {tech_a}?",
-                "Walk me through a difficult debugging session in {project} for {capability}. How did {tech_a} help identify the root cause?",
-            ]
-        }
-        
-        # Select templates based on difficulty
-        if difficulty >= 4:
-            # Higher difficulty: more complex, trade-off focused
-            all_templates = []
-            for cat_templates in base_templates.values():
-                all_templates.extend(cat_templates)
-            # Prefer Trade-Offs and Architecture for higher difficulty
-            preferred = base_templates.get("Trade-Offs", []) + base_templates.get("Architecture", [])
-            return preferred + all_templates
-        else:
-            # Lower difficulty: implementation, testing focused
-            preferred = base_templates.get("Implementation", []) + base_templates.get("Testing", [])
-            all_templates = []
-            for cat_templates in base_templates.values():
-                all_templates.extend(cat_templates)
-            return preferred + all_templates
-    
+        """Return baseline templates across all 11 archetypes."""
+        templates: List[str] = []
+        for archetype in PROJECT_ARCHETYPES:
+            templates.extend(PROJECT_TEMPLATES[archetype])
+        return templates
+
     def _extract_capabilities(self, description: str, technologies: List[str]) -> List[str]:
-        """Extract capabilities from project description."""
-        capabilities = []
-        desc_lower = description.lower()
-        
-        # Common capability patterns
-        capability_patterns = [
-            r'(?:implement|build|develop|create|design)\s+(?:a|an|the)?\s*([a-zA-Z\s]+?)(?:\s+using|\s+with|\s*[.,;])',
-            r'(?:system|feature|component|module|service)\s+(?:for|to)\s+([a-zA-Z\s]+?)(?:\s*[.,;])',
-            r'(?:authentication|authorization|auth|login|security|scaling|performance|caching|database|api|ui|frontend|backend)\s+(?:system|feature|module|service)?'
-        ]
-        
-        for pattern in capability_patterns:
-            matches = re.findall(pattern, desc_lower, re.IGNORECASE)
-            for match in matches:
-                cap = match.strip() if isinstance(match, str) else str(match).strip()
-                if len(cap) > 3 and cap not in capabilities:
-                    capabilities.append(cap)
-        
-        # Add technology-based capabilities
-        for tech in technologies:
-            tech_lower = tech.lower()
-            if tech_lower in ['jwt', 'oauth', 'spring security', 'security']:
-                capabilities.append("authentication and authorization")
-            elif tech_lower in ['redis', 'caching', 'cache']:
-                capabilities.append("caching and performance optimization")
-            elif tech_lower in ['postgresql', 'mysql', 'database', 'sql']:
-                capabilities.append("database design and optimization")
-            elif tech_lower in ['react', 'frontend', 'ui', 'user interface']:
-                capabilities.append("frontend architecture and user experience")
-            elif tech_lower in ['api', 'rest', 'graphql']:
-                capabilities.append("API design and implementation")
-            elif tech_lower in ['docker', 'kubernetes', 'k8s', 'container']:
-                capabilities.append("containerization and deployment")
-            elif tech_lower in ['kafka', 'rabbitmq', 'redis', 'memcached', 'grpc', 'rest', 'graphql']:
-                capabilities.append("messaging and communication")
-            elif tech_lower in ['kubernetes', 'k8s', 'docker', 'helm', 'terraform', 'ansible']:
-                capabilities.append("containerization and deployment")
-            elif tech_lower in ['ci/cd', 'jenkins', 'github actions', 'gitlab ci', 'prometheus', 'grafana', 'datadog', 'newrelic', 'sentry', 'elk', 'efk']:
-                capabilities.append("monitoring and observability")
-            elif tech_lower in ['c11', 'c17', 'c23', 'gcc', 'clang', 'gcc/clang', 'make', 'cmake', 'gil', 'gc', 'jvm', 'jit', 'aot', 'wasm', 'rust', 'go', 'golang', 'typescript', 'javascript', 'ts', 'js', 'node', 'nodejs', 'deno', 'sql', 'nosql', 'mongodb', 'mysql', 'sqlite', 'elasticsearch', 'kafka', 'rabbitmq', 'memcached', 'grpc', 'rest', 'graphql', 'kubernetes', 'k8s', 'docker', 'helm', 'terraform', 'ansible', 'ci/cd', 'jenkins', 'github actions', 'gitlab ci', 'prometheus', 'grafana', 'datadog', 'newrelic', 'sentry', 'elk', 'efk']:
-                capabilities.append(f"{tech} development")
-        
-        return capabilities
-    
+        """Return stored evidence snippets only (no fabricated generic capability phrases)."""
+        if not description:
+            return []
+        return [line.strip() for line in description.splitlines() if line.strip()][:5]
+
     def _get_fallback_baseline_question(self, category: str, difficulty: int, target_project: str) -> Dict[str, Any]:
-        """Fallback when project not found."""
+        """Minimal template requiring only the project name."""
         return {
-            "question_text": f"In {target_project}, walk me through the design decisions for the {category.lower()} aspects. What trade-offs did you consider?",
+            "question_text": f"In {target_project}, which design trade-off matters most and how would you defend it?",
             "evidence_ids": [target_project],
-            "expected_concepts": ["system design", "trade-offs", "architecture"]
+            "expected_concepts": ["system design", "trade-offs", "architecture"],
         }
 
     def start_interview(
