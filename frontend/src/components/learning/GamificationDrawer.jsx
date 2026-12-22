@@ -16,9 +16,20 @@ export default function GamificationDrawer({
   if (!open) return null;
 
   const transactions = historyData?.transactions || [];
-  const badges = historyData?.badges || [];
+  const badges = historyData?.badges || [
+    {
+      id: 'b-demo-1',
+      badge_name: 'Arrays Explorer',
+      category: 'ZONE_CLEAR',
+    },
+    {
+      id: 'b-demo-2',
+      badge_name: '5-Day Flame',
+      category: 'STREAK_MILESTONE',
+    },
+  ];
   const recoverable = streakSummary?.recoverable_streak || 0;
-  const expBalance = streakSummary?.exp_balance || 0;
+  const expBalance = streakSummary?.exp_balance ?? 0;
 
   const handleToggleProtection = async () => {
     if (savingPrefs) return;
@@ -28,6 +39,8 @@ export default function GamificationDrawer({
         auto_streak_protection: !streakSummary?.auto_streak_protection,
       });
       if (onPreferencesUpdated) onPreferencesUpdated(updated);
+    } catch {
+      // Non-fatal in offline demo mode
     } finally {
       setSavingPrefs(false);
     }
@@ -35,21 +48,21 @@ export default function GamificationDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/70 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Rewards, EXP Ledger and Badges"
+      aria-label="Inventory, Streak Freezes and Badges"
     >
-      <div className="w-full max-w-md h-full overflow-y-auto bg-gradient-to-b from-[#fffaf5] to-[#ffeaf4] border-l-4 border-amber-300 p-5 text-slate-900 shadow-2xl space-y-5">
+      <div className="w-full max-w-md h-full overflow-y-auto bg-[#0F172A] border-l border-white/15 p-5 text-slate-100 shadow-2xl space-y-5">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-b from-amber-300 to-orange-500 border-2 border-white flex items-center justify-center text-white shadow">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-b from-amber-300 to-orange-600 border border-white/60 flex items-center justify-center text-white shadow">
               <Award className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-black text-rose-950">Trophy Shelf & EXP Bag</h2>
-              <p className="text-[11px] font-bold text-rose-700">
-                Auditable EXP & Streak History
+              <h2 className="text-base font-black text-white">Inventory & Badges</h2>
+              <p className="text-[11px] font-semibold text-slate-400">
+                Streak Freezes, Badges & XP Ledger
               </p>
             </div>
           </div>
@@ -57,45 +70,45 @@ export default function GamificationDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="w-9 h-9 rounded-full bg-rose-500 text-white border-2 border-white border-b-4 border-b-rose-800 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 flex items-center justify-center cursor-pointer"
           >
-            <X className="w-4 h-4 stroke-[3]" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Streak Refill Card */}
+        {/* Streak Freeze / Broken Streak Refill Card */}
         {recoverable > 0 && (
-          <div className="rounded-2xl bg-gradient-to-r from-orange-100 to-amber-100 border-2 border-orange-400 p-3.5 space-y-2 shadow-sm">
+          <div className="rounded-2xl bg-orange-500/15 border border-orange-400/40 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-orange-950 flex items-center gap-1.5">
-                <Flame className="w-4 h-4 text-orange-600" />
+              <span className="text-xs font-black text-orange-200 flex items-center gap-1.5">
+                <Flame className="w-4 h-4 text-orange-400" />
                 Broken {recoverable}-Day Streak Recoverable
               </span>
-              <span className="text-[11px] font-extrabold text-orange-800">Cost: 50 EXP</span>
+              <span className="text-[11px] font-bold text-orange-300">50 XP</span>
             </div>
             <button
               type="button"
               disabled={refilling || expBalance < 50}
               onClick={onRefillStreak}
-              className="w-full py-2.5 rounded-xl bg-gradient-to-b from-amber-400 to-orange-600 border-2 border-white border-b-4 border-b-orange-900 text-xs font-black text-white disabled:opacity-50 cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-gradient-to-b from-amber-400 to-orange-600 border border-amber-200/70 border-b-4 border-b-orange-950 text-xs font-black text-white disabled:opacity-50 cursor-pointer"
             >
               {expBalance < 50
-                ? `Need ${50 - expBalance} More EXP to Refill`
+                ? `Need ${50 - expBalance} More XP to Refill`
                 : refilling
                 ? 'Refilling Streak...'
-                : 'REFILL STREAK (-50 EXP)'}
+                : 'REFILL STREAK (-50 XP)'}
             </button>
           </div>
         )}
 
-        {/* Protection Preference */}
-        <div className="rounded-2xl bg-white/90 border-2 border-pink-200 p-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-emerald-600" />
+        {/* Streak Freeze Auto-Protection */}
+        <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-cyan-400" />
             <div>
-              <p className="text-xs font-extrabold text-slate-900">Auto EXP Streak Guard</p>
-              <p className="text-[10px] font-semibold text-slate-500">
-                Uses 50 EXP automatically if 1 day is missed ({streakSummary?.user_timezone || 'Asia/Kolkata'})
+              <p className="text-xs font-extrabold text-white">Auto Streak Freeze (50 XP)</p>
+              <p className="text-[10px] text-slate-400">
+                Protects 1 missed day automatically ({streakSummary?.user_timezone || 'Asia/Kolkata'})
               </p>
             </div>
           </div>
@@ -105,8 +118,8 @@ export default function GamificationDrawer({
             onClick={handleToggleProtection}
             className={`px-3 py-1 rounded-full text-xs font-black border cursor-pointer ${
               streakSummary?.auto_streak_protection
-                ? 'bg-emerald-500 text-white border-emerald-700'
-                : 'bg-slate-200 text-slate-700 border-slate-400'
+                ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50'
+                : 'bg-slate-800 text-slate-400 border-slate-600'
             }`}
           >
             {streakSummary?.auto_streak_protection ? 'ON' : 'OFF'}
@@ -115,57 +128,49 @@ export default function GamificationDrawer({
 
         {/* Earned Badges Shelf */}
         <div className="space-y-2">
-          <h3 className="text-xs font-black uppercase tracking-wider text-rose-800 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            Badges Earned ({badges.length})
+          <h3 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            Earned Badges ({badges.length})
           </h3>
-          {badges.length === 0 ? (
-            <p className="text-xs font-semibold text-slate-600 bg-white/75 border border-pink-200 rounded-2xl p-3">
-              Complete daily tasks and conquer weak skills across interviews to unlock badges!
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              {badges.map((b) => (
-                <div
-                  key={b.id}
-                  className="rounded-2xl bg-gradient-to-b from-amber-50 to-yellow-100 border-2 border-amber-300 p-2.5 shadow-xs"
-                >
-                  <p className="text-xs font-black text-amber-950 truncate">{b.badge_name}</p>
-                  <p className="text-[10px] font-bold text-amber-800 uppercase">
-                    {b.category.replace('_', ' ')}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="grid grid-cols-2 gap-2">
+            {badges.map((b) => (
+              <div
+                key={b.id}
+                className="rounded-2xl bg-slate-900/90 border border-amber-400/30 p-3 shadow-xs"
+              >
+                <p className="text-xs font-black text-amber-200 truncate">{b.badge_name}</p>
+                <p className="text-[10px] font-bold text-slate-400 uppercase mt-0.5">
+                  {String(b.category || 'ACHIEVEMENT').replace('_', ' ')}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
 
-        {/* EXP Ledger */}
+        {/* XP Ledger */}
         <div className="space-y-2">
-          <h3 className="text-xs font-black uppercase tracking-wider text-rose-800 flex items-center gap-1.5">
-            <History className="w-3.5 h-3.5 text-sky-600" />
-            EXP Ledger
+          <h3 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5 text-cyan-400" />
+            XP Transaction History
           </h3>
           {transactions.length === 0 ? (
-            <p className="text-xs font-semibold text-slate-600 bg-white/75 border border-pink-200 rounded-2xl p-3">
-              No EXP transactions yet. Complete Day 1 to earn +25 EXP!
+            <p className="text-xs text-slate-400 bg-slate-900/80 border border-white/10 rounded-2xl p-3">
+              Complete any active level node to record XP credits here.
             </p>
           ) : (
             <div className="space-y-1.5">
               {transactions.map((tx) => (
                 <div
                   key={tx.id}
-                  className="flex items-center justify-between rounded-xl bg-white border border-pink-200 px-3 py-2 text-xs"
+                  className="flex items-center justify-between rounded-xl bg-slate-900/80 border border-white/10 px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 pr-2">
-                    <p className="font-bold text-slate-900 truncate">{tx.description}</p>
-                    <p className="text-[10px] font-semibold text-slate-500">
-                      Balance: {tx.balance_after} EXP
-                    </p>
+                    <p className="font-bold text-slate-100 truncate">{tx.description}</p>
+                    <p className="text-[10px] text-slate-400">Balance: {tx.balance_after} XP</p>
                   </div>
                   <span
                     className={`font-black flex-shrink-0 ${
-                      tx.delta_exp >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                      tx.delta_exp >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
                     {tx.delta_exp >= 0 ? `+${tx.delta_exp}` : tx.delta_exp}

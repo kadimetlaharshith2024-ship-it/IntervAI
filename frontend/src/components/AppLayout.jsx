@@ -90,6 +90,7 @@ export default function AppLayout() {
     { to: '/history', label: 'History', icon: History },
   ];
 
+  const isLearningRoute = location.pathname.startsWith('/learning');
   const getPageTitle = () => {
     const path = location.pathname;
     if (path.startsWith('/dashboard')) return 'Overview';
@@ -401,7 +402,13 @@ export default function AppLayout() {
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main
+          className={
+            isLearningRoute
+              ? 'flex-1 w-full bg-[#0B0F19] relative flex flex-col'
+              : 'flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6'
+          }
+        >
           <Outlet />
         </main>
 

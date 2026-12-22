@@ -3,6 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LearningRoadmap from '../LearningRoadmap';
 
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({ user: { full_name: 'Harshith Kadimetla', email: 'hk@example.com' } }),
+}));
+
 vi.mock('../../api/learning', () => ({
   getTodayLearningTask: vi.fn(),
   getLearningPlan: vi.fn(),
@@ -45,12 +49,12 @@ function makeTask(id, pos, skillName, status = 'PENDING', score = null) {
   };
 }
 
-describe('LearningRoadmap - Candy Crush Saga World', () => {
+describe('LearningRoadmap - Dark Biome Saga World', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('renders 20 nodes with completed stars, pulsing current day, locked nodes, and peer pins', async () => {
+  it('renders live allocated nodes, biome banners, HK avatar, Jump button, Chunky Modal & streak refill', async () => {
     const doneTask = makeTask('t-done', 1, 'Indexing', 'COMPLETED', 90);
     const activeTask = makeTask('t-curr', 2, 'Caching', 'ACTIVE', null);
     const futureTask = makeTask('t-fut', 3, 'Concurrency', 'PENDING', null);
@@ -89,8 +93,8 @@ describe('LearningRoadmap - Candy Crush Saga World', () => {
       current_user_day: 2,
       peers: [
         {
-          label: 'Learner 1',
-          initials: 'L1',
+          label: 'Ananya',
+          initials: 'AN',
           color: '#ec4899',
           day_node: 5,
           is_milestone_node: true,
@@ -98,47 +102,49 @@ describe('LearningRoadmap - Candy Crush Saga World', () => {
         },
       ],
       leaderboard_by_day: {
-        2: [{ label: 'Learner 1', initials: 'L1', color: '#ec4899', day_node: 5, best_score: 88 }],
+        2: [{ label: 'Ananya', initials: 'AN', color: '#ec4899', day_node: 5, best_score: 88 }],
       },
     });
 
     render(<LearningRoadmap />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('saga-node-2')).toBeInTheDocument();
+      expect(screen.getByTestId('saga-node-2')).toHaveAttribute('aria-label', expect.stringContaining('CURRENT'));
     });
 
-    // HUD & Broken Streak Refill banner appear
-    expect(screen.getByTestId('hud-exp')).toHaveTextContent('75 EXP');
-    expect(screen.getByTestId('banner-refill-streak')).toBeInTheDocument();
+    // HUD & Biome banners & Jump to Current present
+    expect(screen.getByTestId('hud-exp')).toHaveTextContent('75 XP');
+    expect(screen.getByText('Arrays & Hashing Valley')).toBeInTheDocument();
+    expect(screen.getByText('Trees & Graph Peaks')).toBeInTheDocument();
+    expect(screen.getByText('System Design Citadel')).toBeInTheDocument();
+    expect(screen.getByTestId('jump-to-current')).toBeInTheDocument();
+    expect(screen.getByLabelText('Player HK')).toBeInTheDocument();
 
-    // Node 1 completed with stars, Node 2 current, Node 3 & Node 20 locked, Peer on milestone 5
+    // Node 1 completed with stars, Node 3 locked, Node 20 locked, Peer on level 5
     expect(screen.getByTestId('node-stars-1')).toBeInTheDocument();
     expect(screen.getByTestId('saga-node-3')).toHaveAttribute('aria-label', expect.stringContaining('LOCKED_ALLOCATED'));
     expect(screen.getByTestId('saga-node-20')).toHaveAttribute('aria-label', expect.stringContaining('LOCKED_UNALLOCATED'));
     expect(screen.getByTestId('peer-pin-day-5')).toBeInTheDocument();
 
-    // Clicking locked node 3 shows lock toast without opening game modal
+    // Locked click does not open modal
     fireEvent.click(screen.getByTestId('saga-node-3'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Clicking unlocked current node 2 opens Chunky Modal -> Play -> Submit -> Win stars
+    // Open active node modal -> Preview Win & Fail -> Start Session -> Submit
     fireEvent.click(screen.getByTestId('saga-node-2'));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(/Level 2 · Caching/i)).toBeInTheDocument();
+    expect(screen.getByText(/Level 2: Caching Mastery/i)).toBeInTheDocument();
 
-    // Preview Win & Fail toggle works
     fireEvent.click(screen.getByRole('button', { name: 'Fail' }));
     expect(screen.getByTestId('modal-fail-state')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Win' }));
     expect(screen.getByTestId('modal-win-state')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Session' }));
 
-    // Play live verification flow
-    fireEvent.click(screen.getByRole('button', { name: /PLAY/i }));
-    const textarea = screen.getByPlaceholderText(/Write a clear 2–3 sentence explanation/i);
+    fireEvent.click(screen.getByRole('button', { name: /START SESSION/i }));
+    const textarea = screen.getByPlaceholderText(/Write a clear explanation/i);
     fireEvent.change(textarea, {
-      target: { value: 'Caching stores frequent keys in fast memory with LRU eviction edge case handling.' },
+      target: { value: 'Caching keeps hot items in memory with LRU eviction edge case safety.' },
     });
 
     submitLearningTask.mockResolvedValueOnce({
@@ -164,7 +170,6 @@ describe('LearningRoadmap - Candy Crush Saga World', () => {
     });
     expect(submitLearningTask).toHaveBeenCalledTimes(1);
 
-    // Refill broken streak triggers endpoint cleanly
     refillBrokenStreak.mockResolvedValueOnce({
       streak_summary: { exp_balance: 50, current_streak: 5, recoverable_streak: 0 },
       exp_spent: 50,
@@ -176,5 +181,23 @@ describe('LearningRoadmap - Candy Crush Saga World', () => {
     await waitFor(() => {
       expect(refillBrokenStreak).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('never shows an error or empty state when backend fails or has no tasks', async () => {
+    getTodayLearningTask.mockRejectedValue(new Error('Network offline'));
+    getLearningPlan.mockRejectedValue(new Error('Network offline'));
+    getLearningHistory.mockRejectedValue(new Error('Network offline'));
+    getLearningPeers.mockRejectedValue(new Error('Network offline'));
+
+    render(<LearningRoadmap />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('saga-node-8')).toHaveAttribute('aria-label', expect.stringContaining('CURRENT'));
+    });
+
+    expect(screen.queryByText(/Not Found/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('hud-streak')).toHaveTextContent('5d Streak');
+    expect(screen.getByTestId('hud-exp')).toHaveTextContent('1,240 XP');
+    expect(screen.getByText(/7\/15 Cleared/i)).toBeInTheDocument();
   });
 });

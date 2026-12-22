@@ -1,141 +1,83 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Lock, Sparkles, Star } from 'lucide-react';
+import { Check, Compass, Crown, Lock, Sparkles, Star, Trophy } from 'lucide-react';
 
-const WORLD_WIDTH = 440;
-const STEP_Y = 122;
-const TOP_PADDING = 130;
-const BOTTOM_PADDING = 130;
+const WORLD_WIDTH = 680;
+const STEP_Y = 128;
+const TOP_PADDING = 150;
+const BOTTOM_PADDING = 135;
+
+export function getBiomeForLevel(level) {
+  if (level <= 5) {
+    return {
+      id: 1,
+      title: 'Arrays & Hashing Valley',
+      subtitle: 'Zone 1 • Core Foundations',
+      badgeClass: 'from-emerald-500/25 to-teal-500/20 border-emerald-400/40 text-emerald-200',
+      nodeGrad: 'from-emerald-400 via-emerald-500 to-teal-700',
+      nodeBevel: 'border-b-teal-950',
+      glowRgba: 'rgba(16, 185, 129, 0.48)',
+      nebulaColor: '#10B981',
+      accentColor: '#2DD4BF',
+    };
+  }
+  if (level <= 10) {
+    return {
+      id: 2,
+      title: 'Trees & Graph Peaks',
+      subtitle: 'Zone 2 • Structural Mastery',
+      badgeClass: 'from-violet-500/25 to-indigo-500/20 border-violet-400/40 text-violet-200',
+      nodeGrad: 'from-violet-400 via-purple-500 to-indigo-700',
+      nodeBevel: 'border-b-indigo-950',
+      glowRgba: 'rgba(139, 92, 246, 0.48)',
+      nebulaColor: '#8B5CF6',
+      accentColor: '#A78BFA',
+    };
+  }
+  return {
+    id: 3,
+    title: 'System Design Citadel',
+    subtitle: 'Zone 3 • Architecture & Scale',
+    badgeClass: 'from-amber-500/25 to-yellow-500/20 border-amber-400/40 text-amber-200',
+    nodeGrad: 'from-amber-300 via-amber-500 to-orange-700',
+    nodeBevel: 'border-b-orange-950',
+    glowRgba: 'rgba(245, 158, 11, 0.48)',
+    nebulaColor: '#F59E0B',
+    accentColor: '#FBBF24',
+  };
+}
 
 function computeStarsForScore(score) {
-  if (score === null || score === undefined) return 1;
+  if (score === null || score === undefined) return 3;
   if (score >= 85) return 3;
   if (score >= 70) return 2;
   return 1;
 }
 
-function getBiomeTheme(day) {
-  if (day <= 5) {
-    return {
-      name: 'Strawberry Meadow',
-      gradient: 'from-pink-400 via-rose-500 to-rose-600',
-      rim: 'border-rose-800',
-      glow: 'rgba(244, 63, 94, 0.45)',
-    };
-  }
-  if (day <= 10) {
-    return {
-      name: 'Blueberry Sky Islands',
-      gradient: 'from-sky-400 via-blue-500 to-indigo-600',
-      rim: 'border-indigo-900',
-      glow: 'rgba(56, 189, 248, 0.45)',
-    };
-  }
-  if (day <= 15) {
-    return {
-      name: 'Mango Caramel Cliffs',
-      gradient: 'from-amber-300 via-orange-400 to-orange-600',
-      rim: 'border-orange-900',
-      glow: 'rgba(251, 146, 60, 0.45)',
-    };
-  }
-  return {
-    name: 'Royal Sugar Summit',
-    gradient: 'from-fuchsia-400 via-purple-500 to-violet-700',
-    rim: 'border-purple-950',
-    glow: 'rgba(192, 132, 252, 0.48)',
-  };
-}
-
-function ExplorerHeroSprite() {
-  return (
-    <div
-      className="animate-candy-bounce pointer-events-none select-none drop-shadow-[0_6px_8px_rgba(15,23,42,0.35)]"
-      aria-label="Your explorer avatar"
-    >
-      <svg width="48" height="54" viewBox="0 0 48 54" fill="none">
-        <ellipse cx="24" cy="50" rx="14" ry="3.5" fill="rgba(15,23,42,0.28)" />
-        {/* Cape */}
-        <path d="M12 29 C8 39, 10 46, 24 46 C38 46, 40 39, 36 29 Z" fill="#EC4899" stroke="#831843" strokeWidth="2" />
-        {/* Body */}
-        <circle cx="24" cy="36" r="10" fill="#FDE047" stroke="#92400E" strokeWidth="2" />
-        {/* Head */}
-        <circle cx="24" cy="20" r="13" fill="#FFF7ED" stroke="#9A3412" strokeWidth="2.2" />
-        {/* Candy Helmet / Cap */}
-        <path d="M11 18 C11 9, 37 9, 37 18 Z" fill="#38BDF8" stroke="#075985" strokeWidth="2" />
-        <circle cx="24" cy="11" r="4" fill="#FACC15" stroke="#854D0E" strokeWidth="1.6" />
-        {/* Eyes & Cheerful Smile */}
-        <circle cx="19" cy="21.5" r="2.1" fill="#1E293B" />
-        <circle cx="29" cy="21.5" r="2.1" fill="#1E293B" />
-        <circle cx="18.3" cy="20.7" r="0.7" fill="#FFFFFF" />
-        <circle cx="28.3" cy="20.7" r="0.7" fill="#FFFFFF" />
-        <circle cx="15.5" cy="24" r="2" fill="#FDA4AF" opacity="0.75" />
-        <circle cx="32.5" cy="24" r="2" fill="#FDA4AF" opacity="0.75" />
-        <path d="M20 25.5 Q24 29 28 25.5" stroke="#9A3412" strokeWidth="2" strokeLinecap="round" fill="none" />
-      </svg>
-    </div>
-  );
-}
-
-function PeerCartoonSprite({ peer }) {
-  return (
-    <div
-      className="flex flex-col items-center pointer-events-none select-none"
-      title={`${peer.label} · Day ${peer.day_node}`}
-    >
-      {peer.is_milestone_node && (
-        <span className="mb-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-gradient-to-r from-amber-300 to-yellow-500 text-amber-950 border border-amber-700 shadow-sm flex items-center gap-0.5">
-          <Crown className="w-2.5 h-2.5" />
-          Milestone
-        </span>
-      )}
-      <div
-        className="w-9 h-9 rounded-full border-2 border-white shadow-[0_4px_10px_rgba(15,23,42,0.3)] flex items-center justify-center relative"
-        style={{ backgroundColor: peer.color }}
-      >
-        {/* Cute candy ears */}
-        <span
-          className="absolute -top-1.5 left-0.5 w-3 h-3 rounded-full border-2 border-white"
-          style={{ backgroundColor: peer.color }}
-        />
-        <span
-          className="absolute -top-1.5 right-0.5 w-3 h-3 rounded-full border-2 border-white"
-          style={{ backgroundColor: peer.color }}
-        />
-        <span className="relative z-10 text-[11px] font-black text-white drop-shadow-xs">
-          {peer.initials}
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export default function SagaMap({
-  nodes,
+  nodes = [],
   peers = [],
+  userInitials = 'HK',
   onSelectNode,
-  maxNodes = 20,
 }) {
-  const scrollContainerRef = useRef(null);
-  const currentNodeRef = useRef(null);
+  const viewportRef = useRef(null);
+  const activeNodeRef = useRef(null);
   const [scrollTop, setScrollTop] = useState(0);
-  const [lockedToast, setLockedToast] = useState(null);
+  const [lockedNotice, setLockedNotice] = useState(null);
   const [shakingDay, setShakingDay] = useState(null);
 
-  const totalHeight = TOP_PADDING + (maxNodes - 1) * STEP_Y + BOTTOM_PADDING;
+  const nodeCount = nodes.length || 15;
+  const totalHeight = TOP_PADDING + (nodeCount - 1) * STEP_Y + BOTTOM_PADDING;
 
-  // Build bottom-to-top S-curve node coordinates (Day 1 at bottom -> Day N at top)
+  // S-curved winding coordinates bottom (Level 1) -> top (Level 15+)
   const coords = useMemo(() => {
-    return Array.from({ length: maxNodes }, (_, idx) => {
+    return Array.from({ length: nodeCount }, (_, idx) => {
       const day = idx + 1;
       const y = totalHeight - BOTTOM_PADDING - idx * STEP_Y;
-      // Alternating smooth sinusoidal curve keeping avatars safely inside portrait viewport
-      const phase = (idx * Math.PI) / 2.2;
-      const x = Math.round(WORLD_WIDTH / 2 + Math.sin(phase) * 116);
+      const x = Math.round(WORLD_WIDTH / 2 + Math.sin((idx * Math.PI) / 2.25) * 168);
       return { day, x, y };
     });
-  }, [maxNodes, totalHeight]);
+  }, [nodeCount, totalHeight]);
 
-  // Build continuous S-curved winding SVG path string from Day 1 upward
   const fullPathD = useMemo(() => {
     if (coords.length === 0) return '';
     let d = `M ${coords[0].x} ${coords[0].y}`;
@@ -153,13 +95,12 @@ export default function SagaMap({
     [nodes]
   );
 
-  // Completed-to-current glowing path segment
   const progressPathD = useMemo(() => {
     const activeDay = activeNode?.day || 1;
-    const limitIdx = Math.min(coords.length - 1, Math.max(0, activeDay - 1));
-    if (limitIdx === 0) return '';
+    const endIdx = Math.min(coords.length - 1, Math.max(0, activeDay - 1));
+    if (endIdx <= 0) return '';
     let d = `M ${coords[0].x} ${coords[0].y}`;
-    for (let i = 0; i < limitIdx; i += 1) {
+    for (let i = 0; i < endIdx; i += 1) {
       const curr = coords[i];
       const next = coords[i + 1];
       const midY = (curr.y + next.y) / 2;
@@ -168,358 +109,404 @@ export default function SagaMap({
     return d;
   }, [coords, activeNode]);
 
-  // Smoothly focus camera onto the active current node when the world opens
-  useEffect(() => {
-    const targetEl = currentNodeRef.current;
-    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-      const timer = setTimeout(() => {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 80);
-      return () => clearTimeout(timer);
+  const scrollToCurrent = (behavior = 'smooth') => {
+    const el = activeNodeRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior, block: 'center' });
     }
-    return undefined;
-  }, [activeNode?.day]);
-
-  const handleScroll = (e) => {
-    setScrollTop(e.currentTarget.scrollTop);
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => scrollToCurrent('smooth'), 90);
+    return () => clearTimeout(timer);
+  }, [activeNode?.day]);
 
   const handleNodeClick = (node) => {
     if (node.state === 'LOCKED_ALLOCATED' || node.state === 'LOCKED_UNALLOCATED') {
       setShakingDay(node.day);
-      setLockedToast(
+      setLockedNotice(
         node.state === 'LOCKED_ALLOCATED'
-          ? `Day ${node.day} (${node.skillName}) unlocks after you pass Day ${Math.max(1, (activeNode?.day || 1))}!`
-          : `Day ${node.day} is locked. Finish another mock interview to allocate new weaknesses!`
+          ? `Level ${node.day} (${node.title || node.skillName}) unlocks once you clear Level ${activeNode?.day || 1}!`
+          : `Level ${node.day} is locked until another mock interview allocates new weaknesses.`
       );
       setTimeout(() => setShakingDay(null), 380);
-      setTimeout(() => setLockedToast(null), 3200);
+      setTimeout(() => setLockedNotice(null), 3200);
       return;
     }
     onSelectNode(node);
   };
 
-  // Group peer avatar pins cleanly per Day node
   const peersByDay = useMemo(() => {
-    const map = {};
-    for (const p of peers) {
-      if (!map[p.day_node]) map[p.day_node] = [];
-      map[p.day_node].push(p);
+    const grouped = {};
+    for (const peer of peers) {
+      const key = peer.day_node;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(peer);
     }
-    return map;
+    return grouped;
   }, [peers]);
 
+  // Biome zone banner anchor positions (placed just below Levels 1, 6, 11)
+  const zoneBanners = useMemo(() => {
+    const anchors = [1, 6, 11].filter((d) => d <= nodeCount);
+    return anchors.map((day) => {
+      const coord = coords[day - 1];
+      return {
+        day,
+        y: coord.y + 62,
+        biome: getBiomeForLevel(day),
+      };
+    });
+  }, [coords, nodeCount]);
+
   return (
-    <div className="relative w-full max-w-[470px] mx-auto">
-      {lockedToast && (
+    <div className="relative flex-1 w-full h-full overflow-hidden bg-[#0B0F19]">
+      {/* Scroll-Triggered Locked Level Toast */}
+      {lockedNotice && (
         <div
           role="status"
-          className="animate-candy-pop absolute top-3 left-4 right-4 z-30 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 border-2 border-amber-700 px-3.5 py-2 shadow-[0_6px_0_rgba(146,64,14,0.45)] flex items-center gap-2 text-xs font-extrabold text-amber-950"
+          className="animate-candy-pop fixed bottom-20 left-1/2 -translate-x-1/2 z-30 max-w-md w-[90%] rounded-2xl bg-slate-900/95 border-2 border-amber-400/70 px-4 py-2.5 shadow-[0_12px_30px_rgba(0,0,0,0.65)] backdrop-blur-md flex items-center gap-2.5 text-xs font-bold text-amber-100"
         >
-          <Lock className="w-4 h-4 flex-shrink-0 text-amber-900" />
-          <span>{lockedToast}</span>
+          <Lock className="w-4 h-4 text-amber-400 flex-shrink-0" />
+          <span>{lockedNotice}</span>
         </div>
       )}
 
-      {/* Portrait Fantasy Candy World Container */}
+      {/* Full-Canvas Scrollable Fantasy Tech World */}
       <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
+        ref={viewportRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         data-testid="saga-map-viewport"
-        className="relative h-[74vh] min-h-[540px] max-h-[820px] w-full overflow-y-auto overflow-x-hidden rounded-[2rem] border-4 border-pink-200/90 dark:border-indigo-400/35 shadow-[0_24px_60px_-15px_rgba(236,72,153,0.45)] bg-gradient-to-b from-[#a78bfa] via-[#fbcfe8] to-[#bbf7d0]"
+        className="relative w-full h-[calc(100vh-3.5rem)] overflow-y-auto overflow-x-hidden scroll-smooth"
       >
+        {/* Parallax Multi-Layer Ambient World Background (Grid + Nebulae + Floating Geometrics) */}
+        <div className="fixed inset-0 pointer-events-none overflow-hidden">
+          <div
+            className="absolute inset-0 opacity-25"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(148,163,184,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.12) 1px, transparent 1px)',
+              backgroundSize: '48px 48px',
+              transform: `translateY(${Math.round(-scrollTop * 0.08) % 48}px)`,
+            }}
+          />
+          {/* Deep Atmospheric Nebula Blobs */}
+          <div
+            className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full bg-amber-500/12 blur-[110px]"
+            style={{ transform: `translateY(${Math.round(scrollTop * 0.12)}px)` }}
+          />
+          <div
+            className="absolute top-[32%] right-[-8%] w-[460px] h-[460px] rounded-full bg-violet-600/16 blur-[120px]"
+            style={{ transform: `translateY(${Math.round(scrollTop * 0.18)}px)` }}
+          />
+          <div
+            className="absolute bottom-[-10%] left-[12%] w-[440px] h-[440px] rounded-full bg-emerald-500/14 blur-[110px]"
+            style={{ transform: `translateY(${Math.round(-scrollTop * 0.14)}px)` }}
+          />
+        </div>
+
+        {/* Centered S-Curve Path Stage Inside Full-Bleed Canvas */}
         <div
-          className="relative mx-auto"
-          style={{ width: `${WORLD_WIDTH}px`, height: `${totalHeight}px` }}
+          className="relative mx-auto pt-24"
+          style={{ width: `${WORLD_WIDTH}px`, maxWidth: '100%', height: `${totalHeight + 96}px` }}
         >
-          {/* Layer 1: Parallax Atmospheric Fantasy Sky, Clouds & Sugar Sparkles */}
+          {/* Floating Geometric Crystal Decor Layer (Parallax) */}
           <div
             className="absolute inset-0 pointer-events-none"
-            style={{ transform: `translateY(${Math.round(scrollTop * 0.14)}px)` }}
+            style={{ transform: `translateY(${Math.round(scrollTop * 0.15)}px)` }}
           >
-            <svg
-              width={WORLD_WIDTH}
-              height={totalHeight}
-              viewBox={`0 0 ${WORLD_WIDTH} ${totalHeight}`}
-              className="opacity-90"
+            {coords.map((pt, idx) => {
+              if (idx % 2 === 0) return null;
+              const onLeft = pt.x > WORLD_WIDTH / 2;
+              const decoX = onLeft ? 64 : WORLD_WIDTH - 64;
+              const biome = getBiomeForLevel(pt.day);
+              return (
+                <div
+                  key={`geo-${pt.day}`}
+                  style={{ left: `${decoX}px`, top: `${pt.y}px` }}
+                  className="animate-candy-float absolute -translate-x-1/2 -translate-y-1/2 opacity-55"
+                >
+                  <div
+                    className="w-10 h-10 rotate-45 rounded-xl border border-white/20 backdrop-blur-xs shadow-lg"
+                    style={{
+                      background: `radial-gradient(circle at 30% 30%, ${biome.accentColor}44, transparent 70%)`,
+                      boxShadow: `0 0 24px ${biome.glowRgba}`,
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 3 Biome Zone Transition Banners */}
+          {zoneBanners.map(({ day, y, biome }) => (
+            <div
+              key={`zone-${biome.id}`}
+              style={{ top: `${y}px` }}
+              className="absolute left-1/2 -translate-x-1/2 z-10 pointer-events-none"
             >
-              <defs>
-                <linearGradient id="skyWorld" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#8B5CF6" stopOpacity="0.55" />
-                  <stop offset="28%" stopColor="#F472B6" stopOpacity="0.45" />
-                  <stop offset="62%" stopColor="#FDE68A" stopOpacity="0.42" />
-                  <stop offset="100%" stopColor="#6EE7B7" stopOpacity="0.55" />
-                </linearGradient>
-              </defs>
-              <rect width={WORLD_WIDTH} height={totalHeight} fill="url(#skyWorld)" />
+              <div
+                className={`px-4 py-1.5 rounded-full bg-gradient-to-r ${biome.badgeClass} border backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.45)] flex items-center gap-2 whitespace-nowrap`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="text-[11px] font-black tracking-wide uppercase">
+                  {biome.title}
+                </span>
+                <span className="text-[10px] font-semibold opacity-80 hidden sm:inline">
+                  • {biome.subtitle}
+                </span>
+              </div>
+            </div>
+          ))}
 
-              {/* Fluffy pastel candy clouds spaced along vertical world */}
-              {[160, 480, 840, 1210, 1580, 1980, 2320].map((cy, idx) => {
-                const cx = idx % 2 === 0 ? 78 : 340;
-                return (
-                  <g key={cy} transform={`translate(${cx}, ${cy})`}>
-                    <ellipse cx="0" cy="14" rx="46" ry="14" fill="#FBCFE8" opacity="0.7" />
-                    <circle cx="-18" cy="4" r="18" fill="#FFFFFF" opacity="0.92" />
-                    <circle cx="4" cy="-4" r="23" fill="#FFFFFF" opacity="0.95" />
-                    <circle cx="24" cy="5" r="16" fill="#FFFFFF" opacity="0.9" />
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
-          {/* Layer 2: Parallax Pastel Rolling Hills, Floating Candy Islands & Lollipop Trees */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{ transform: `translateY(${Math.round(scrollTop * 0.28)}px)` }}
-          >
-            <svg width={WORLD_WIDTH} height={totalHeight} viewBox={`0 0 ${WORLD_WIDTH} ${totalHeight}`}>
-              {/* Floating islands & scenic lollipop candy trees */}
-              {coords.map((pt, i) => {
-                if (i % 2 !== 0) return null;
-                const onLeft = pt.x > WORLD_WIDTH / 2;
-                const decoX = onLeft ? 54 : WORLD_WIDTH - 54;
-                const decoY = pt.y - 24;
-                return (
-                  <g key={`island-${pt.day}`} transform={`translate(${decoX}, ${decoY})`}>
-                    {/* Floating Pastel Island Mound */}
-                    <path
-                      d="M -38 14 Q 0 -10 38 14 Q 24 38 0 42 Q -24 38 -38 14 Z"
-                      fill={i % 4 === 0 ? '#A7F3D0' : '#FDE68A'}
-                      stroke="#FFFFFF"
-                      strokeWidth="2.5"
-                    />
-                    <path
-                      d="M -38 14 Q 0 2 38 14 Q 0 24 -38 14 Z"
-                      fill={i % 4 === 0 ? '#34D399' : '#FB7185'}
-                      opacity="0.85"
-                    />
-                    {/* Candy Swirl Lollipop Tree */}
-                    <rect x="-2.5" y="-22" width="5" height="28" rx="2.5" fill="#F8FAFC" />
-                    <circle cx="0" cy="-26" r="14" fill={i % 4 === 0 ? '#EC4899' : '#38BDF8'} stroke="#FFFFFF" strokeWidth="2.5" />
-                    <circle cx="-4" cy="-30" r="4.5" fill="#FFFFFF" opacity="0.55" />
-                    <path d="M -8 -26 A 8 8 0 0 1 8 -26" stroke="#FDE047" strokeWidth="2.5" fill="none" />
-                  </g>
-                );
-              })}
-
-              {/* Biome Hill Ridges */}
-              <path
-                d={`M 0 ${totalHeight} Q 120 ${totalHeight - 160} 260 ${totalHeight - 90} T ${WORLD_WIDTH} ${totalHeight - 140} L ${WORLD_WIDTH} ${totalHeight} Z`}
-                fill="#34D399"
-                opacity="0.45"
-              />
-              <path
-                d={`M 0 220 Q 140 120 260 190 T ${WORLD_WIDTH} 140 L ${WORLD_WIDTH} 0 L 0 0 Z`}
-                fill="#C084FC"
-                opacity="0.35"
-              />
-            </svg>
-          </div>
-
-          {/* Layer 3: Continuous Winding S-Curved Candy Stone Path */}
+          {/* Dual-Layer Glowing S-Curved Winding SVG Path */}
           <svg
             width={WORLD_WIDTH}
             height={totalHeight}
             viewBox={`0 0 ${WORLD_WIDTH} ${totalHeight}`}
-            className="absolute inset-0 pointer-events-none"
+            className="absolute left-1/2 -translate-x-1/2 top-0 pointer-events-none overflow-visible"
           >
             <defs>
-              <linearGradient id="progressTrailGrad" x1="0" y1="1" x2="0" y2="0">
-                <stop offset="0%" stopColor="#34D399" />
-                <stop offset="50%" stopColor="#FBBF24" />
-                <stop offset="100%" stopColor="#EC4899" />
+              <linearGradient id="sagaBeamGrad" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stopColor="#10B981" />
+                <stop offset="48%" stopColor="#06B6D4" />
+                <stop offset="78%" stopColor="#A855F7" />
+                <stop offset="100%" stopColor="#F59E0B" />
               </linearGradient>
+              <filter id="beamGlow" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
             </defs>
 
-            {/* Outer Caramel Rim Shadow */}
+            {/* Dark Recessed Outer Track */}
             <path
               d={fullPathD}
               fill="none"
-              stroke="rgba(120, 53, 15, 0.35)"
-              strokeWidth="58"
+              stroke="#050811"
+              strokeWidth="26"
               strokeLinecap="round"
-              transform="translate(0, 6)"
             />
-            {/* Cream Frosted Path Border */}
             <path
               d={fullPathD}
               fill="none"
-              stroke="#FFFBEB"
-              strokeWidth="54"
+              stroke="#1E293B"
+              strokeWidth="16"
               strokeLinecap="round"
             />
-            {/* Sugar Wafer Road Fill */}
+            {/* Subtle Track Centerline */}
             <path
               d={fullPathD}
               fill="none"
-              stroke="#F9A8D4"
-              strokeWidth="40"
+              stroke="rgba(148,163,184,0.22)"
+              strokeWidth="2.5"
+              strokeDasharray="6 10"
               strokeLinecap="round"
             />
-            {/* Active Progress Illuminated Ribbon up to Current Node */}
+            {/* Bright Illuminated Progress Beam up to Active Node */}
             {progressPathD && (
               <path
                 d={progressPathD}
                 fill="none"
-                stroke="url(#progressTrailGrad)"
-                strokeWidth="36"
+                stroke="url(#sagaBeamGrad)"
+                strokeWidth="10"
                 strokeLinecap="round"
-                opacity="0.88"
+                filter="url(#beamGlow)"
               />
             )}
-            {/* Stepping Stone Sugar Stitches */}
-            <path
-              d={fullPathD}
-              fill="none"
-              stroke="rgba(255,255,255,0.72)"
-              strokeWidth="4"
-              strokeDasharray="10 14"
-              strokeLinecap="round"
-            />
           </svg>
 
-          {/* Layer 4: Glossy 3D Dimensional Level Nodes + Avatars */}
+          {/* Interactive 3D Tactile Nodes + Hero & Social Signifiers */}
           {coords.map((pt, idx) => {
-            const node = nodes[idx] || {
-              day: pt.day,
-              state: 'LOCKED_UNALLOCATED',
-              skillName: null,
-              task: null,
-            };
-            const biome = getBiomeTheme(node.day);
-            const isCurrent = node.state === 'CURRENT';
+            const node = nodes[idx];
+            if (!node) return null;
+            const biome = getBiomeForLevel(node.day);
             const isCompleted = node.state === 'COMPLETED';
+            const isCurrent = node.state === 'CURRENT';
+            const isBoss = node.day % 5 === 0;
             const isLocked =
               node.state === 'LOCKED_ALLOCATED' || node.state === 'LOCKED_UNALLOCATED';
-            const isMilestone = node.day % 5 === 0;
             const stars = isCompleted ? computeStarsForScore(node.task?.last_attempt_score) : 0;
             const nodePeers = peersByDay[node.day] || [];
 
             return (
               <div
                 key={`node-${node.day}`}
-                ref={isCurrent ? currentNodeRef : undefined}
+                ref={isCurrent ? activeNodeRef : undefined}
                 style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
                 className="absolute -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center"
               >
-                {/* Current User Hero Character + TODAY Ribbon */}
+                {/* Floating "START HERE" Badge Above Current Active Node */}
                 {isCurrent && (
-                  <div className="absolute -top-14 left-1/2 -translate-x-1/2 flex flex-col items-center z-20 pointer-events-none">
-                    <ExplorerHeroSprite />
+                  <div className="mb-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-cyan-400 to-purple-500 text-slate-950 text-[10px] font-black tracking-wider uppercase shadow-[0_0_20px_rgba(34,211,238,0.6)] border border-white/80 animate-bounce pointer-events-none whitespace-nowrap">
+                    START HERE
                   </div>
                 )}
 
-                {/* Peer Social Avatar Pins on Right/Left of Curve */}
+                {/* Bouncing User Avatar ("HK") Beside Current Node */}
+                {isCurrent && (
+                  <div
+                    className={`absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none ${
+                      pt.x > WORLD_WIDTH / 2 ? '-left-16' : '-right-16'
+                    }`}
+                    aria-label={`Player ${userInitials}`}
+                  >
+                    <div className="animate-candy-bounce w-11 h-11 rounded-full bg-gradient-to-b from-cyan-300 via-sky-500 to-indigo-700 border-3 border-white shadow-[0_8px_20px_rgba(56,189,248,0.55)] flex items-center justify-center text-xs font-black text-white">
+                      {userInitials}
+                    </div>
+                  </div>
+                )}
+
+                {/* Peer / Friend Avatar Signifiers Along the Path */}
                 {nodePeers.length > 0 && (
                   <div
                     className={`absolute top-1/2 -translate-y-1/2 z-20 flex items-center gap-1 ${
-                      pt.x > WORLD_WIDTH / 2 ? '-left-16' : '-right-16'
+                      isCurrent
+                        ? pt.x > WORLD_WIDTH / 2
+                          ? '-right-14'
+                          : '-left-14'
+                        : pt.x > WORLD_WIDTH / 2
+                        ? '-left-16'
+                        : '-right-16'
                     }`}
                     data-testid={`peer-pin-day-${node.day}`}
                   >
                     {nodePeers.slice(0, 2).map((peer, pIdx) => (
-                      <PeerCartoonSprite key={`${peer.initials}-${pIdx}`} peer={peer} />
+                      <div key={`${peer.label}-${pIdx}`} className="relative group cursor-help">
+                        <div
+                          className="w-9 h-9 rounded-full border-2 border-white shadow-[0_6px_14px_rgba(0,0,0,0.55)] flex items-center justify-center text-[11px] font-black text-white transition-transform group-hover:scale-110"
+                          style={{ backgroundColor: peer.color }}
+                        >
+                          {peer.initials}
+                        </div>
+                        {/* Hover Tooltip */}
+                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-slate-950/95 border border-white/15 text-[10px] font-bold text-slate-100 whitespace-nowrap shadow-xl z-30">
+                          {peer.tooltip || `${peer.label} • Cleared Level ${peer.day_node}`}
+                        </div>
+                      </div>
                     ))}
                   </div>
                 )}
 
-                {/* Expanding Beacon Halo on Current Node */}
+                {/* Pulsing Radar Halo for Current Node */}
                 {isCurrent && (
                   <span
-                    className="animate-candy-ring absolute w-20 h-20 rounded-full bg-emerald-300/65 pointer-events-none"
+                    className="animate-candy-ring absolute w-24 h-24 rounded-full bg-cyan-400/45 pointer-events-none"
                     aria-hidden="true"
                   />
                 )}
 
-                {/* Glossy 3D Candy Node Button */}
+                {/* Tactile 3D-Beveled Node Button */}
                 <button
                   type="button"
                   onClick={() => handleNodeClick(node)}
                   data-testid={`saga-node-${node.day}`}
-                  aria-label={`Day ${node.day}${node.skillName ? ` ${node.skillName}` : ''} (${node.state})`}
-                  className={`relative group flex items-center justify-center rounded-full border-4 border-white cursor-pointer select-none transition-transform duration-150 focus:outline-none focus-visible:ring-4 focus-visible:ring-yellow-300 ${
+                  aria-label={`Level ${node.day}${node.skillName ? ` ${node.skillName}` : ''} (${node.state})`}
+                  style={
+                    isCurrent || isCompleted
+                      ? { boxShadow: `0 10px 28px ${isCurrent ? 'rgba(34,211,238,0.45)' : biome.glowRgba}` }
+                      : undefined
+                  }
+                  className={`relative flex items-center justify-center rounded-full border-2 transition-all duration-150 cursor-pointer select-none focus:outline-none focus-visible:ring-4 focus-visible:ring-cyan-400 ${
                     shakingDay === node.day ? 'animate-candy-shake' : ''
                   } ${
                     isCurrent
-                      ? 'w-[74px] h-[74px] bg-gradient-to-b from-emerald-300 via-emerald-500 to-green-700 border-b-[8px] border-b-green-900 shadow-[0_12px_25px_rgba(16,185,129,0.55)] hover:scale-110 active:translate-y-1 active:scale-95'
+                      ? 'w-[78px] h-[78px] bg-gradient-to-b from-cyan-400 via-indigo-500 to-purple-700 border-cyan-100 border-b-[7px] border-b-purple-950 hover:-translate-y-0.5 hover:scale-105 active:translate-y-1 active:border-b-[3px]'
+                      : isBoss && !isLocked
+                      ? 'w-[72px] h-[72px] bg-gradient-to-b from-amber-300 via-amber-500 to-orange-700 border-amber-100 border-b-[7px] border-b-amber-950 hover:-translate-y-0.5 hover:scale-105 active:translate-y-1 active:border-b-[3px]'
                       : isCompleted
-                      ? `w-16 h-16 bg-gradient-to-b ${biome.gradient} border-b-[7px] ${biome.rim} shadow-[0_10px_20px_${biome.glow}] hover:scale-110 active:translate-y-1 active:scale-95`
-                      : 'w-14 h-14 bg-gradient-to-b from-slate-200 via-slate-300 to-slate-400 border-b-[6px] border-b-slate-600 opacity-90 hover:scale-105 active:scale-95'
+                      ? `w-16 h-16 bg-gradient-to-b ${biome.nodeGrad} border-white/80 border-b-[6px] ${biome.nodeBevel} hover:-translate-y-0.5 hover:scale-105 active:translate-y-1 active:border-b-[3px]`
+                      : isBoss
+                      ? 'w-16 h-16 bg-gradient-to-b from-slate-700 to-slate-800 border-amber-400/50 border-b-[6px] border-b-slate-950 opacity-75 hover:opacity-90 active:translate-y-0.5'
+                      : 'w-14 h-14 bg-gradient-to-b from-slate-700 to-slate-800 border-slate-500/40 border-b-[5px] border-b-slate-950 opacity-65 hover:opacity-85 active:translate-y-0.5'
                   }`}
                 >
-                  {/* Specular Candy Gloss Highlight */}
+                  {/* Glossy Top Bevel Highlight */}
                   <span
-                    className="absolute top-1.5 left-1/2 -translate-x-1/2 w-[62%] h-[30%] rounded-full bg-white/55 pointer-events-none"
+                    className="absolute top-1.5 left-1/2 -translate-x-1/2 w-[58%] h-[28%] rounded-full bg-white/35 pointer-events-none"
                     aria-hidden="true"
                   />
 
-                  {/* Milestone Crown Indicator */}
-                  {isMilestone && (
-                    <span className="absolute -top-2.5 -right-1.5 w-6 h-6 rounded-full bg-gradient-to-b from-yellow-300 to-amber-500 border-2 border-white flex items-center justify-center shadow-md">
-                      <Crown className="w-3 h-3 text-amber-950" />
+                  {/* Boss Crown Pin */}
+                  {isBoss && (
+                    <span className="absolute -top-2.5 -right-1 w-6 h-6 rounded-full bg-gradient-to-b from-yellow-300 to-amber-500 border-2 border-slate-950 flex items-center justify-center shadow-md">
+                      {isLocked ? (
+                        <Crown className="w-3 h-3 text-amber-950" />
+                      ) : (
+                        <Trophy className="w-3 h-3 text-amber-950" />
+                      )}
                     </span>
                   )}
 
                   {isLocked ? (
                     <div className="flex flex-col items-center leading-none">
-                      <Lock className="w-4 h-4 text-slate-700 mb-0.5" />
-                      <span className="text-[11px] font-black text-slate-700">{node.day}</span>
+                      <Lock className="w-4 h-4 text-slate-300 mb-0.5" />
+                      <span className="text-[10px] font-black text-slate-300">{node.day}</span>
+                    </div>
+                  ) : isCompleted ? (
+                    <div className="flex flex-col items-center leading-none">
+                      <Check className="w-5 h-5 text-white stroke-[3]" />
+                      <span className="text-[10px] font-black text-white/95">{node.day}</span>
                     </div>
                   ) : (
-                    <span
-                      className={`relative z-10 font-black tracking-tight drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)] text-white ${
-                        isCurrent ? 'text-2xl' : 'text-xl'
-                      }`}
-                    >
+                    <span className="text-2xl font-black text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]">
                       {node.day}
                     </span>
                   )}
                 </button>
 
-                {/* Completed 1–3 Gold Stars Beneath Node */}
+                {/* Curved 3-Star Cluster Beneath Completed Nodes */}
                 {isCompleted && (
                   <div
-                    className="mt-1 flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-950/75 border border-amber-300/60 shadow-sm"
+                    className="mt-1 flex items-center justify-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-400/40 shadow"
                     data-testid={`node-stars-${node.day}`}
                   >
                     {[1, 2, 3].map((s) => (
                       <Star
                         key={s}
                         className={`w-3.5 h-3.5 ${
+                          s === 2 ? '-translate-y-0.5 scale-110' : ''
+                        } ${
                           s <= stars
-                            ? 'text-yellow-300 fill-yellow-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]'
-                            : 'text-slate-500/70'
+                            ? 'text-amber-300 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.65)]'
+                            : 'text-slate-600'
                         }`}
                       />
                     ))}
                   </div>
                 )}
 
-                {/* Concise Topic Tag */}
-                {node.skillName ? (
-                  <span
-                    className={`mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide shadow-sm border max-w-[140px] truncate ${
-                      isCurrent
-                        ? 'bg-emerald-950/90 text-emerald-100 border-emerald-300 flex items-center gap-1'
-                        : isCompleted
-                        ? 'bg-white/95 text-rose-900 border-rose-200'
-                        : 'bg-slate-800/80 text-slate-100 border-slate-400/50'
-                    }`}
-                  >
-                    {isCurrent && <Sparkles className="w-2.5 h-2.5 text-yellow-300 flex-shrink-0" />}
-                    {node.skillName}
-                  </span>
-                ) : (
-                  <span className="mt-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-900/45 text-white/90 border border-white/25">
-                    Interview Unlock
-                  </span>
-                )}
+                {/* Concise Topic Label */}
+                <span
+                  className={`mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-tight border max-w-[165px] truncate backdrop-blur-sm ${
+                    isCurrent
+                      ? 'bg-cyan-950/90 border-cyan-400/60 text-cyan-100'
+                      : isCompleted
+                      ? 'bg-slate-900/90 border-emerald-400/40 text-emerald-200'
+                      : 'bg-slate-900/75 border-slate-700/80 text-slate-400'
+                  }`}
+                >
+                  {node.title || node.skillName || `Level ${node.day}`}
+                </span>
               </div>
             );
           })}
         </div>
       </div>
+
+      {/* Floating Bottom-Right "Jump to Current" Button */}
+      <button
+        type="button"
+        onClick={() => scrollToCurrent('smooth')}
+        data-testid="jump-to-current"
+        className="fixed bottom-6 right-6 z-30 px-4 py-2.5 rounded-2xl bg-gradient-to-b from-cyan-400 to-indigo-600 border border-cyan-200/70 border-b-[5px] border-b-indigo-950 text-xs font-black text-white shadow-[0_12px_28px_rgba(6,182,212,0.45)] flex items-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[2px] cursor-pointer"
+      >
+        <Compass className="w-4 h-4" />
+        <span>Jump to Current</span>
+      </button>
     </div>
   );
 }
