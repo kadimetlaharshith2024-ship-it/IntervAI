@@ -109,6 +109,10 @@ describe('LearningRoadmap - Strictly Real Data + Locked Until Allocated', () => 
     expect(screen.getByTestId('hud-exp')).toHaveTextContent('0 XP');
     expect(screen.getByText('0/0 Cleared')).toBeInTheDocument();
     expect(screen.queryByTestId('node-stars-1')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Arrays & Hashing Valley/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Trees & Graph Peaks/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/System Design Citadel/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Day 1 · Locked/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('saga-node-1')).toHaveAttribute('aria-label', expect.stringContaining('LOCKED_UNALLOCATED'));
     expect(screen.getByTestId('saga-node-8')).toHaveAttribute('aria-label', expect.stringContaining('LOCKED_UNALLOCATED'));
     expect(screen.getByRole('link', { name: /Start Mock Interview/i })).toHaveAttribute('href', '/interview');

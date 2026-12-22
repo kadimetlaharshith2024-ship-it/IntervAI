@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Compass, Crown, Lock, Sparkles, Star, Trophy } from 'lucide-react';
+import { Check, Compass, Crown, Lock, Star, Trophy } from 'lucide-react';
 
 const WORLD_WIDTH = 680;
 const STEP_Y = 128;
@@ -10,8 +10,8 @@ export function getBiomeForLevel(level) {
   if (level <= 5) {
     return {
       id: 1,
-      title: 'Arrays & Hashing Valley',
-      subtitle: 'Zone 1 • Core Foundations',
+      title: 'Stage 1 (Days 1–5)',
+      subtitle: 'Emerald Realm',
       badgeClass: 'from-emerald-500/25 to-teal-500/20 border-emerald-400/40 text-emerald-200',
       nodeGrad: 'from-emerald-400 via-emerald-500 to-teal-700',
       nodeBevel: 'border-b-teal-950',
@@ -23,8 +23,8 @@ export function getBiomeForLevel(level) {
   if (level <= 10) {
     return {
       id: 2,
-      title: 'Trees & Graph Peaks',
-      subtitle: 'Zone 2 • Structural Mastery',
+      title: 'Stage 2 (Days 6–10)',
+      subtitle: 'Violet Realm',
       badgeClass: 'from-violet-500/25 to-indigo-500/20 border-violet-400/40 text-violet-200',
       nodeGrad: 'from-violet-400 via-purple-500 to-indigo-700',
       nodeBevel: 'border-b-indigo-950',
@@ -35,8 +35,8 @@ export function getBiomeForLevel(level) {
   }
   return {
     id: 3,
-    title: 'System Design Citadel',
-    subtitle: 'Zone 3 • Architecture & Scale',
+    title: level <= 15 ? 'Stage 3 (Days 11–15)' : 'Stage 4 (Days 16–20)',
+    subtitle: 'Amber Citadel',
     badgeClass: 'from-amber-500/25 to-yellow-500/20 border-amber-400/40 text-amber-200',
     nodeGrad: 'from-amber-300 via-amber-500 to-orange-700',
     nodeBevel: 'border-b-orange-950',
@@ -146,19 +146,6 @@ export default function SagaMap({
     return grouped;
   }, [peers]);
 
-  // Biome zone banner anchor positions (placed just below Levels 1, 6, 11)
-  const zoneBanners = useMemo(() => {
-    const anchors = [1, 6, 11].filter((d) => d <= nodeCount);
-    return anchors.map((day) => {
-      const coord = coords[day - 1];
-      return {
-        day,
-        y: coord.y + 62,
-        biome: getBiomeForLevel(day),
-      };
-    });
-  }, [coords, nodeCount]);
-
   return (
     <div className="relative flex-1 w-full h-full overflow-hidden bg-[#0B0F19]">
       {/* Scroll-Triggered Locked Level Toast */}
@@ -237,27 +224,6 @@ export default function SagaMap({
               );
             })}
           </div>
-
-          {/* 3 Biome Zone Transition Banners */}
-          {zoneBanners.map(({ day, y, biome }) => (
-            <div
-              key={`zone-${biome.id}`}
-              style={{ top: `${y}px` }}
-              className="absolute left-1/2 -translate-x-1/2 z-10 pointer-events-none"
-            >
-              <div
-                className={`px-4 py-1.5 rounded-full bg-gradient-to-r ${biome.badgeClass} border backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.45)] flex items-center gap-2 whitespace-nowrap`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="text-[11px] font-black tracking-wide uppercase">
-                  {biome.title}
-                </span>
-                <span className="text-[10px] font-semibold opacity-80 hidden sm:inline">
-                  • {biome.subtitle}
-                </span>
-              </div>
-            </div>
-          ))}
 
           {/* Dual-Layer Glowing S-Curved Winding SVG Path */}
           <svg
@@ -479,18 +445,20 @@ export default function SagaMap({
                   </div>
                 )}
 
-                {/* Concise Topic Label */}
-                <span
-                  className={`mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-tight border max-w-[165px] truncate backdrop-blur-sm ${
-                    isCurrent
-                      ? 'bg-cyan-950/90 border-cyan-400/60 text-cyan-100'
-                      : isCompleted
-                      ? 'bg-slate-900/90 border-emerald-400/40 text-emerald-200'
-                      : 'bg-slate-900/75 border-slate-700/80 text-slate-400'
-                  }`}
-                >
-                  {node.title || node.skillName || `Level ${node.day}`}
-                </span>
+                {/* Topic Label shown ONLY for allocated interview weakness nodes */}
+                {node.skillName && (
+                  <span
+                    className={`mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-tight border max-w-[165px] truncate backdrop-blur-sm ${
+                      isCurrent
+                        ? 'bg-cyan-950/90 border-cyan-400/60 text-cyan-100'
+                        : isCompleted
+                        ? 'bg-slate-900/90 border-emerald-400/40 text-emerald-200'
+                        : 'bg-slate-900/75 border-slate-700/80 text-slate-400'
+                    }`}
+                  >
+                    {node.title || node.skillName}
+                  </span>
+                )}
               </div>
             );
           })}

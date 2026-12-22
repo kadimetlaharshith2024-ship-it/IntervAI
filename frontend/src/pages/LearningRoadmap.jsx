@@ -106,7 +106,7 @@ export default function LearningRoadmap() {
         isBoss: (i + 1) % 5 === 0,
         state: 'LOCKED_UNALLOCATED',
         skillName: null,
-        title: `Day ${i + 1} · Locked`,
+        title: null,
         task: null,
       };
     });
