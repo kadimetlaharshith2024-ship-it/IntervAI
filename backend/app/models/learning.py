@@ -41,6 +41,8 @@ class UserLearningProfile(Base):
     current_streak = Column(Integer, nullable=False, default=0, server_default="0")
     longest_streak = Column(Integer, nullable=False, default=0, server_default="0")
     streak_cycle_id = Column(Integer, nullable=False, default=1, server_default="1")
+    recoverable_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    recoverable_missed_date = Column(Date, nullable=True)
     last_activity_local_date = Column(Date, nullable=True)
     user_timezone = Column(String(64), nullable=False, default="Asia/Kolkata", server_default="Asia/Kolkata")
     auto_streak_protection = Column(Boolean, nullable=False, default=True, server_default=sa.text("true"))

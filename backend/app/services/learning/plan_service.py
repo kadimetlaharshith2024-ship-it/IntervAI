@@ -30,10 +30,20 @@ class PlanService:
     def build_or_refresh_plan(
         self,
         user_id: UUID,
-        steps_per_weakness: int = 2,
-        max_queue_size: int = 12,
+        steps_per_weakness: Optional[int] = None,
+        max_queue_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Refresh the pending task queue without disrupting completed or active tasks."""
+        resolved_steps = (
+            steps_per_weakness
+            if steps_per_weakness is not None
+            else getattr(settings, "LEARNING_DEFAULT_STEPS_PER_WEAKNESS", 3)
+        )
+        resolved_max_queue = (
+            max_queue_size
+            if max_queue_size is not None
+            else getattr(settings, "LEARNING_SAGA_MAP_MAX_NODES", 20)
+        )
         now_epoch = datetime.min.replace(tzinfo=timezone.utc)
         open_weaknesses = (
             self.db.query(UserWeakness, Skill)
@@ -144,11 +154,11 @@ class PlanService:
         newly_created: List[DailyLearningTask] = []
         active_high_priority_inserts: List[DailyLearningTask] = []
 
-        for round_idx in range(1, steps_per_weakness + 1):
+        for round_idx in range(1, resolved_steps + 1):
             for weakness, skill in ordered_weaknesses:
-                if len(surviving_queue) + len(newly_created) >= max_queue_size:
+                if len(surviving_queue) + len(newly_created) >= resolved_max_queue:
                     break
-                if queued_per_weakness[weakness.id] >= steps_per_weakness:
+                if queued_per_weakness[weakness.id] >= resolved_steps:
                     continue
 
                 step_index = max_step_by_weakness[weakness.id] + 1

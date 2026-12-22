@@ -6,16 +6,20 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.models.interview import InterviewSession
 from app.models.learning import (
     DailyLearningTask,
     ExpTransaction,
     LearningDailyActivity,
     LearningTaskAttempt,
     UserBadge,
+    UserLearningProfile,
     UserWeakness,
 )
 from app.models.skill import Skill
@@ -24,12 +28,16 @@ from app.schemas.learning import (
     DailyActivitySummary,
     ExpTransactionSummary,
     LearningHistoryResponse,
+    LearningPeersResponse,
     LearningPlanResponse,
     LearningPreferencesUpdateRequest,
     LearningTaskSubmitRequest,
     LearningTaskSubmitResponse,
     LearningTaskSummary,
     LearningWeaknessSummary,
+    PeerPinSummary,
+    SessionLearningSummaryResponse,
+    StreakRefillResponse,
     StreakSummary,
     TodayLearningTaskResponse,
     UserBadgeSummary,
@@ -76,6 +84,8 @@ def _to_streak_summary(profile) -> StreakSummary:
         current_streak=profile.current_streak,
         longest_streak=profile.longest_streak,
         streak_cycle_id=profile.streak_cycle_id,
+        recoverable_streak=getattr(profile, "recoverable_streak", 0) or 0,
+        recoverable_missed_date=getattr(profile, "recoverable_missed_date", None),
         last_activity_local_date=profile.last_activity_local_date,
         user_timezone=profile.user_timezone,
         auto_streak_protection=profile.auto_streak_protection,
@@ -454,3 +464,192 @@ def update_learning_preferences(
     db.commit()
     db.refresh(profile)
     return _to_streak_summary(profile)
+
+
+@router.post("/streak/refill", response_model=StreakRefillResponse)
+def refill_broken_streak(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    now_utc: datetime = Depends(get_learning_now),
+):
+    """Spend EXP to refill a recently broken 1-day streak while keeping queued tasks."""
+    gamification = get_gamification_service(db)
+    try:
+        res = gamification.refill_broken_streak(current_user.id, now_utc=now_utc)
+        db.commit()
+        db.refresh(res["profile"])
+    except ValueError as err:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+    except Exception as exc:
+        db.rollback()
+        logger.error(f"Failed streak refill for user {current_user.id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Database error during streak refill")
+
+    return StreakRefillResponse(
+        streak_summary=_to_streak_summary(res["profile"]),
+        exp_spent=res["exp_spent"],
+        notice=res["notice"],
+    )
+
+
+@router.get("/peers", response_model=LearningPeersResponse)
+def get_anonymized_peers(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return privacy-safe peer avatar pins and per-day score benchmarks for the Saga Map."""
+    max_nodes = getattr(settings, "LEARNING_SAGA_MAP_MAX_NODES", 20)
+    milestone_nodes = {5, 10, 15, 20}
+    palette = ["#ec4899", "#8b5cf6", "#06b6d4", "#f59e0b", "#10b981"]
+
+    user_completed = (
+        db.query(DailyLearningTask)
+        .filter(
+            DailyLearningTask.user_id == current_user.id,
+            DailyLearningTask.status == "COMPLETED",
+        )
+        .count()
+    )
+    current_user_day = max(1, min(max_nodes, user_completed + 1))
+
+    peer_rows = (
+        db.query(
+            DailyLearningTask.user_id,
+            func.count(DailyLearningTask.id).label("done_count"),
+            func.max(DailyLearningTask.last_attempt_score).label("best_score"),
+        )
+        .filter(
+            DailyLearningTask.status == "COMPLETED",
+            DailyLearningTask.user_id != current_user.id,
+        )
+        .group_by(DailyLearningTask.user_id)
+        .order_by(func.count(DailyLearningTask.id).desc())
+        .limit(8)
+        .all()
+    )
+
+    peers: List[PeerPinSummary] = []
+    for idx, row in enumerate(peer_rows, start=1):
+        node = max(1, min(max_nodes, int(row.done_count or 0) + 1))
+        peers.append(
+            PeerPinSummary(
+                label=f"Learner {idx}",
+                initials=f"L{idx}",
+                color=palette[(idx - 1) % len(palette)],
+                day_node=node,
+                is_milestone_node=node in milestone_nodes,
+                best_score=round(float(row.best_score or 75.0), 1),
+            )
+        )
+
+    # Provide neutral cohort pace markers if DB has fewer than 3 other active learners
+    if len(peers) < 3:
+        pace_nodes = [
+            min(max_nodes, max(1, current_user_day + 2)),
+            min(max_nodes, 5),
+            min(max_nodes, 10),
+        ]
+        pace_scores = [84.0, 78.0, 91.0]
+        for slot_i in range(3 - len(peers)):
+            p_num = len(peers) + 1
+            node = pace_nodes[slot_i % len(pace_nodes)]
+            peers.append(
+                PeerPinSummary(
+                    label=f"Cohort Pace {p_num}",
+                    initials=f"C{p_num}",
+                    color=palette[(p_num - 1) % len(palette)],
+                    day_node=node,
+                    is_milestone_node=node in milestone_nodes,
+                    best_score=pace_scores[slot_i % len(pace_scores)],
+                )
+            )
+
+    leaderboard_by_day: Dict[int, List[PeerPinSummary]] = {}
+    for day in range(1, max_nodes + 1):
+        day_entries = [p for p in peers if p.day_node >= day][:3]
+        if not day_entries:
+            day_entries = sorted(peers, key=lambda p: p.best_score, reverse=True)[:3]
+        leaderboard_by_day[day] = day_entries
+
+    return LearningPeersResponse(
+        max_nodes=max_nodes,
+        current_user_day=current_user_day,
+        peers=peers,
+        leaderboard_by_day=leaderboard_by_day,
+    )
+
+
+@router.get("/session-summary/{session_id}", response_model=SessionLearningSummaryResponse)
+def get_session_learning_summary(
+    session_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return weaknesses identified and improvement badges unlocked for a user's session."""
+    session = (
+        db.query(InterviewSession)
+        .filter(
+            InterviewSession.id == session_id,
+            InterviewSession.user_id == current_user.id,
+        )
+        .first()
+    )
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Interview session not found")
+
+    weaknesses = (
+        db.query(UserWeakness)
+        .filter(
+            UserWeakness.user_id == current_user.id,
+            UserWeakness.last_source_session_id == session_id,
+            UserWeakness.status.in_(["OPEN", "IN_PROGRESS"]),
+        )
+        .order_by(UserWeakness.priority_score.desc())
+        .all()
+    )
+    names = _skill_name_map(db, [w.skill_id for w in weaknesses])
+    weakness_summaries = [
+        LearningWeaknessSummary(
+            id=w.id,
+            skill_id=w.skill_id,
+            skill_name=names.get(w.skill_id, "Skill"),
+            subtopic_key=w.subtopic_key,
+            subtopic_display=w.subtopic_display,
+            severity_score=w.severity_score,
+            priority_score=w.priority_score,
+            occurrence_count=w.occurrence_count,
+            status=w.status,
+            identified_gaps=list(w.identified_gaps or []),
+        )
+        for w in weaknesses
+    ]
+
+    all_badges = (
+        db.query(UserBadge)
+        .filter(UserBadge.user_id == current_user.id)
+        .order_by(UserBadge.awarded_at.desc())
+        .all()
+    )
+    session_badges = [
+        _to_badge_summary(b)
+        for b in all_badges
+        if isinstance(b.metadata_json, dict) and b.metadata_json.get("session_id") == str(session_id)
+    ]
+
+    queue_total = (
+        db.query(DailyLearningTask)
+        .filter(
+            DailyLearningTask.user_id == current_user.id,
+            DailyLearningTask.status.in_(["ACTIVE", "PENDING"]),
+        )
+        .count()
+    )
+
+    return SessionLearningSummaryResponse(
+        session_id=session_id,
+        weaknesses_count=len(weakness_summaries),
+        queue_total=queue_total,
+        weaknesses=weakness_summaries,
+        newly_unlocked_badges=session_badges,
+    )

@@ -248,6 +248,14 @@ class GamificationService:
 
         # Gap too large or insufficient EXP -> reset active streak cleanly (never negative)
         prev_streak = profile.current_streak
+        missed_date = last_date + timedelta(days=1)
+        protected_prev = locals().get("consecutive_protected", 0)
+        if delta_days == 2 and protected_prev == 0:
+            profile.recoverable_streak = prev_streak
+            profile.recoverable_missed_date = missed_date
+        else:
+            profile.recoverable_streak = 0
+            profile.recoverable_missed_date = None
         profile.current_streak = 0
         profile.streak_cycle_id = (profile.streak_cycle_id or 1) + 1
         self.db.flush()
@@ -257,6 +265,98 @@ class GamificationService:
             else f"Your {prev_streak}-day streak reset after reaching the consecutive streak-protection limit."
         )
         return notice, False
+
+    def refill_broken_streak(
+        self,
+        user_id: UUID,
+        now_utc: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Spend EXP to restore a recently broken 1-day streak while keeping queued tasks."""
+        profile = self._get_or_create_profile_locked(user_id)
+        recoverable = int(profile.recoverable_streak or 0)
+        missed_date = profile.recoverable_missed_date
+        if recoverable <= 0 or missed_date is None:
+            raise ValueError("No broken streak available to refill.")
+
+        study_date = compute_study_local_date(now_utc, profile.user_timezone)
+        if (study_date - missed_date).days > 2:
+            raise ValueError("Broken streak recovery window has expired.")
+
+        cost = getattr(settings, "STREAK_PROTECTION_COST_EXP", 50)
+        if (profile.exp_balance or 0) < cost:
+            raise ValueError(f"Need {cost} EXP to refill streak, but current balance is {profile.exp_balance}.")
+
+        existing_row = (
+            self.db.query(LearningDailyActivity)
+            .filter(
+                and_(
+                    LearningDailyActivity.user_id == user_id,
+                    LearningDailyActivity.activity_local_date == missed_date,
+                )
+            )
+            .first()
+        )
+        if existing_row is not None:
+            raise ValueError("Missed day already recorded.")
+
+        idem_key = f"refill:{user_id}:{missed_date.isoformat()}"
+        self._append_exp_transaction(
+            profile=profile,
+            delta_exp=-cost,
+            tx_type="STREAK_PROTECTION_SPEND",
+            reference_id=missed_date.isoformat(),
+            idempotency_key=idem_key,
+            description=f"Refilled broken {recoverable}-day streak for {missed_date.isoformat()}",
+        )
+
+        # Preserve any same-day completion already achieved today cleanly on top of restored streak
+        acted_today_row = (
+            self.db.query(LearningDailyActivity)
+            .filter(
+                and_(
+                    LearningDailyActivity.user_id == user_id,
+                    LearningDailyActivity.activity_local_date == study_date,
+                    LearningDailyActivity.activity_type == "COMPLETED",
+                )
+            )
+            .first()
+        )
+        restored_cycle_id = max(1, (profile.streak_cycle_id or 1) - 1)
+        protected_row = LearningDailyActivity(
+            user_id=user_id,
+            activity_local_date=missed_date,
+            activity_type="PROTECTED",
+            streak_cycle_id=restored_cycle_id,
+            streak_day_number=recoverable,
+            task_id=None,
+            exp_delta=-cost,
+        )
+        self.db.add(protected_row)
+
+        if acted_today_row is not None:
+            profile.current_streak = recoverable + 1
+            acted_today_row.streak_cycle_id = restored_cycle_id
+            acted_today_row.streak_day_number = profile.current_streak
+        else:
+            profile.current_streak = recoverable
+            profile.last_activity_local_date = missed_date
+
+        profile.streak_cycle_id = restored_cycle_id
+        if profile.current_streak > (profile.longest_streak or 0):
+            profile.longest_streak = profile.current_streak
+        profile.recoverable_streak = 0
+        profile.recoverable_missed_date = None
+        self.db.flush()
+
+        notice = (
+            f"Refilled {recoverable}-day streak using {cost} EXP for {missed_date.isoformat()}."
+        )
+        return {
+            "profile": profile,
+            "exp_spent": cost,
+            "restored_streak": profile.current_streak,
+            "notice": notice,
+        }
 
     def sync_streak_state(
         self,

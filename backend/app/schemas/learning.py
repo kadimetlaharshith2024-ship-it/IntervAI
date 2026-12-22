@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -73,6 +73,8 @@ class StreakSummary(BaseModel):
     current_streak: int = 0
     longest_streak: int = 0
     streak_cycle_id: int = 1
+    recoverable_streak: int = 0
+    recoverable_missed_date: Optional[date] = None
     last_activity_local_date: Optional[date] = None
     user_timezone: str = "Asia/Kolkata"
     auto_streak_protection: bool = True
@@ -127,3 +129,33 @@ class LearningHistoryResponse(BaseModel):
 class LearningPreferencesUpdateRequest(BaseModel):
     user_timezone: Optional[str] = Field(default=None, min_length=1, max_length=64)
     auto_streak_protection: Optional[bool] = None
+
+
+class StreakRefillResponse(BaseModel):
+    streak_summary: StreakSummary
+    exp_spent: int
+    notice: str
+
+
+class PeerPinSummary(BaseModel):
+    label: str
+    initials: str
+    color: str
+    day_node: int
+    is_milestone_node: bool = False
+    best_score: float = 0.0
+
+
+class LearningPeersResponse(BaseModel):
+    max_nodes: int
+    current_user_day: int
+    peers: List[PeerPinSummary] = Field(default_factory=list)
+    leaderboard_by_day: Dict[int, List[PeerPinSummary]] = Field(default_factory=dict)
+
+
+class SessionLearningSummaryResponse(BaseModel):
+    session_id: UUID
+    weaknesses_count: int = 0
+    queue_total: int = 0
+    weaknesses: List[LearningWeaknessSummary] = Field(default_factory=list)
+    newly_unlocked_badges: List[UserBadgeSummary] = Field(default_factory=list)

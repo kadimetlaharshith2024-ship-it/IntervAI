@@ -457,10 +457,13 @@ def evaluate_session_batch(
 
             try:
                 from app.services.learning.weakness_service import get_weakness_service
+                from app.services.learning.achievement_service import get_achievement_service
                 from app.services.learning.plan_service import get_plan_service
 
                 weakness_result = get_weakness_service(db).extract_and_upsert_from_session(session_id)
                 logger.info(f"Weakness extraction for session {session_id}: {weakness_result}")
+                achievement_result = get_achievement_service(db).evaluate_improvements_for_session(session_id)
+                logger.info(f"Improvement achievement check for session {session_id}: {achievement_result}")
                 if weakness_result.get("success"):
                     plan_result = get_plan_service(db).build_or_refresh_plan(session.user_id)
                     logger.info(f"Learning plan refresh for user {session.user_id}: {plan_result}")
