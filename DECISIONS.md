@@ -90,5 +90,6 @@
   - `test_phase7_follow_up_intelligence.py` (12 tests): Tested dynamic parent-child follow-up generation, gap follow-ups, and RAG skills failure recovery; obsolete because follow-up branching was removed (`D4`/`D5`/`O1`).
   - `test_phase11_overhaul_edge_cases.py::test_next_question_idempotency_prevents_duplicates` & `test_duplicate_rejection_falls_back_to_next_eligible_topic_cleanly`: Tested live RAG `/next-question` idempotency keys and topic-exclusion retries; replaced by fixed-slot `/start`, `/submit`, and `/end` idempotency (`D4`/`D11`).
   - `test_phase7_safety_reliability_recovery.py::test_rag_generation_failure_handled_gracefully`: Tested `INSUFFICIENT_EVIDENCE` when generating skills questions via `rag_pipeline`; obsolete because skills phase is bank-only (`O1`).
+  - `test_quality_part_b.py::TestPartBBreadthQuota::test_quota_prefers_unmet_claim_when_budget_is_tight`: Tested the pre-D4 10-question budget `CLAIM_VERIFICATION` quota strategy (`default_max_session_questions=10`); obsolete because D4 replaced dynamic 10-question quotas with fixed 6-slot sessions (Q1–Q3 bank skills, Q4–Q6 `PROJECT_DEPTH`).
 - **Why**: Keeping tests for deleted/disabled runtime flows created permanent false failures instead of testing actual D3–D5 behavior.
 - **Alternative**: Marking them `skip`/`xfail` (rejected per Phase 6 cleanup rules).

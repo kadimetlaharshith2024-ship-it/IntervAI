@@ -308,64 +308,6 @@ class TestPartBRollingWindowDifficultyAdaptation:
         assert res_esc.difficulty == 4
 
 
-class TestPartBBreadthQuota:
-    """Tests for Part B1: Breadth quota reserving share for claims and project depth."""
-
-    def test_quota_prefers_unmet_claim_when_budget_is_tight(self):
-        """When question budget is tight and claim quota is unmet, claim verification is preferred over uncovered topic."""
-        engine = AdaptiveSelectionEngine()
-
-        session = MagicMock(spec=InterviewSession)
-        session.id = uuid4()
-        session.status = "IN_PROGRESS"
-        session.current_difficulty = 3
-        session.session_state = {
-            "knowledge_state": {
-                "topics": {
-                    "FastAPI": {"questions_asked_count": 0, "answers_evaluated_count": 0, "coverage_status": "NOT_CONSIDERED"},
-                    "Docker": {"questions_asked_count": 0, "answers_evaluated_count": 0, "coverage_status": "NOT_CONSIDERED"}
-                },
-                "projects": {
-                    "IntervAI": {"remaining_areas_to_assess": ["Architecture"], "questions_asked_count": 0}
-                },
-                "relationships": [],
-                "claims": [
-                    {"claim_id": "clm_1", "project": "IntervAI", "target_entity": "FastAPI", "claim_text": "Built real-time streaming pipeline", "status": "UNTESTED"}
-                ],
-                "knowledge_gaps": [],
-                "summary": {},
-                "coverage": {}
-            }
-        }
-
-        # Suppose 8 questions have been asked out of a budget of 10.
-        # Remaining budget = 2.
-        # Claim quota = 20% of 10 = 2 questions. Claims asked = 0. Deficit = 2.
-        # Budget is tight (remaining 2 <= deficit 2).
-        # Must pick CLAIM_VERIFICATION instead of UNCOVERED_TOPIC!
-        questions = [MagicMock(spec=InterviewQuestion, target_claim_id=None, category="Architecture", targeted_claim="", target_project=None, target_entity="Topic") for _ in range(8)]
-        for q in questions:
-            q.parent_question_id = None
-
-        db = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value = session
-        db.query.return_value.filter.return_value.count.return_value = 8
-        db.query.return_value.filter.return_value.order_by.return_value.all.side_effect = [
-            questions,  # 8 questions
-            [],         # answers
-        ]
-
-        cfg = AdaptiveSelectionConfig(
-            default_max_session_questions=10,
-            claim_verification_quota_percent=0.20,
-            project_depth_quota_percent=0.20
-        )
-
-        res = engine.determine_next_question_target(session.id, db, config_override=cfg)
-        assert res.strategy == AdaptiveStrategyType.CLAIM_VERIFICATION
-        assert res.target_claim_id == "clm_1"
-
-
 class TestPartBSessionScopedDuplicates:
     """Tests for Part B3: Session-scoped duplicate rejection."""
 
