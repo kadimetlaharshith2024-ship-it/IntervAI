@@ -93,3 +93,14 @@
   - `test_quality_part_b.py::TestPartBBreadthQuota::test_quota_prefers_unmet_claim_when_budget_is_tight`: Tested the pre-D4 10-question budget `CLAIM_VERIFICATION` quota strategy (`default_max_session_questions=10`); obsolete because D4 replaced dynamic 10-question quotas with fixed 6-slot sessions (Q1–Q3 bank skills, Q4–Q6 `PROJECT_DEPTH`).
 - **Why**: Keeping tests for deleted/disabled runtime flows created permanent false failures instead of testing actual D3–D5 behavior.
 - **Alternative**: Marking them `skip`/`xfail` (rejected per Phase 6 cleanup rules).
+
+## 2026-12-22: Personalised Learning & Gamification System (Modules L0–L7)
+- **What**: Designed and built the end-to-end post-interview learning & gamification system (`LEARNING_GAMIFICATION_SPEC.md`, `LEARNING_GAMIFICATION_MODULES.md`, reversible migrations `f8a9b0c1d2e3` & `f9b0c1d2e3f4`, `backend/app/services/learning/*`, `/api/v1/learning/*`, and `/learning` Saga Map UI).
+- **Key Decisions**:
+  - Verified 3–5 min active micro-tasks (`score >= 55.0`) instead of passive logins/checkboxes; `GET /today` & `GET /plan` execute zero synchronous LLM calls (`L-D1`, `L-D8`).
+  - Weakness extraction runs strictly once per `COMPLETED` session (`>= 4` evaluated answers) using canonical lowercase `skills.id` (`D7`) & `tier == 1` priority, never `ABANDONED` (`L-D2`–`L-D4`).
+  - Circular LRU rotation across weaknesses & 6 category-eligible task families with indexed `normalized_hash`, 30-task lookback exclusion, FastEmbed similarity `< 0.80`, and plain-English `<= 35`-word validator (`L-D5`).
+  - Append-only `ExpTransaction` ledger with `SELECT ... FOR UPDATE`, non-negative check constraints, server-side `Asia/Kolkata` + `03:00` grace cutoff (`stdlib ZoneInfo` + fixed-offset fallback without adding packages), 1-day auto/manual `50 EXP` streak refill keeping missed tasks queued at the front (`L-D9`–`L-D11`).
+  - `Weakness Conqueror` (+`150 EXP`) requires `COMPLETED` sessions, `>= 2` completed tasks on that `skill_id`, and comparable `difficulty >= baseline_difficulty` (`L-D13`).
+  - Full-bleed `#0B0F19` 3-biome Candy-Crush-inspired Saga Map (`/learning`) with dual-layer S-curved SVG progress beam, 3D nodes, peer pins, chunky Play/Win/Fail modals, and built-in fallback curriculum so the UI never fails empty (`e54c849`).
+- **Alternative**: Putting gamification cards inside `/dashboard` or requiring Framer Motion (`package.json` kept minimal using Tailwind + CSS spring keyframes + Lucide icons).

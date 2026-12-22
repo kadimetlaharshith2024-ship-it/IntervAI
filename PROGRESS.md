@@ -2,9 +2,9 @@
 
 ## Current Status Snapshot (2026-12-22)
 
-**Branch:** `fix/phase0-safety` (Selective test cleanup Groups 1–5 committed locally; never pushed)  
-**Live Backend:** Stopped (start without `--reload` when testing live UI)  
-**Working Tree:** Groups 1–5 committed locally (`606cf7d`, `2a52129`, `990a596`, `1fed182`, plus `PROGRESS.md`) after `e93fb96` (tiered rotation & 27-into-12 project families). Older untracked debug/check scripts, `.dump`, and runtime logs left unstaged.
+**Branch:** `fix/phase0-safety` (Modules L0–L7 committed locally after `b03df5e`; never pushed)  
+**Live Backend:** Ready to restart cleanly on port 8000 (`intervai` DB migrated to `f9b0c1d2e3f4 (head)`)  
+**Working Tree:** Personalised Learning & Gamification Modules L0–L7 verified (`30/30` learning tests, full backend non-live suite `611` items passing cleanly on `intervai_test`, `10/10` frontend Vitest + `vite build`). Older untracked debug scripts/logs left unstaged.
 
 ### Module-to-PROJECT_SPEC Phase Mapping
 
@@ -16,7 +16,8 @@
 | Module 3 (Post-interview eval, scorecard & levels) | Phase 3: Evaluation after the interview and level updates (I-02, I-11) | `a5bac36` | DONE & VERIFIED LIVE | Parallel bounded-pool evaluator (scores latest answer per slot in place, 3 retries with backoff, idempotent/resumable), non-blocking `end_interview()`, `POST .../retry-evaluation`, UI polling, EWMA hysteresis levels. |
 | Module 4 (Project question quality & CAS upgrade) | Phase 4: Project question quality (I-04) | `217eb77` | DONE & VERIFIED LIVE | 11 distinct archetypes (`PROJECT_ARCHETYPES`), eligibility-only baseline templates, structural validator (`validate_project_question`), shared bounded pool with Gemini CAS upgrade. Live session `c70fdda2-89ee-4094-a0b6-eeb6118bcebc` upgraded 3/3 project slots to `source='llm'`, `version=2`. |
 | Module 5 (Anti-repeat, Option C difficulty, skills & question bank) | Phase 5: Skills and question bank integrity (I-05, I-06) | `0209350` | DONE | Option C ramp `(base-1, base, base+1)` + tight band (median base, `±1` per-skill shift, span `≤ 2`), `MAX_QUESTION_LEVEL=4` default (configurable), band-aware fallback + logging, prominence→recency→lowercase-key skill ordering, soft cross-session exclusion, fixed `user_skill_level_service.py` (skill slots only + D7 alias resolution + explicit `±1` cap on first EWMA update), reversible migration `d7a1b2c3e4f5` tested on copy DB (`intervai_mig_copy`) and applied to `intervai` (`175→170` skills, `0` non-lowercase, `mysql` merged `12+2→14`, `0` mismatched QB rows), `key_points` + FastEmbed quality gates + completed resumable L2–L4 seeding pass (`182/400` calls, top-40 coverage `677→1,258`, `L2: 245→541`, `L3: 59→262`, `L4: 42→124`, `KP: 4→585`). |
-| Module 6 (Full test suite cleanup) | Phase 6: Test suite and tooling (I-08) | `9b296f6`..`1fed182` | DONE | Selective cleanup & production fixes on `intervai_test` (`-m "not live"`): **581 executed (582 collected, 1 `live` deselected) — 578 passed, 3 skipped, 0 failed, 0 errors** (vs original `c533a7b`: `623 total — 478 passed, 142 failed, 3 skipped, 0 errors`). See Module 6 / Selective Cleanup Breakdown below. |
+| Module 6 (Full test suite cleanup) | Phase 6: Test suite and tooling (I-08) | `9b296f6`..`b03df5e` | DONE | Selective cleanup & production fixes on `intervai_test` (`-m "not live"`): **581 executed (582 collected, 1 `live` deselected) — 578 passed, 3 skipped, 0 failed, 0 errors** (vs original `c533a7b`: `623 total — 478 passed, 142 failed, 3 skipped, 0 errors`). See Module 6 / Selective Cleanup Breakdown below. |
+| Learning & Gamification (Modules L0–L7) | Post-M6 Feature Track (`LEARNING_GAMIFICATION_SPEC.md`) | `a4eb7b2`..`Module L7` | DONE | End-to-end Daily Learning Roadmap, Weakness Extraction (`COMPLETED` only), Circular Rotation + 6 Families (`<=35` words, no hardcoding), TaskEvaluator + CAS Upgrades, Atomic EXP Ledger + Timezone Streaks + 50-EXP Refill, `Weakness Conqueror`, full-bleed `#0B0F19` 3-Biome Candy-Crush Saga Map (`/learning`), additive migrations `f8a9b0c1d2e3` & `f9b0c1d2e3f4` proven on copy DB & applied to `intervai_test` and `intervai`. Verified: **30/30** learning tests (`L0–L7`), **611** non-live backend items passing cleanly (`0` failures), **10/10** frontend Vitest + `vite build`. |
 | Module 7 (Security, deploy, backups, docs) | Phase 7: Security, deployment and documents (I-13, I-15, I-16, I-17, D16) | — | PENDING | Key rotation check, deployment, load test, README/deck updates. |
 
 ### Verified Live Sessions (`intervai`)
