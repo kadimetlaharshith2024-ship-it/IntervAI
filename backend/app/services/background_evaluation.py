@@ -455,6 +455,13 @@ def evaluate_session_batch(
             except Exception as lvl_err:
                 logger.warning(f"Failed to update skill levels for session {session_id}: {lvl_err}")
 
+            try:
+                from app.services.learning.weakness_service import get_weakness_service
+                weakness_result = get_weakness_service(db).extract_and_upsert_from_session(session_id)
+                logger.info(f"Weakness extraction for session {session_id}: {weakness_result}")
+            except Exception as wk_err:
+                logger.warning(f"Failed to extract weaknesses for session {session_id}: {wk_err}")
+
     logger.info(
         f"Batch evaluation complete for session {session_id}: "
         f"evaluated={evaluated}, skipped={skipped}, failed={failed}"
