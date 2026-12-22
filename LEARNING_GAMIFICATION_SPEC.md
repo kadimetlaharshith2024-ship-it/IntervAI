@@ -182,27 +182,22 @@ All new tables link cleanly to existing `users`, `skills`, `interview_sessions`,
 
 ---
 
-## 6. Candy-Crush Saga Roadmap UI Architecture (Module L6)
+## 6. Candy-Crush Saga Roadmap UI Architecture & Visual Direction (Module L6)
 
-A dedicated route (`/learning`, separate from `/dashboard` and active interview screens) implemented with **React + Tailwind CSS v4 + Lucide Icons** (no extra animation packages required; spring/bounce/squash motion via CSS keyframes):
+A dedicated route (`/learning`, separate from `/dashboard` and active interview screens) implemented with **React + Tailwind CSS v4 + Lucide Icons** (no extra animation packages required; spring/bounce/squash motion via CSS keyframes). **Strict casual mobile-game art direction** (never a flat white SaaS dashboard with plain circles):
 
-1. **The Saga Map (Spatial Progression):**
-   - Responsive mobile-first portrait column centered on desktop (`max-w-[440px]`–`max-w-[480px]`) with pastel candy-themed illustrated backdrop and subtle scroll parallax layers.
-   - Smooth **S-curved winding SVG path** running **bottom (`Day 1`) -> top (`Day 15–20`)**, with numbered circular level nodes anchored cleanly along computed SVG curve coordinates.
-   - Three node states:
-     - **Completed:** Glossy bright gradient circle + **1 to 3 gold stars** beneath (`55–69 -> 1`, `70–84 -> 2`, `85+ -> 3`).
-     - **Current / Unlocked:** Larger pulsing/glowing ring node (`#` Day number + allocated skill badge). Auto-scrolls smoothly to focus the current active Day node on initial page load.
-     - **Locked:** Desaturated slate node with `Lock` icon (both queued future days awaiting prior completion and unallocated slots beyond current weaknesses).
-2. **Social Signifiers (Passive Competition, Privacy-Safe):**
-   - Anonymized cohort/peer avatar pins anchored directly next to the Day nodes peers are currently on (derived cleanly from anonymized DB aggregates or neutral pace benchmarks — never fake PII).
-   - Bouncing avatar pin on the current user's active Day node; compact milestone badge on peers sitting on milestone nodes (`Day 5/10/15/20`).
-3. **Chunky Game-Loop Modal (`LearningNodeModal`):**
-   - Clicking any **Completed** or **Current/Unlocked** node opens a centered, high-contrast, glossy modal with spring pop-in animation and tactile hover/squash buttons:
-     - **Ribbon Banner Header:** Day number & Skill/Subtopic tag (e.g., `"Day 4 · HashMap"`).
-     - **Objectives Cards:** Icon cards (`Target Score >= 55`, `+25 EXP Reward`, `Expected Key Points count`).
-     - **Booster Bar:** 3 toggleable pre-study helper slots with checkmarks when selected (e.g., *Concept Brief Open*, *Key-Point Checklist Hint*, *2-Min Example Reminder* — real study helpers, not EXP cheats).
-     - **Mini-Leaderboard:** Compact 3-row anonymized benchmark scores for that Day level.
-     - **Glossy 3D Green `"PLAY"` / `"START TASK"` CTA Button:** Expands the inline 3–5 min verification workspace (`concept_brief`, `prompt_text`, textarea, submit).
-     - **Win / Fail States + Preview Toggle:** Includes real submission feedback PLUS a demo toggle to preview both **Post-Level Win** (1–3 animated gold stars filling up + EXP burst + `"NEXT"` button) and **Fail / Retry** (`Out of Moves / Needs Review` icon + missing key points + oversized `"RETRY"` button).
-4. **Top Roadmap HUD & EXP Refill Drawer:**
-   - Sticky top bar inside `/learning`: **Streak pill** (`current_streak`), **EXP Balance**, **Roadmap progress** (`X / 20 days`), **Weakness Explorer / History drawer**, and explicit **"Refill Broken Streak (-50 EXP)"** button whenever `recoverable_streak > 0`.
+1. **2D Fantasy Candy Game World (`SagaMap`):**
+   - Responsive mobile-first portrait stage (`max-w-[480px]` centered on desktop inside an atmospheric framing backdrop) featuring a full-height illustrated 2D landscape: multi-stop sky gradients, scroll-driven parallax layers, floating candy islands, frosted pastel rolling hills, clouds, swirl lollipop trees, sugar crystals, and sparkles.
+   - Smooth **S-curved winding SVG stone/candy path** integrated naturally into the terrain, running **bottom (`Day 1`) -> top (`Day 15–20`)**, with biome themes evolving every 5 levels.
+   - **Dimensional Glossy 3D Candy Nodes:**
+     - **Completed:** Shiny 3D candy buttons with specular highlights, `1–3` dimensional gold stars beneath (`55–69 -> 1`, `70–84 -> 2`, `85+ -> 3`), clickable to review.
+     - **Current / Unlocked:** Larger glowing/pulsing jewel node with active ring halo, auto-scrolled smoothly into view on initial load (only `1` current unlocked node at a time).
+     - **Locked:** Frosted sugar-stone dimensional nodes with metallic padlocks (for both queued future tasks awaiting prior completion and unallocated slots beyond current weaknesses).
+2. **Expressive Cartoon Characters & Social Signifiers (Privacy-Safe):**
+   - Custom SVG cartoon explorer character hovering/bouncing next to the user's active Day node.
+   - Expressive cartoon peer avatar pins anchored along the curve at their anonymized cohort Day nodes, with golden milestone badges on milestone nodes (`Day 5/10/15/20`).
+3. **Chunky Game-Loop Modals (`ChunkyLevelModal`):**
+   - Tactile glossy popup frames with spring pop-in animation, folded top **Ribbon Banner** (`"Day N · Skill"`), illustrated Objectives gem cards, 3 toggleable circular Study Boosters with checkmarks, 3-row anonymized Friend Mini-Leaderboard, and an oversized 3D glossy green `"PLAY"` CTA button expanding the inline verification challenge.
+   - Includes live **Post-Level Win** (animated gold stars + EXP burst + `"NEXT"`) and **Fail / Retry** (`"Out of Moves / Needs Review"` + missing points + oversized `"RETRY"`) states plus a preview toggle inside the modal.
+4. **Top Game HUD, Broken-Streak Reallocation & EXP Refill (`GamificationDrawer`):**
+   - Sticky floating HUD: Flame Streak counter, Sparkling EXP balance, Roadmap progress (`X / 20`), Journal/Badges drawer, and explicit **"Refill Broken Streak (-50 EXP)"** banner/action whenever `recoverable_streak > 0`, while the broken day's task stays allocated at the active Day node.

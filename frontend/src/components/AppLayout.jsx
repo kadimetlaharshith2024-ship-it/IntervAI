@@ -9,6 +9,7 @@ import {
   FileText,
   BrainCircuit,
   History,
+  Map,
   Menu,
   X,
   ChevronDown,
@@ -85,6 +86,7 @@ export default function AppLayout() {
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/resumes', label: 'Resumes', icon: FileText },
     { to: '/interview', label: 'Practice', icon: BrainCircuit },
+    { to: '/learning', label: 'Learning Map', icon: Map },
     { to: '/history', label: 'History', icon: History },
   ];
 
@@ -95,6 +97,7 @@ export default function AppLayout() {
     if (path.startsWith('/resumes')) return 'Resume Library';
     if (path.startsWith('/interview/')) return 'Interview Cockpit';
     if (path.startsWith('/interview')) return 'Practice Interview';
+    if (path.startsWith('/learning')) return 'Learning Saga Map';
     if (path.startsWith('/history')) return 'Practice History';
     return 'Platform';
   };

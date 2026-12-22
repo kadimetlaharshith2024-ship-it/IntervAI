@@ -12,6 +12,7 @@ import ResumeDetail from './pages/ResumeDetail';
 import InterviewEntry from './pages/InterviewEntry';
 import InterviewSession from './pages/InterviewSession';
 import InterviewHistory from './pages/InterviewHistory';
+import LearningRoadmap from './pages/LearningRoadmap';
 import NotFound from './pages/NotFound';
 
 function RootRedirect() {
@@ -39,6 +40,7 @@ export default function App() {
             <Route path="/interview" element={<InterviewEntry />} />
             <Route path="/interview/:sessionId" element={<InterviewSession />} />
             <Route path="/history" element={<InterviewHistory />} />
+            <Route path="/learning" element={<LearningRoadmap />} />
           </Route>
         </Route>
 

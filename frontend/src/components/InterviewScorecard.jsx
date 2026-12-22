@@ -20,6 +20,7 @@ import {
   getSessionKnowledgeGaps,
   retrySessionEvaluation,
 } from '../api/interview';
+import { getSessionLearningSummary } from '../api/learning';
 import { Button, Badge, Card, CardHeader, CardTitle, CardContent } from './ui';
 
 function getScoreTier(score) {
@@ -36,6 +37,7 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
   const [scorecard, setScorecard] = useState(null);
   const [knowledgeState, setKnowledgeState] = useState(null);
   const [knowledgeGaps, setKnowledgeGaps] = useState([]);
+  const [learningSummary, setLearningSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [retrying, setRetrying] = useState(false);
@@ -51,12 +53,14 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
       setScorecard(scorecardData);
 
       if (scorecardData.status === 'COMPLETED' || scorecardData.status === 'ENDED') {
-        const [ksData, gapsData] = await Promise.all([
+        const [ksData, gapsData, learnData] = await Promise.all([
           getSessionKnowledgeState(sessionId).catch(() => null),
           getSessionKnowledgeGaps(sessionId).catch(() => []),
+          getSessionLearningSummary(sessionId).catch(() => null),
         ]);
         setKnowledgeState(ksData);
         setKnowledgeGaps(gapsData || []);
+        setLearningSummary(learnData);
       }
     } catch (err) {
       if (!isPoll) {
@@ -619,6 +623,30 @@ export default function InterviewScorecard({ sessionId, onRestart }) {
             })}
           </div>
         </Card>
+      )}
+
+      {/* Personalised Learning Saga Link */}
+      {learningSummary && (
+        <div className="rounded-2xl bg-gradient-to-r from-indigo-50 via-pink-50 to-amber-50 dark:from-indigo-950/60 dark:via-purple-950/60 dark:to-amber-950/40 border border-pink-200 dark:border-indigo-700/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Compass className="w-4 h-4 text-rose-500" />
+              Personalised Learning Saga Map Ready
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {learningSummary.weaknesses_count} focus areas allocated into {learningSummary.queue_total} daily quest days
+              {learningSummary.newly_unlocked_badges?.length > 0
+                ? ` · Unlocked ${learningSummary.newly_unlocked_badges.map((b) => b.badge_name).join(', ')}!`
+                : '.'}
+            </p>
+          </div>
+          <Link
+            to="/learning"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 text-white text-xs font-bold shadow-sm hover:brightness-105 whitespace-nowrap"
+          >
+            Open Learning Map
+          </Link>
+        </div>
       )}
 
       {/* Navigation Actions */}
