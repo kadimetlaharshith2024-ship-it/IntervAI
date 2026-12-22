@@ -19,6 +19,7 @@ from app.core.canonicalizer import (
     CANONICAL_TAXONOMY,
     ALIAS_INDEX,
     canonicalize_entity,
+    compute_skill_tier,
     normalize_skill_key,
     resolve_skill_record,
     strip_formatting_artifacts,
@@ -165,10 +166,14 @@ def extract_and_store_resume_entities(resume_id, db: Session) -> List[ExtractedE
         norm_key = normalize_skill_key(entity.name)
         skill = resolve_skill_record(db, entity.name)
         if not skill:
+            tax_meta = CANONICAL_TAXONOMY.get(entity.name, {})
+            tax_tier = tax_meta.get("tier")
+            stored_category = tax_meta.get("tier_category") or entity.category
             skill = Skill(
                 canonical_name=norm_key,
                 display_name=entity.name,
-                category=entity.category,
+                category=stored_category,
+                tier=compute_skill_tier(stored_category, tax_tier),
             )
             db.add(skill)
             db.flush()

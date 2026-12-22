@@ -40,6 +40,9 @@ class SessionQuestionPlanItem(BaseModel):
     difficulty: int = Field(default=3, ge=1, le=5)
     source: Optional[str] = Field(None, description="Question source: 'bank', 'baseline', 'llm'")
     source_question_id: Optional[UUID] = Field(None, description="ID of the source question in the question bank")
+    project_question_type: Optional[str] = Field(None, description="Specific project question type from the 27-type catalog")
+    question_family: Optional[str] = Field(None, description="Project question family for LRU rotation")
+    secondary_project: Optional[str] = Field(None, description="Second project name when family is cross_project")
 
 
 class SessionResponse(BaseModel):

@@ -11,6 +11,7 @@ class Skill(Base):
     canonical_name = Column(String(100), unique=True, nullable=False, index=True)
     display_name = Column(String(100), nullable=True)
     category = Column(String(50), nullable=True)
+    tier = Column(Integer, nullable=False, default=1, server_default="1")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     resumes = relationship("ResumeSkill", back_populates="skill")

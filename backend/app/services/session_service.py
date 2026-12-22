@@ -162,69 +162,156 @@ _active_executors: List[ThreadPoolExecutor] = []
 _project_upgrade_pool: Optional[ThreadPoolExecutor] = None
 _project_upgrade_lock = Lock()
 
-# 11 distinct interview archetypes rotated across Q4-Q6 so no two slots share one
-PROJECT_ARCHETYPES: List[str] = [
-    "design_decision",
-    "trade_off",
-    "hardest_challenge",
-    "failure_handling",
-    "testing",
-    "scaling",
-    "security",
-    "data_consistency",
-    "debugging",
-    "observability",
-    "maintainability",
-]
+# Project question taxonomy: 27 specific types grouped into 12 grounded families
+PROJECT_FAMILY_DEFINITIONS: Dict[str, Dict[str, Any]] = {
+    "architecture_design": {
+        "label": "Architecture & Design",
+        "types": ["architecture_based", "design_pattern", "technical_knowledge", "conceptual"],
+        "requires_how_would_you": False,
+        "guidance": "Ask how the main components work together, why a design pattern fits, or how a core concept works here.",
+    },
+    "tech_tradeoffs": {
+        "label": "Technology Selection & Trade-offs",
+        "types": ["technology_selection", "trade_off_and_comparison"],
+        "requires_how_would_you": False,
+        "min_techs": 2,
+        "guidance": "Ask why one technology was chosen or what practical pros and cons come with using it here.",
+    },
+    "implementation_code": {
+        "label": "Implementation & Code",
+        "types": ["implementation_based", "code_explanation"],
+        "requires_how_would_you": True,
+        "guidance": "Since raw source code is not stored, ask how the student would structure or explain the logic cleanly using 'how would you...'.",
+    },
+    "database_storage": {
+        "label": "Database & Storage",
+        "types": ["database_related"],
+        "requires_how_would_you": False,
+        "category_gate": "DATABASE_CATEGORIES",
+        "guidance": "Ask about table design, queries, indexing, or keeping stored data consistent in the project's database.",
+    },
+    "api_data_flow": {
+        "label": "APIs, Data Flow & Integration",
+        "types": ["api_related", "integration_based", "data_flow_and_processing"],
+        "requires_how_would_you": False,
+        "guidance": "Ask how data moves between frontend and backend or how APIs/services connect and validate inputs.",
+    },
+    "security_access": {
+        "label": "Security & Access Control",
+        "types": ["security_based"],
+        "requires_how_would_you": False,
+        "category_gate": "SECURITY_ELIGIBLE_CATEGORIES",
+        "guidance": "Ask how user login, tokens, permissions, or input checks prevent common security mistakes.",
+    },
+    "performance_scaling": {
+        "label": "Performance & Scalability",
+        "types": ["performance_optimization", "scalability"],
+        "requires_how_would_you": True,
+        "guidance": "Ask what slows down first under heavy usage or how the student would speed up the slowest part.",
+    },
+    "reliability_debugging": {
+        "label": "Reliability, Debugging & Problem Solving",
+        "types": ["fault_tolerance", "debugging", "problem_solving", "scenario_based"],
+        "requires_how_would_you": True,
+        "guidance": "Give a clear failure or bug situation and ask step-by-step how the student would trace and fix it.",
+    },
+    "testing_deployment": {
+        "label": "Testing & Deployment",
+        "types": ["testing_related", "deployment_and_devops"],
+        "requires_how_would_you": True,
+        "guidance": "Ask how the student would test key flows reliably or handle deployment/container/build steps.",
+    },
+    "ai_ml_specific": {
+        "label": "AI & ML Engineering",
+        "types": ["ai_ml_specific"],
+        "requires_how_would_you": False,
+        "category_gate": "AI_ML_CATEGORIES",
+        "guidance": "Ask specifically about prompts, models, accuracy, or output verification in the project's AI/ML layer.",
+    },
+    "product_evolution": {
+        "label": "Real-World Use, Limits & Future Scope",
+        "types": ["real_world_application", "feature_enhancement", "limitations_and_challenges", "future_scope"],
+        "requires_how_would_you": True,
+        "guidance": "Using 'how would you...', ask about a real-world edge case, current limitation, useful next feature, or future scope.",
+    },
+    "cross_project": {
+        "label": "Cross-Project Integration",
+        "types": ["cross_project_integration"],
+        "requires_how_would_you": True,
+        "min_projects": 2,
+        "guidance": "Ask how the student would connect a component or idea from this project with another project on their resume.",
+    },
+}
 
-# Templates declare only real stored fields ({project}, {tech}, {alt_tech}).
-# Unknown details use "how would you..." instead of claiming "you did...".
+PROJECT_ARCHETYPES: List[str] = list(PROJECT_FAMILY_DEFINITIONS.keys())
+
+TYPE_TO_FAMILY: Dict[str, str] = {
+    q_type: fam
+    for fam, meta in PROJECT_FAMILY_DEFINITIONS.items()
+    for q_type in meta["types"]
+}
+
+# Plain, neutral English baseline templates (target ~20 words, strictly <= 35 words).
 PROJECT_TEMPLATES: Dict[str, List[str]] = {
-    "design_decision": [
-        "In {project}, walk me through the main design decision behind using {tech} and what shaped that choice?",
-        "In {project}, how would you structure the core modules around {tech} so changes stay isolated?",
-        "Walk me through the overall architecture of {project} and the key design decision you would revisit first?",
+    "architecture_design": [
+        "In {project}, how did you split the main responsibilities around {tech} so changes stay clean?",
+        "In {project}, what is the basic role of {tech} inside the project setup?",
+        "In {project}, how would you organize the main modules so new features stay easy to add?",
     ],
-    "trade_off": [
-        "In {project}, what trade-off did choosing {tech} introduce alongside {alt_tech}, and how would you defend it?",
-        "In {project}, what main trade-off does choosing {tech} introduce for complexity or maintenance?",
-        "In {project}, which design trade-off matters most and how would you defend it?",
+    "tech_tradeoffs": [
+        "In {project}, why choose {tech} over other tools, and what is one downside you noticed?",
+        "In {project}, how do {tech} and {alt_tech} fit together, and what trade-off does that create?",
+        "In {project}, what main limitation comes with using {tech} as the project grows?",
     ],
-    "hardest_challenge": [
-        "In {project}, what was the trickiest problem you would expect when building with {tech} and how would you solve it?",
-        "In {project}, what is the hardest technical challenge to get right and how would you break it down?",
+    "implementation_code": [
+        "In {project}, how would you structure the core {tech} code to keep error handling clear?",
+        "In {project}, how would you explain the main request logic in {tech} to a teammate?",
+        "In {project}, how would you organize helper functions so repeated logic stays in one place?",
     ],
-    "failure_handling": [
-        "In {project}, how would you handle a sudden failure or timeout in the {tech} layer without losing data?",
-        "In {project}, how would you design graceful error recovery if a core dependency goes down?",
+    "database_storage": [
+        "In {project}, how would you design the {tech} tables or keys so lookups stay fast?",
+        "In {project}, how would you handle two users updating the same {tech} record at once?",
+        "In {project}, how would you organize your database schema as data grows?",
     ],
-    "testing": [
-        "In {project}, how would you write automated tests for the {tech} layer without making the suite slow or brittle?",
-        "In {project}, how would you decide which flows need unit tests versus integration tests?",
+    "api_data_flow": [
+        "In {project}, trace how data moves through {tech} from user input to the final response?",
+        "In {project}, how would you handle bad input or missing fields in your {tech} flow?",
+        "In {project}, how would you pass data cleanly between components without extra round trips?",
     ],
-    "scaling": [
-        "In {project}, what bottleneck would appear first with {tech} at ten times the current load and how would you relieve it?",
-        "In {project}, how would you redesign the hottest path to handle ten times more concurrent users?",
+    "security_access": [
+        "In {project}, what is the first security risk you would check around {tech}, and how would you fix it?",
+        "In {project}, how would you verify that a user only accesses their own data?",
+        "In {project}, how would you keep tokens, inputs, or secrets safe across requests?",
     ],
-    "security": [
-        "In {project}, what security risk would you check first around {tech} and how would you mitigate it?",
-        "In {project}, how would you protect user actions and data boundaries from unauthorized access?",
+    "performance_scaling": [
+        "In {project}, what part of {tech} would slow down first with 10x more users, and how would you speed it up?",
+        "In {project}, how would you spot and fix the slowest step under heavy traffic?",
+        "In {project}, what would you cache or optimize first if pages or responses started lagging?",
     ],
-    "data_consistency": [
-        "In {project}, how would you keep state consistent if two requests update the same {tech} record concurrently?",
-        "In {project}, how would you prevent partial or duplicate writes when a request retries midway?",
+    "reliability_debugging": [
+        "In {project}, if requests suddenly fail or hang in {tech}, how would you find the bug?",
+        "In {project}, what happens if a key {tech} step fails mid-way, and how would you recover?",
+        "In {project}, how would you track down an error that only happens occasionally?",
     ],
-    "debugging": [
-        "In {project}, if requests suddenly slowed down in the {tech} layer, how would you isolate the root cause?",
-        "In {project}, how would you track down an intermittent bug that only appears under concurrent traffic?",
+    "testing_deployment": [
+        "In {project}, how would you test the {tech} logic cleanly before pushing updates live?",
+        "In {project}, how would you automate checks or deployment steps using {tech} without slowing releases?",
+        "In {project}, how would you decide what needs unit tests versus end-to-end checks?",
     ],
-    "observability": [
-        "In {project}, which logs or metrics would you add around {tech} to catch failures before users report them?",
-        "In {project}, what health signals would you monitor to confirm the system is running correctly?",
+    "ai_ml_specific": [
+        "In {project}, how do you check whether the {tech} output is accurate instead of wrong or made up?",
+        "In {project}, what happens when {tech} returns unexpected results, and how would you handle it?",
+        "In {project}, how would you measure and improve output quality over time?",
     ],
-    "maintainability": [
-        "In {project}, how would you keep the {tech} code maintainable as more contributors add features?",
-        "In {project}, what refactor would you prioritize first to make future changes safer and easier to review?",
+    "product_evolution": [
+        "In {project}, how would you adapt {tech} for a real user problem outside a demo?",
+        "In {project}, if you had two more weeks to upgrade {tech}, what feature or limit would you fix first?",
+        "In {project}, what is the biggest current limitation, and how would you address it next?",
+    ],
+    "cross_project": [
+        "If you connected {project} with {other_project}, how would they share data cleanly?",
+        "How would you reuse the {tech} approach from {project} inside a system like {other_project}?",
+        "If you merged one feature from {project} into another project, what integration challenge would appear first?",
     ],
 }
 
@@ -233,9 +320,13 @@ def validate_project_question(
     text: str,
     project_name: str,
     existing_texts: Optional[List[str]] = None,
-    max_words: int = 45,
+    max_words: Optional[int] = None,
+    secondary_project: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """Check project question structure only (no phrase stoplists)."""
+    """Check project question structure, simplicity, hard 35-word cap, and exact dedupe."""
+    from app.core.config import settings
+
+    hard_max = max_words if max_words is not None else getattr(settings, "MAX_PROJECT_QUESTION_WORDS", 35)
     cleaned = (text or "").strip()
     if not cleaned:
         return False, "Question text is empty"
@@ -250,23 +341,33 @@ def validate_project_question(
     matches_base = len(base_name) >= 3 and base_name.lower() in lower_text
     if not matches_full and not matches_base:
         return False, f"Project name '{project_name}' missing from question"
+
     if re.search(r"[.!]{2,}|\.\?|!\?|\?\?", cleaned):
         return False, "Malformed punctuation"
     if cleaned.count("?") != 1 or not cleaned.endswith("?"):
-        return False, "Must be a single focused question ending with '?'"
+        return False, "Must end with a single '?'"
+
+    # Allow 1 or 2 short sentences max; reject dense multi-clause cramming
+    sentence_parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    if len(sentence_parts) > 2:
+        return False, f"Too many sentences ({len(sentence_parts)}, max 2)"
+    clause_markers = len(re.findall(r"\b(?:while|whereas|furthermore|additionally|ensuring|maintaining)\b", lower_text))
+    body_after_intro = re.sub(r"^in\s+[^,]+,\s*", "", lower_text)
+    if clause_markers >= 2 or body_after_intro.count(",") >= 3:
+        return False, "Too many stacked clauses; use simpler direct phrasing"
 
     word_count = len(cleaned.split())
     if word_count < 8:
         return False, f"Too short ({word_count} words)"
-    if word_count > max_words:
-        return False, f"Too long ({word_count} words, max {max_words})"
+    if word_count > hard_max:
+        return False, f"Too long ({word_count} words, max {hard_max})"
 
     if existing_texts:
-        norm = re.sub(r"\s+", " ", cleaned.lower()).strip()
+        norm = re.sub(r"\s+", " ", lower_text).strip()
         for other in existing_texts:
             other_norm = re.sub(r"\s+", " ", (other or "").lower()).strip()
             if norm == other_norm:
-                return False, "Duplicate question in session"
+                return False, "Duplicate question"
 
     return True, ""
 
@@ -275,6 +376,7 @@ def _select_eligible_template(
     archetype: str,
     project_name: str,
     technologies: List[str],
+    secondary_project: Optional[str] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """Pick the first template whose required fields are all stored and non-empty."""
     clean_techs = [t.strip() for t in technologies if isinstance(t, str) and t.strip()]
@@ -283,15 +385,82 @@ def _select_eligible_template(
         available["tech"] = clean_techs[0]
     if len(clean_techs) >= 2:
         available["alt_tech"] = clean_techs[1]
+    if secondary_project and secondary_project.strip():
+        available["other_project"] = secondary_project.strip()
 
-    candidates = PROJECT_TEMPLATES.get(archetype) or PROJECT_TEMPLATES["design_decision"]
+    family = TYPE_TO_FAMILY.get(archetype, archetype)
+    candidates = PROJECT_TEMPLATES.get(family) or PROJECT_TEMPLATES["architecture_design"]
     for template in candidates:
         placeholders = set(re.findall(r"\{(\w+)\}", template))
         if all(ph in available and available[ph] for ph in placeholders):
             return template, available
 
-    minimal = f"In {project_name}, which design trade-off matters most and how would you defend it?"
+    minimal = f"In {project_name}, how does the main design keep things reliable and easy to update?"
     return minimal, {"project": project_name.strip()}
+
+
+def _build_project_llm_prompt(
+    project: Project,
+    family: str,
+    q_type: str,
+    difficulty: int,
+    focus_tech: Optional[str],
+    avoid_texts: List[str],
+    other_project_name: Optional[str] = None,
+    retry_feedback: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Build plain, neutral English prompts tailored for college students."""
+    from app.core.config import settings
+
+    target_words = getattr(settings, "TARGET_PROJECT_QUESTION_WORDS", 25)
+    max_words = getattr(settings, "MAX_PROJECT_QUESTION_WORDS", 35)
+    fam_meta = PROJECT_FAMILY_DEFINITIONS.get(family, PROJECT_FAMILY_DEFINITIONS["architecture_design"])
+
+    tech_list = [t for t in (project.technologies or []) if isinstance(t, str) and t.strip()]
+    evidence_lines = [e for e in (project.evidence_texts or []) if isinstance(e, str) and e.strip()][:5]
+    facts_block = "\n".join(f"- {line}" for line in evidence_lines) or "- (no bullet details stored)"
+    tech_text = ", ".join(tech_list) if tech_list else "(none listed)"
+
+    level_note = (
+        "Ask a clear conceptual 'why/what' question about how it works (Level 1)."
+        if difficulty <= 1
+        else f"Difficulty Level {difficulty} of 4 (practical engineering depth, plain wording)."
+    )
+    hypothetical_note = (
+        "Ask 'how would you...' since code snippets or future changes are not stored."
+        if fam_meta.get("requires_how_would_you")
+        else "If a detail is not in the stored facts, ask 'how would you...'."
+    )
+
+    system_instruction = (
+        "You are a friendly technical interviewer talking to an Indian college student.\n"
+        "Output ONLY valid JSON with keys \"question_text\" (string) and \"expected_concepts\" (array of 2-4 short strings).\n"
+        "Strict language and grounding rules:\n"
+        f"- Write in plain, neutral English. Target ~{target_words} words, hard max {max_words} words.\n"
+        "- Use 1 or 2 short sentences ending with a single '?'. Never stack multiple clauses with 'while ensuring/maintaining...'.\n"
+        "- Avoid heavy buzzwords ('architect', 'orchestrate', 'mitigate', 'leverage', 'paradigm'). Use plain words ('handle', 'keep', 'fix', 'connect', 'choose').\n"
+        "- Include the exact project name. Use ONLY stored facts/technologies; never invent metrics or unstored features.\n"
+        f"- {hypothetical_note}"
+    )
+
+    type_label = q_type.replace("_", " ")
+    prompt = (
+        f"Project name: {project.name}\n"
+        f"Stored technologies: {tech_text}\n"
+        f"Primary focus technology: {focus_tech or (tech_list[0] if tech_list else 'core design')}\n"
+        f"Stored facts:\n{facts_block}\n"
+        f"Question family: {fam_meta['label']} | Specific type: {type_label}\n"
+        f"Type goal: {fam_meta['guidance']}\n"
+        f"{level_note}\n"
+    )
+    if other_project_name and family == "cross_project":
+        prompt += f"Second resume project for integration: {other_project_name}\n"
+    if avoid_texts:
+        prompt += "Avoid repeating or closely rephrasing these questions:\n" + "\n".join(f"- {t}" for t in avoid_texts) + "\n"
+    if retry_feedback:
+        prompt += f"FIX REQUIRED ON RETRY: {retry_feedback}\n"
+
+    return system_instruction, prompt
 
 
 def get_project_upgrade_pool() -> ThreadPoolExecutor:
@@ -312,18 +481,21 @@ def upgrade_project_slot_with_llm(
     session_id: UUID,
     question_id: UUID,
     expected_version: int,
-    archetype: str,
+    archetype: Optional[str] = None,
     db_factory: Optional[Any] = None,
     provider_override: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Generate a grounded LLM question for one project slot and CAS-swap it in.
+    """Generate a plain-English, grounded, non-repeating LLM project question and CAS-swap it in.
 
-    Only updates the row if served_at IS NULL, version matches, and no answer exists.
-    Never leaves a slot empty: keeps the baseline question intact on any error.
+    Passes current-session questions plus up to 10 past questions for that user & project,
+    enforces the 35-word limit and embedding similarity uniqueness with up to 2 retries,
+    and preserves the baseline question intact on failure.
     """
     from app.core.config import settings
     from app.core.database import SessionLocal
     from app.services.llm.factory import get_llm_provider
+    from app.services.rag.embedding_service import embedding_service
+    from app.services.rag.validator import grounding_validator
 
     session_factory = db_factory or SessionLocal
     db = session_factory()
@@ -340,6 +512,9 @@ def upgrade_project_slot_with_llm(
         if already_answered is not None:
             return {"upgraded": False, "reason": "slot_already_answered"}
 
+        session_row = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+        user_id = session_row.user_id if session_row else None
+
         project = None
         if slot.target_project:
             project = (
@@ -353,54 +528,121 @@ def upgrade_project_slot_with_llm(
         if project is None:
             return {"upgraded": False, "reason": "project_not_found"}
 
-        other_texts = [
-            row[0]
-            for row in db.query(InterviewQuestion.question_text)
+        family = slot.question_family or (TYPE_TO_FAMILY.get(archetype or "", archetype) or "architecture_design")
+        q_type = slot.project_question_type or (PROJECT_FAMILY_DEFINITIONS.get(family, {}).get("types", ["architecture_based"])[0])
+
+        current_session_qs = (
+            db.query(InterviewQuestion)
             .filter(
                 InterviewQuestion.session_id == session_id,
                 InterviewQuestion.id != question_id,
             )
             .all()
-        ]
-
-        tech_list = [t for t in (project.technologies or []) if isinstance(t, str) and t.strip()]
-        evidence_lines = [e for e in (project.evidence_texts or []) if isinstance(e, str) and e.strip()][:5]
-        facts_block = "\n".join(f"- {line}" for line in evidence_lines) or "- (no bullet details stored)"
-        tech_text = ", ".join(tech_list) if tech_list else "(none listed)"
-
-        system_instruction = (
-            "You are a technical interviewer. Output ONLY valid JSON with keys "
-            "\"question_text\" (string) and \"expected_concepts\" (array of 2-4 short strings). "
-            "Rules: write exactly one open-ended question, at most 45 words, ending with '?'. "
-            "Include the exact project name. Use only the stored project facts; never invent "
-            "features, metrics, or technologies. If a detail is unknown, ask 'how would you...'."
         )
-        prompt = (
-            f"Project name: {project.name}\n"
-            f"Stored technologies: {tech_text}\n"
-            f"Stored facts:\n{facts_block}\n"
-            f"Target archetype: {archetype.replace('_', ' ')}\n"
-            f"Difficulty level: {slot.difficulty} (1=fundamentals, 2=application, 3=implementation, 4=architecture, 5=advanced)\n"
-            f"Avoid repeating these questions:\n"
-            + ("\n".join(f"- {t}" for t in other_texts) if other_texts else "- (none)")
+        history_limit = getattr(settings, "PROJECT_HISTORY_PROMPT_LIMIT", 10)
+        past_project_qs_query = (
+            db.query(InterviewQuestion)
+            .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+            .filter(
+                InterviewQuestion.session_id != session_id,
+                InterviewQuestion.target_project == project.name,
+                InterviewQuestion.question_type == "project",
+            )
         )
+        if user_id is not None:
+            past_project_qs_query = past_project_qs_query.filter(InterviewSession.user_id == user_id)
+        else:
+            past_project_qs_query = past_project_qs_query.filter(InterviewQuestion.resume_id == slot.resume_id)
+
+        past_project_qs = (
+            past_project_qs_query
+            .order_by(InterviewQuestion.created_at.desc())
+            .limit(history_limit)
+            .all()
+        )
+
+        # Prompt gets current session + last 10 for this project; validator embeds all fetched history
+        comparison_qs = list(current_session_qs) + list(past_project_qs)
+        avoid_texts: List[str] = []
+        seen_norm: Set[str] = set()
+        for q_obj in comparison_qs:
+            t = (getattr(q_obj, "question_text", None) or "").strip()
+            t_norm = re.sub(r"\s+", " ", t.lower())
+            if t and t_norm not in seen_norm:
+                seen_norm.add(t_norm)
+                avoid_texts.append(t)
+
+        other_proj_name = None
+        if family == "cross_project":
+            other_row = (
+                db.query(Project.name)
+                .filter(Project.resume_id == slot.resume_id, Project.name != project.name)
+                .order_by(Project.project_identifier.asc())
+                .first()
+            )
+            other_proj_name = other_row[0] if other_row else None
 
         provider = provider_override or get_llm_provider(role="generation")
-        gen_result = provider.generate_structured(
-            prompt=prompt,
-            system_instruction=system_instruction,
-            temperature=0.2,
-            timeout=getattr(settings, "LLM_REQUEST_TIMEOUT", 20.0),
-        )
-        payload = gen_result.parsed_json or {}
-        candidate_text = str(payload.get("question_text") or payload.get("question") or "").strip()
+        max_retries = getattr(settings, "PROJECT_UPGRADE_MAX_RETRIES", 2)
+        dup_threshold = getattr(settings, "PROJECT_DUPLICATE_SIMILARITY_THRESHOLD", 0.80)
+        max_words = getattr(settings, "MAX_PROJECT_QUESTION_WORDS", 35)
 
-        is_valid, invalid_reason = validate_project_question(
-            text=candidate_text,
-            project_name=project.name,
-            existing_texts=other_texts,
-        )
-        if not is_valid:
+        candidate_text = ""
+        payload: Dict[str, Any] = {}
+        retry_feedback: Optional[str] = None
+        last_reason = "generation_failed"
+        rejected_texts: List[str] = []
+
+        for attempt in range(max_retries + 1):
+            system_instruction, prompt = _build_project_llm_prompt(
+                project=project,
+                family=family,
+                q_type=q_type,
+                difficulty=slot.difficulty,
+                focus_tech=slot.target_entity,
+                avoid_texts=avoid_texts[: history_limit + 6] + rejected_texts,
+                other_project_name=other_proj_name,
+                retry_feedback=retry_feedback,
+            )
+            gen_result = provider.generate_structured(
+                prompt=prompt,
+                system_instruction=system_instruction,
+                temperature=0.25 if attempt == 0 else 0.4,
+                timeout=getattr(settings, "LLM_REQUEST_TIMEOUT", 20.0),
+            )
+            payload = gen_result.parsed_json or {}
+            candidate_text = str(payload.get("question_text") or payload.get("question") or "").strip()
+
+            is_valid, invalid_reason = validate_project_question(
+                text=candidate_text,
+                project_name=project.name,
+                existing_texts=avoid_texts,
+                max_words=max_words,
+                secondary_project=other_proj_name,
+            )
+            if not is_valid:
+                last_reason = invalid_reason
+                retry_feedback = f"Previous output failed ({invalid_reason}). Keep <= {max_words} simple words ending with '?'."
+                if candidate_text:
+                    rejected_texts.append(candidate_text)
+                continue
+
+            dup_res = grounding_validator.check_semantic_duplicate(
+                new_question_text=candidate_text,
+                existing_questions=comparison_qs,
+                similarity_threshold=dup_threshold,
+                extra_excluded_texts=rejected_texts,
+                return_details=True,
+                db=None,
+            )
+            if dup_res[0]:
+                last_reason = str(dup_res[1])
+                retry_feedback = f"Too similar to a past question ({last_reason}). Ask about a completely different aspect."
+                rejected_texts.append(candidate_text)
+                continue
+
+            break
+        else:
             db.execute(
                 update(InterviewQuestion)
                 .where(
@@ -408,10 +650,16 @@ def upgrade_project_slot_with_llm(
                     InterviewQuestion.served_at.is_(None),
                     InterviewQuestion.version == expected_version,
                 )
-                .values(generation_error=f"LLM rejected by validator: {invalid_reason}"[:500])
+                .values(generation_error=f"LLM rejected after {max_retries + 1} attempts: {last_reason}"[:500])
             )
             db.commit()
-            return {"upgraded": False, "reason": invalid_reason}
+            return {"upgraded": False, "reason": last_reason}
+
+        q_emb = None
+        try:
+            q_emb = embedding_service.embed_query(candidate_text)
+        except Exception as emb_err:
+            logger.debug(f"Could not embed upgraded project question: {emb_err}")
 
         raw_concepts = payload.get("expected_concepts")
         updated_concepts = (
@@ -421,6 +669,17 @@ def upgrade_project_slot_with_llm(
         )
 
         has_answer = exists().where(InterviewAnswer.question_id == InterviewQuestion.id)
+        values_dict: Dict[str, Any] = {
+            "question_text": candidate_text,
+            "source": "llm",
+            "version": expected_version + 1,
+            "expected_concepts": updated_concepts,
+            "generation_error": None,
+        }
+        if q_emb is not None:
+            values_dict["embedding"] = q_emb
+            values_dict["embedding_model"] = embedding_service.model_name
+
         updated = db.execute(
             update(InterviewQuestion)
             .where(
@@ -429,18 +688,12 @@ def upgrade_project_slot_with_llm(
                 InterviewQuestion.version == expected_version,
                 ~has_answer,
             )
-            .values(
-                question_text=candidate_text,
-                source="llm",
-                version=expected_version + 1,
-                expected_concepts=updated_concepts,
-                generation_error=None,
-            )
+            .values(**values_dict)
         )
         db.commit()
         if updated.rowcount == 0:
             return {"upgraded": False, "reason": "cas_conflict"}
-        return {"upgraded": True, "archetype": archetype, "question_text": candidate_text}
+        return {"upgraded": True, "family": family, "project_question_type": q_type, "question_text": candidate_text}
     except Exception as exc:
         db.rollback()
         err_msg = str(exc)[:500]
@@ -669,12 +922,6 @@ class InterviewSessionService:
         # Dispatch bounded background LLM upgrades for project slots Q4-Q6 using CAS
         if generate_question_plan:
             try:
-                prior_sessions = (
-                    db.query(InterviewSession)
-                    .filter(InterviewSession.resume_id == resume_id)
-                    .count()
-                )
-                offset = max(0, prior_sessions - 1)
                 project_slots = (
                     db.query(InterviewQuestion)
                     .filter(
@@ -686,18 +933,18 @@ class InterviewSessionService:
                     .all()
                 )
                 pool = get_project_upgrade_pool()
-                for idx, slot in enumerate(project_slots):
-                    archetype = PROJECT_ARCHETYPES[(offset + idx) % len(PROJECT_ARCHETYPES)]
+                for slot in project_slots:
+                    family = slot.question_family or "architecture_design"
                     pool.submit(
                         upgrade_project_slot_with_llm,
                         session.id,
                         slot.id,
                         slot.version,
-                        archetype,
+                        family,
                     )
                     logger.info(
                         f"Dispatched CAS LLM upgrade for Q{slot.slot_position} "
-                        f"(archetype={archetype}, session={session.id})"
+                        f"(family={family}, type={slot.project_question_type}, session={session.id})"
                     )
             except Exception as e:
                 logger.warning(f"Failed to dispatch background project question upgrade: {e}")
@@ -791,8 +1038,19 @@ class InterviewSessionService:
         for k, v in (skill_levels or {}).items():
             normalized_skill_levels[normalize_skill_key(k)] = v
 
-        chosen_skills = [ordered_skills[i % len(ordered_skills)] for i in range(3)]
-        unique_chosen = list(dict.fromkeys(ordered_skills[:3]))
+        # Provisional band from top candidate skills, then pre-check Tier-1 before Tier-2
+        chosen_skills = self._choose_rotation_skills_for_session(
+            db=db,
+            ordered_skills=ordered_skills,
+            normalized_skill_levels=normalized_skill_levels,
+            overall_level=overall_level,
+            user_id=user_id,
+            min_level=min_level,
+            max_level=max_level,
+            max_shift=max_shift,
+            default_level=default_level,
+        )
+        unique_chosen = list(dict.fromkeys(chosen_skills))
         chosen_levels = [
             max(
                 min_level,
@@ -887,67 +1145,64 @@ class InterviewSessionService:
                     difficulty=difficulty
                 ))
 
-        # 5. Generate Q4-Q6: Project-based questions at overall_level (clipped to MAX_QUESTION_LEVEL)
-        project_question_count = 0
-        # Use 1 question per project for the first 3 projects (Q4, Q5, Q6)
-        for proj in projects[:3]:
-            project_question_count += 1
-            position = 3 + project_question_count
-            areas = proj.structured_summary or ""
-            # Determine focus areas from project
-            if "API" in areas.upper() or "REST" in areas.upper() or "GRAPHQL" in areas.upper():
-                focus_areas = ["Architecture", "Implementation", "Security", "Performance"]
-            elif "DATABASE" in areas.upper() or "POSTGRES" in areas.upper() or "SQL" in areas.upper():
-                focus_areas = ["Architecture", "Implementation", "Performance", "Trade-Offs"]
-            elif "REACT" in areas.upper() or "FRONTEND" in areas.upper() or "UI" in areas.upper():
-                focus_areas = ["Architecture", "Implementation", "Security", "Performance"]
-            else:
-                focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
-            
-            category = focus_areas[0]  # Use first focus area for the single question per project
-            
-            plan.append(SessionQuestionPlanItem(
-                position=position,
-                question_type="project",
-                target_project=proj.name,
-                target_entity=proj.technologies[0] if proj.technologies else None,
-                category=category,
-                difficulty=overall_level
-            ))
-        
-        # If not enough projects, fill with remaining projects or general project questions
-        if project_question_count < 3 and projects:
-            # Cycle through available projects
-            proj_idx = 0
-            while project_question_count < 3:
-                proj = projects[proj_idx % len(projects)]
-                project_question_count += 1
-                position = 3 + project_question_count
-                focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
-                category = focus_areas[(project_question_count - 1) % len(focus_areas)]
-                
+        # 5. Generate Q4-Q6: LRU rotation across ALL projects and eligible families
+        if projects:
+            proj_last_asked, fam_last_asked, type_last_asked, entity_last_asked = self._get_project_rotation_history(
+                db=db,
+                resume_id=resume_id,
+                user_id=user_id,
+            )
+            epoch = datetime.min.replace(tzinfo=timezone.utc)
+            ordered_projects = sorted(
+                projects,
+                key=lambda p: (
+                    p.name.strip().lower() in proj_last_asked,
+                    proj_last_asked.get(p.name.strip().lower(), (epoch, 0)),
+                    p.project_identifier,
+                ),
+            )
+            used_families_in_session: Set[str] = set()
+            for slot_idx in range(3):
+                position = 4 + slot_idx
+                proj = ordered_projects[slot_idx % len(ordered_projects)]
+                chosen_family, chosen_type, focus_tech, secondary_proj = self._select_project_slot_assignment(
+                    db=db,
+                    project=proj,
+                    all_projects=projects,
+                    difficulty=overall_level,
+                    used_families=used_families_in_session,
+                    family_last_asked=fam_last_asked,
+                    type_last_asked=type_last_asked,
+                    entity_last_asked=entity_last_asked,
+                )
+                used_families_in_session.add(chosen_family)
+                fam_label = PROJECT_FAMILY_DEFINITIONS.get(chosen_family, {}).get("label", "Architecture & Design")
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="project",
                     target_project=proj.name,
-                    target_entity=proj.technologies[0] if proj.technologies else None,
-                    category=category,
-                    difficulty=overall_level
+                    target_entity=focus_tech,
+                    category=fam_label,
+                    difficulty=overall_level,
+                    project_question_type=chosen_type,
+                    question_family=chosen_family,
+                    secondary_project=secondary_proj,
                 ))
-                proj_idx += 1
-        elif project_question_count < 3:
-            # No projects available - fill with generic project questions
-            focus_areas = ["Architecture", "Implementation", "Trade-Offs", "Security"]
-            for i in range(3 - project_question_count):
-                project_question_count += 1
-                position = 3 + project_question_count
+        else:
+            fallback_families = ["architecture_design", "implementation_code", "product_evolution"]
+            for i in range(3):
+                position = 4 + i
+                fam = fallback_families[i % len(fallback_families)]
+                q_type = PROJECT_FAMILY_DEFINITIONS[fam]["types"][0]
                 plan.append(SessionQuestionPlanItem(
                     position=position,
                     question_type="project",
                     target_project="Candidate Experience",
                     target_entity=None,
-                    category=focus_areas[i % len(focus_areas)],
-                    difficulty=overall_level
+                    category=PROJECT_FAMILY_DEFINITIONS[fam]["label"],
+                    difficulty=overall_level,
+                    project_question_type=q_type,
+                    question_family=fam,
                 ))
         
         return plan
@@ -1007,7 +1262,9 @@ class InterviewSessionService:
             else:
                 logger.error(f"Question bank question not found: {source_question_id}")
         elif question_type == "project":
-            # Project question - create baseline READY record with generated question text
+            q_family = getattr(plan_item, "question_family", None)
+            p_q_type = getattr(plan_item, "project_question_type", None)
+            secondary_proj = getattr(plan_item, "secondary_project", None)
             baseline_question = self._generate_baseline_project_question(
                 target_project=target_project,
                 target_entity=target_entity,
@@ -1015,7 +1272,10 @@ class InterviewSessionService:
                 difficulty=difficulty,
                 position=position,
                 db=db,
-                resume_id=session.resume_id
+                resume_id=session.resume_id,
+                question_family=q_family,
+                project_question_type=p_q_type,
+                secondary_project=secondary_proj,
             )
             interview_q = InterviewQuestion(
                 id=uuid4(),
@@ -1025,6 +1285,8 @@ class InterviewSessionService:
                 difficulty=difficulty,
                 category=category,
                 question_type="project",
+                project_question_type=p_q_type,
+                question_family=q_family,
                 target_entity=target_entity,
                 target_project=target_project,
                 slot_status="READY",
@@ -1122,7 +1384,9 @@ class InterviewSessionService:
                 else:
                     logger.error(f"Question bank question not found: {source_question_id}")
             elif question_type == "project":
-                # Project question - create baseline READY record with generated question text
+                q_family = getattr(plan_item, "question_family", None)
+                p_q_type = getattr(plan_item, "project_question_type", None)
+                secondary_proj = getattr(plan_item, "secondary_project", None)
                 baseline_question = self._generate_baseline_project_question(
                     target_project=target_project,
                     target_entity=target_entity,
@@ -1130,7 +1394,10 @@ class InterviewSessionService:
                     difficulty=difficulty,
                     position=position,
                     db=db,
-                    resume_id=session.resume_id
+                    resume_id=session.resume_id,
+                    question_family=q_family,
+                    project_question_type=p_q_type,
+                    secondary_project=secondary_proj,
                 )
                 interview_q = InterviewQuestion(
                     id=uuid4(),
@@ -1140,6 +1407,8 @@ class InterviewSessionService:
                     difficulty=difficulty,
                     category=category,
                     question_type="project",
+                    project_question_type=p_q_type,
+                    question_family=q_family,
                     target_entity=target_entity,
                     target_project=target_project,
                     slot_status="READY",
@@ -1199,6 +1468,145 @@ class InterviewSessionService:
         logger.info(f"Created {len(all_questions)} interview questions for session {session.id}")
 
 
+    def _get_skill_tier_map(
+        self,
+        db: Session,
+        skill_names: List[str],
+    ) -> Dict[str, int]:
+        """Resolve Skill.tier from DB / category metadata for each normalized key."""
+        from app.core.canonicalizer import normalize_skill_key, resolve_skill_record, resolve_skill_tier
+
+        tier_map: Dict[str, int] = {}
+        for name in skill_names:
+            key = normalize_skill_key(name)
+            if key in tier_map:
+                continue
+            skill_row = resolve_skill_record(db, name)
+            tier_map[key] = resolve_skill_tier(skill_row) if skill_row is not None else 1
+        return tier_map
+
+    def _skill_has_in_band_question(
+        self,
+        db: Session,
+        skill_name: str,
+        band_low: int,
+        band_high: int,
+        user_id: Optional[UUID],
+        prefer_unused: bool = True,
+    ) -> bool:
+        """Check whether skill has an active bank question inside [band_low, band_high]."""
+        from app.core.canonicalizer import normalize_skill_key
+        from app.models.question_bank import CandidateQuestionHistory
+
+        key = normalize_skill_key(skill_name)
+        query = db.query(QuestionBankQuestion.id).filter(
+            func.lower(QuestionBankQuestion.skill) == key,
+            QuestionBankQuestion.is_active == True,
+            QuestionBankQuestion.difficulty_level >= band_low,
+            QuestionBankQuestion.difficulty_level <= band_high,
+        )
+        if not prefer_unused or user_id is None:
+            return query.first() is not None
+
+        seen_history_ids = {
+            row[0]
+            for row in db.query(CandidateQuestionHistory.question_bank_question_id)
+            .filter(CandidateQuestionHistory.candidate_id == user_id)
+            .all()
+            if row[0] is not None
+        }
+        seen_session_ids = {
+            row[0]
+            for row in db.query(InterviewQuestion.source_question_id)
+            .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+            .filter(
+                InterviewSession.user_id == user_id,
+                InterviewQuestion.source_question_id.isnot(None),
+            )
+            .all()
+            if row[0] is not None
+        }
+        seen_ids = list(seen_history_ids | seen_session_ids)
+        if seen_ids:
+            query = query.filter(~QuestionBankQuestion.id.in_(seen_ids))
+        return query.first() is not None
+
+    def _choose_rotation_skills_for_session(
+        self,
+        db: Session,
+        ordered_skills: List[str],
+        normalized_skill_levels: Dict[str, int],
+        overall_level: int,
+        user_id: Optional[UUID],
+        min_level: int,
+        max_level: int,
+        max_shift: int,
+        default_level: int,
+    ) -> List[str]:
+        """Pick 3 distinct skills respecting tier priority and band eligibility."""
+        import statistics
+        from app.core.canonicalizer import normalize_skill_key
+
+        if not ordered_skills:
+            return []
+
+        tier_map = self._get_skill_tier_map(db, ordered_skills)
+        tier1 = [s for s in ordered_skills if tier_map.get(normalize_skill_key(s), 1) == 1]
+        tier2 = [s for s in ordered_skills if tier_map.get(normalize_skill_key(s), 1) >= 2]
+
+        seed_skills = (tier1 + tier2)[:3]
+        seed_levels = [
+            max(min_level, min(max_level, normalized_skill_levels.get(normalize_skill_key(s), default_level)))
+            for s in seed_skills
+        ]
+        provisional_base = int(statistics.median(seed_levels)) if len(seed_skills) >= 3 else overall_level
+        provisional_base = max(min_level, min(max_level, provisional_base))
+        provisional_low = max(min_level, provisional_base - max_shift)
+        provisional_high = min(max_level, provisional_base + max_shift)
+
+        selected: List[str] = []
+        selected_keys: Set[str] = set()
+
+        def _add_if_new(skill_name: str) -> None:
+            key = normalize_skill_key(skill_name)
+            if key and key not in selected_keys and len(selected) < 3:
+                selected.append(skill_name)
+                selected_keys.add(key)
+
+        # Pass 1: Tier-1 with unused question in band
+        for sk in tier1:
+            if len(selected) >= 3:
+                break
+            if self._skill_has_in_band_question(db, sk, provisional_low, provisional_high, user_id, prefer_unused=True):
+                _add_if_new(sk)
+
+        # Pass 2: Tier-1 with any active question in band (soft cross-session exclusion)
+        for sk in tier1:
+            if len(selected) >= 3:
+                break
+            if self._skill_has_in_band_question(db, sk, provisional_low, provisional_high, user_id, prefer_unused=False):
+                _add_if_new(sk)
+
+        # Pass 3: Tier-2 only when fewer than 3 Tier-1 skills qualify inside the band
+        for prefer_unused in (True, False):
+            for sk in tier2:
+                if len(selected) >= 3:
+                    break
+                if self._skill_has_in_band_question(db, sk, provisional_low, provisional_high, user_id, prefer_unused=prefer_unused):
+                    _add_if_new(sk)
+
+        # Pass 4: D2 widening fallback (Tier-1 then Tier-2 outside band <= max_level)
+        for sk in tier1 + tier2:
+            if len(selected) >= 3:
+                break
+            _add_if_new(sk)
+
+        # Last resort if bank literally has < 3 distinct skills
+        while len(selected) < 3:
+            selected.append(ordered_skills[len(selected) % len(ordered_skills)])
+
+        return selected
+
     def _order_candidate_skills(
         self,
         db: Session,
@@ -1207,8 +1615,8 @@ class InterviewSessionService:
         user_id: Optional[UUID],
         max_level: int,
     ) -> List[str]:
-        """Order resume skills by prominence, then least recently tested, then lowercase key."""
-        from app.core.canonicalizer import normalize_skill_key, resolve_skill_record
+        """Order resume skills by tier, unseen first, oldest last_tested, then prominence."""
+        from app.core.canonicalizer import normalize_skill_key, resolve_skill_record, resolve_skill_tier
 
         resume_skills = (
             db.query(ResumeSkill, Skill)
@@ -1237,8 +1645,8 @@ class InterviewSessionService:
                     if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", evidence_blob):
                         project_mentions[skill.id] += 1.0
 
-        # Track when this user was last tested on each skill (skill slots only)
-        last_tested_by_skill: Dict[int, datetime] = {}
+        # Derive last_tested strictly from interview/answer history (never a separate mutable pointer)
+        last_tested_by_skill: Dict[int, Tuple[datetime, int]] = {}
         if user_id is not None:
             past_rows = (
                 db.query(
@@ -1246,9 +1654,14 @@ class InterviewSessionService:
                     InterviewQuestion.slot_type,
                     InterviewQuestion.question_type,
                     InterviewQuestion.slot_position,
-                    func.coalesce(InterviewQuestion.served_at, InterviewQuestion.created_at),
+                    func.coalesce(
+                        InterviewAnswer.created_at,
+                        InterviewQuestion.served_at,
+                        InterviewQuestion.created_at,
+                    ),
                 )
                 .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+                .outerjoin(InterviewAnswer, InterviewAnswer.question_id == InterviewQuestion.id)
                 .filter(InterviewSession.user_id == user_id)
                 .all()
             )
@@ -1262,13 +1675,15 @@ class InterviewSessionService:
                 if resolved is None or tested_at is None:
                     continue
                 stamp = tested_at if tested_at.tzinfo else tested_at.replace(tzinfo=timezone.utc)
+                pos_rank = int(slot_pos or 0)
                 prev = last_tested_by_skill.get(resolved.id)
-                if prev is None or stamp > prev:
-                    last_tested_by_skill[resolved.id] = stamp
+                candidate_stamp = (stamp, pos_rank)
+                if prev is None or candidate_stamp > prev:
+                    last_tested_by_skill[resolved.id] = candidate_stamp
 
         # Keep only assessable skills that have active questions within max_level
         epoch = datetime.min.replace(tzinfo=timezone.utc)
-        eligible: List[Tuple[float, bool, datetime, str, str]] = []
+        eligible: List[Tuple[int, bool, datetime, int, float, str, str]] = []
         for rs, skill in resume_skills:
             if (skill.category or "").strip() == "Concept":
                 continue
@@ -1280,18 +1695,23 @@ class InterviewSessionService:
             if q_count == 0:
                 logger.debug(f"Skipping skill {skill.canonical_name} - no active questions <= L{max_level}")
                 continue
+            skill_tier = resolve_skill_tier(skill)
             prominence = project_mentions.get(skill.id, 0.0) + float(rs.extraction_confidence or 0.0)
-            last_tested = last_tested_by_skill.get(skill.id)
+            tested_info = last_tested_by_skill.get(skill.id)
+            last_tested_at = tested_info[0] if tested_info else epoch
+            last_slot_pos = tested_info[1] if tested_info else 0
             eligible.append((
+                skill_tier,
+                tested_info is not None,
+                last_tested_at,
+                last_slot_pos,
                 -prominence,
-                last_tested is not None,
-                last_tested or epoch,
                 normalize_skill_key(skill.canonical_name),
                 skill.canonical_name,
             ))
 
         eligible.sort()
-        return [item[4] for item in eligible]
+        return [item[6] for item in eligible]
 
     def _select_question_for_skill_slot(
         self,
@@ -1314,6 +1734,7 @@ class InterviewSessionService:
         4. Most common active skills in bank inside [band_low, band_high]
         5. Last resort outside the band (still <= MAX_QUESTION_LEVEL)
         """
+        from app.core.canonicalizer import normalize_skill_key
         from app.core.config import settings
         from app.services.question_bank_service import get_question_bank_service
         from app.schemas.question_bank import QuestionBankSelectionRequest
@@ -1328,9 +1749,17 @@ class InterviewSessionService:
             q if isinstance(q, UUID) else q.id
             for q in selected_questions
         ]
+        # Never repeat a skill already picked for an earlier Q1-Q3 slot in this session
+        used_skill_keys = {
+            normalize_skill_key(getattr(q, "skill", None) or "")
+            for q in selected_questions
+            if not isinstance(q, UUID) and getattr(q, "skill", None)
+        }
         qb_service = get_question_bank_service(db)
 
-        def _try_pick(skill_name: str, level: int):
+        def _try_pick(skill_name: str, level: int, allow_used_skill: bool = False):
+            if not allow_used_skill and normalize_skill_key(skill_name) in used_skill_keys:
+                return None
             if level < min_lvl or level > cap_lvl:
                 return None
             result = qb_service.select_questions_for_candidate(
@@ -1371,10 +1800,11 @@ class InterviewSessionService:
                 )
                 return q
 
-        # 3. Another candidate skill inside the band (avoid breaking band)
+        # 3. Another candidate skill inside the band (excluding skills already used this session)
         other_candidate_skills = [
             s for s in (candidate_skills or [])
-            if s.lower() != target_skill.lower()
+            if normalize_skill_key(s) != normalize_skill_key(target_skill)
+            and normalize_skill_key(s) not in used_skill_keys
         ]
         for level in [requested] + _nearest_levels(requested, low_bound, high_bound):
             for other_skill in other_candidate_skills:
@@ -1386,7 +1816,8 @@ class InterviewSessionService:
                     )
                     return q
 
-        # 4. Most common active skills in bank inside the band
+        # 4. Most common active skills in bank inside the band (excluding already-used skills)
+        excluded_bank_keys = list(used_skill_keys | {normalize_skill_key(target_skill)})
         common_skills = db.query(
             QuestionBankQuestion.skill,
             func.count(QuestionBankQuestion.id).label("count"),
@@ -1394,14 +1825,14 @@ class InterviewSessionService:
             QuestionBankQuestion.is_active == True,
             QuestionBankQuestion.difficulty_level >= low_bound,
             QuestionBankQuestion.difficulty_level <= high_bound,
-            func.lower(QuestionBankQuestion.skill) != target_skill.lower(),
+            ~func.lower(QuestionBankQuestion.skill).in_(excluded_bank_keys),
             ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True,
         ).group_by(
             QuestionBankQuestion.skill
         ).order_by(
             func.count(QuestionBankQuestion.id).desc(),
             func.lower(QuestionBankQuestion.skill).asc(),
-        ).limit(10).all()
+        ).limit(15).all()
 
         for level in [requested] + _nearest_levels(requested, low_bound, high_bound):
             for skill_row in common_skills:
@@ -1414,23 +1845,271 @@ class InterviewSessionService:
                     )
                     return q
 
-        # 5. Last resort outside the band (still clipped to <= MAX_QUESTION_LEVEL)
-        for adj_diff in _nearest_levels(requested, min_lvl, cap_lvl):
-            if low_bound <= adj_diff <= high_bound:
+        # 5. D2 widening outside band (strictly <= MAX_QUESTION_LEVEL), still preferring unused session skills
+        for level in _nearest_levels(requested, min_lvl, cap_lvl):
+            if low_bound <= level <= high_bound:
                 continue
-            q = _try_pick(target_skill, adj_diff)
-            if q:
-                logger.warning(
-                    f"Fallback (same_skill_out_of_band): skill={target_skill}, requested_diff={requested}, "
-                    f"served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
-                )
-                return q
+            for fallback_skill in [target_skill] + other_candidate_skills:
+                q = _try_pick(fallback_skill, level)
+                if q:
+                    logger.warning(
+                        f"Fallback (widened_out_of_band): skill={target_skill} -> {fallback_skill}, "
+                        f"requested_diff={requested}, served_diff={q.difficulty_level}, band=[{low_bound}, {high_bound}]"
+                    )
+                    return q
+
+        # 6. Absolute last resort if bank has < 3 distinct skills total so selection never fails
+        for level in [requested] + _nearest_levels(requested, min_lvl, cap_lvl):
+            for fallback_skill in [target_skill] + (candidate_skills or []):
+                q = _try_pick(fallback_skill, level, allow_used_skill=True)
+                if q:
+                    logger.warning(
+                        f"Fallback (last_resort_small_bank): skill={target_skill} -> {fallback_skill}, "
+                        f"requested_diff={requested}, served_diff={q.difficulty_level}"
+                    )
+                    return q
 
         logger.error(
             f"All fallbacks exhausted for skill={target_skill}, requested_diff={requested}, "
             f"band=[{low_bound}, {high_bound}], max_level={cap_lvl}"
         )
         return None
+
+    def _get_project_rotation_history(
+        self,
+        db: Session,
+        resume_id: UUID,
+        user_id: Optional[UUID],
+    ) -> Tuple[
+        Dict[str, Tuple[datetime, int]],
+        Dict[Tuple[str, str], Tuple[datetime, int]],
+        Dict[Tuple[str, str], Tuple[datetime, int]],
+        Dict[Tuple[str, str], Tuple[datetime, int]],
+    ]:
+        """Derive LRU timestamps per project, (project, family), (project, type), and (project, tech)."""
+        query = (
+            db.query(
+                InterviewQuestion.target_project,
+                InterviewQuestion.question_family,
+                InterviewQuestion.project_question_type,
+                InterviewQuestion.target_entity,
+                func.coalesce(
+                    InterviewAnswer.created_at,
+                    InterviewQuestion.served_at,
+                    InterviewQuestion.created_at,
+                ),
+                InterviewQuestion.slot_position,
+            )
+            .join(InterviewSession, InterviewQuestion.session_id == InterviewSession.id)
+            .outerjoin(InterviewAnswer, InterviewAnswer.question_id == InterviewQuestion.id)
+            .filter(InterviewQuestion.question_type == "project")
+        )
+        if user_id is not None:
+            query = query.filter(InterviewSession.user_id == user_id)
+        else:
+            query = query.filter(InterviewQuestion.resume_id == resume_id)
+
+        proj_last: Dict[str, Tuple[datetime, int]] = {}
+        fam_last: Dict[Tuple[str, str], Tuple[datetime, int]] = {}
+        type_last: Dict[Tuple[str, str], Tuple[datetime, int]] = {}
+        entity_last: Dict[Tuple[str, str], Tuple[datetime, int]] = {}
+
+        for proj_name, q_fam, p_type, entity, ts, slot_pos in query.all():
+            if not proj_name or ts is None:
+                continue
+            stamp = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+            pair = (stamp, int(slot_pos or 0))
+            p_key = proj_name.strip().lower()
+            if p_key not in proj_last or pair > proj_last[p_key]:
+                proj_last[p_key] = pair
+            if q_fam:
+                fk = (p_key, q_fam.strip().lower())
+                if fk not in fam_last or pair > fam_last[fk]:
+                    fam_last[fk] = pair
+            if p_type:
+                tk = (p_key, p_type.strip().lower())
+                if tk not in type_last or pair > type_last[tk]:
+                    type_last[tk] = pair
+            if entity:
+                ek = (p_key, entity.strip().lower())
+                if ek not in entity_last or pair > entity_last[ek]:
+                    entity_last[ek] = pair
+
+        return proj_last, fam_last, type_last, entity_last
+
+    def _resolve_project_tech_metadata(
+        self,
+        db: Session,
+        technologies: List[str],
+    ) -> List[Tuple[str, str, int]]:
+        """Resolve stored technologies to (name, category_lower, tier) using DB taxonomy."""
+        from app.core.canonicalizer import canonicalize_entity, resolve_skill_record, resolve_skill_tier
+
+        resolved_items: List[Tuple[str, str, int]] = []
+        seen: Set[str] = set()
+        for raw in technologies:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            clean = raw.strip()
+            low = clean.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            skill_row = resolve_skill_record(db, clean)
+            if skill_row is not None:
+                cat = (skill_row.category or "").strip().lower()
+                tier = resolve_skill_tier(skill_row)
+            else:
+                _, tax_cat = canonicalize_entity(clean)
+                cat = (tax_cat or "").strip().lower()
+                tier = 1
+            resolved_items.append((clean, cat, tier))
+        return resolved_items
+
+    def _get_eligible_project_families(
+        self,
+        tech_meta: List[Tuple[str, str, int]],
+        total_projects: int,
+    ) -> List[str]:
+        """Determine eligible families strictly from taxonomy categories and project metadata."""
+        from app.core.config import settings
+
+        categories = {cat for _, cat, _ in tech_meta if cat}
+        cat_gates = {
+            "DATABASE_CATEGORIES": {c.lower() for c in getattr(settings, "DATABASE_CATEGORIES", [])},
+            "AI_ML_CATEGORIES": {c.lower() for c in getattr(settings, "AI_ML_CATEGORIES", [])},
+            "SECURITY_ELIGIBLE_CATEGORIES": {c.lower() for c in getattr(settings, "SECURITY_ELIGIBLE_CATEGORIES", [])},
+            "DEPLOYMENT_INFRA_CATEGORIES": {c.lower() for c in getattr(settings, "DEPLOYMENT_INFRA_CATEGORIES", [])},
+        }
+        api_cats = {c.lower() for c in getattr(settings, "API_BACKEND_CATEGORIES", [])}
+
+        eligible: List[str] = []
+        for family, meta in PROJECT_FAMILY_DEFINITIONS.items():
+            if len(tech_meta) < meta.get("min_techs", 0):
+                continue
+            if total_projects < meta.get("min_projects", 0):
+                continue
+            gate_key = meta.get("category_gate")
+            if gate_key and not (categories & cat_gates.get(gate_key, set())):
+                continue
+            if family == "api_data_flow" and not (categories & api_cats) and len(tech_meta) < 2:
+                continue
+            eligible.append(family)
+
+        return eligible or ["architecture_design", "implementation_code", "product_evolution"]
+
+    def _select_focus_technology_for_project(
+        self,
+        proj_key: str,
+        tech_meta: List[Tuple[str, str, int]],
+        family: str,
+        q_type: str,
+        entity_last_asked: Dict[Tuple[str, str], Tuple[datetime, int]],
+    ) -> Optional[str]:
+        """Pick focus technology by taxonomy category (hosting/IDEs only for deployment_and_devops)."""
+        from app.core.config import settings
+
+        if not tech_meta:
+            return None
+
+        infra_cats = {c.lower() for c in getattr(settings, "DEPLOYMENT_INFRA_CATEGORIES", [])}
+        db_cats = {c.lower() for c in getattr(settings, "DATABASE_CATEGORIES", [])}
+        ai_cats = {c.lower() for c in getattr(settings, "AI_ML_CATEGORIES", [])}
+        core_cats = {c.lower() for c in getattr(settings, "CORE_PROJECT_STACK_CATEGORIES", [])}
+
+        if q_type == "deployment_and_devops":
+            candidates = [item for item in tech_meta if item[1] in infra_cats] or tech_meta
+        elif family == "database_storage":
+            candidates = [item for item in tech_meta if item[1] in db_cats] or [item for item in tech_meta if item[2] == 1]
+        elif family == "ai_ml_specific":
+            candidates = [item for item in tech_meta if item[1] in ai_cats] or [item for item in tech_meta if item[2] == 1]
+        else:
+            candidates = [item for item in tech_meta if item[2] == 1 and (not item[1] or item[1] in core_cats)]
+            if not candidates:
+                candidates = [item for item in tech_meta if item[2] == 1] or tech_meta
+
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        candidates_sorted = sorted(
+            candidates,
+            key=lambda item: (
+                (proj_key, item[0].lower()) in entity_last_asked,
+                entity_last_asked.get((proj_key, item[0].lower()), (epoch, 0)),
+                item[2],
+                item[0].lower(),
+            ),
+        )
+        return candidates_sorted[0][0]
+
+    def _select_project_slot_assignment(
+        self,
+        db: Session,
+        project: Project,
+        all_projects: List[Project],
+        difficulty: int,
+        used_families: Set[str],
+        family_last_asked: Dict[Tuple[str, str], Tuple[datetime, int]],
+        type_last_asked: Dict[Tuple[str, str], Tuple[datetime, int]],
+        entity_last_asked: Dict[Tuple[str, str], Tuple[datetime, int]],
+    ) -> Tuple[str, str, Optional[str], Optional[str]]:
+        """Pick LRU eligible (family, type, focus_tech, secondary_project) for one slot."""
+        from app.core.config import settings
+
+        proj_key = project.name.strip().lower()
+        tech_meta = self._resolve_project_tech_metadata(db, list(project.technologies or []))
+        eligible_families = self._get_eligible_project_families(tech_meta, len(all_projects))
+
+        available_families = [f for f in eligible_families if f not in used_families] or eligible_families
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        available_families.sort(
+            key=lambda f: (
+                (proj_key, f) in family_last_asked,
+                family_last_asked.get((proj_key, f), (epoch, 0)),
+                PROJECT_ARCHETYPES.index(f) if f in PROJECT_ARCHETYPES else 99,
+            )
+        )
+        chosen_family = available_families[0]
+
+        # Narrow eligible types inside the chosen family using taxonomy categories
+        categories = {cat for _, cat, _ in tech_meta if cat}
+        api_cats = {c.lower() for c in getattr(settings, "API_BACKEND_CATEGORIES", [])}
+        infra_cats = {c.lower() for c in getattr(settings, "DEPLOYMENT_INFRA_CATEGORIES", [])}
+        raw_types = list(PROJECT_FAMILY_DEFINITIONS[chosen_family]["types"])
+        eligible_types: List[str] = []
+        for t in raw_types:
+            if t == "api_related" and not (categories & api_cats):
+                continue
+            if t == "deployment_and_devops" and not (categories & infra_cats):
+                continue
+            eligible_types.append(t)
+        if not eligible_types:
+            eligible_types = raw_types
+
+        if difficulty <= 1 and "conceptual" in eligible_types:
+            chosen_type = "conceptual"
+        else:
+            eligible_types.sort(
+                key=lambda t: (
+                    (proj_key, t) in type_last_asked,
+                    type_last_asked.get((proj_key, t), (epoch, 0)),
+                    raw_types.index(t),
+                )
+            )
+            chosen_type = eligible_types[0]
+
+        focus_tech = self._select_focus_technology_for_project(
+            proj_key=proj_key,
+            tech_meta=tech_meta,
+            family=chosen_family,
+            q_type=chosen_type,
+            entity_last_asked=entity_last_asked,
+        )
+
+        secondary_proj = None
+        if chosen_family == "cross_project":
+            other = next((p.name for p in all_projects if p.name != project.name), None)
+            secondary_proj = other
+
+        return chosen_family, chosen_type, focus_tech, secondary_proj
 
     def _generate_baseline_project_question(
         self,
@@ -1440,9 +2119,12 @@ class InterviewSessionService:
         difficulty: int,
         position: int,
         db: Session,
-        resume_id: Optional[UUID] = None
+        resume_id: Optional[UUID] = None,
+        question_family: Optional[str] = None,
+        project_question_type: Optional[str] = None,
+        secondary_project: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Generate a grounded baseline project question using eligibility rules (no fillers)."""
+        """Generate a plain-English, grounded baseline project question from stored data."""
         query = db.query(Project).filter(Project.name == target_project)
         if resume_id:
             query = query.filter(Project.resume_id == resume_id)
@@ -1451,23 +2133,26 @@ class InterviewSessionService:
             logger.warning(f"Project not found for baseline generation: {target_project}")
             return self._get_fallback_baseline_question(category, difficulty, target_project)
 
-        # Copy list so ORM attribute is never mutated in memory
         technologies = [t for t in (project.technologies or []) if isinstance(t, str) and t.strip()]
-        if target_entity and target_entity.strip() and target_entity not in technologies:
-            technologies.insert(0, target_entity.strip())
+        if target_entity and target_entity.strip():
+            technologies = [target_entity.strip()] + [t for t in technologies if t.strip().lower() != target_entity.strip().lower()]
 
-        # Rotate strictly across distinct archetypes for slots 4, 5, 6
         slot_index = max(0, position - 4)
-        archetype = PROJECT_ARCHETYPES[slot_index % len(PROJECT_ARCHETYPES)]
-        template, values = _select_eligible_template(archetype, target_project, technologies)
+        family = question_family or PROJECT_ARCHETYPES[slot_index % len(PROJECT_ARCHETYPES)]
+        template, values = _select_eligible_template(
+            family,
+            target_project,
+            technologies,
+            secondary_project=secondary_project,
+        )
         question_text = template.format(**values)
 
-        is_valid, reason = validate_project_question(question_text, target_project)
+        is_valid, reason = validate_project_question(question_text, target_project, secondary_project=secondary_project)
         if not is_valid:
             logger.warning(f"Baseline template invalid for {target_project} ({reason}); using minimal template")
-            question_text = f"In {target_project}, which design trade-off matters most and how would you defend it?"
+            question_text = f"In {target_project}, how does the main design keep things reliable and easy to update?"
 
-        expected_concepts = list(technologies[:3]) if technologies else [archetype.replace("_", " ")]
+        expected_concepts = list(technologies[:3]) if technologies else [family.replace("_", " ")]
         return {
             "question_text": question_text,
             "evidence_ids": [target_project] + technologies[:3],
@@ -1475,10 +2160,10 @@ class InterviewSessionService:
         }
 
     def _get_baseline_templates(self, category: str, difficulty: int) -> List[str]:
-        """Return baseline templates across all 11 archetypes."""
+        """Return baseline templates across all families."""
         templates: List[str] = []
-        for archetype in PROJECT_ARCHETYPES:
-            templates.extend(PROJECT_TEMPLATES[archetype])
+        for family in PROJECT_ARCHETYPES:
+            templates.extend(PROJECT_TEMPLATES[family])
         return templates
 
     def _extract_capabilities(self, description: str, technologies: List[str]) -> List[str]:

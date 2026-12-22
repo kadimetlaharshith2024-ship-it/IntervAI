@@ -49,10 +49,10 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Go": {"category": "Language", "aliases": ["go", "golang"], "parent": None},
     "Rust": {"category": "Language", "aliases": ["rust"], "parent": None},
     "SQL": {"category": "Language", "aliases": ["sql", "structured query language"], "parent": None},
-    "HTML": {"category": "Language", "aliases": ["html"], "parent": None},
-    "HTML5": {"category": "Frontend", "aliases": ["html5", "html 5"], "parent": "HTML"},
-    "CSS": {"category": "Language", "aliases": ["css"], "parent": None},
-    "CSS3": {"category": "Frontend", "aliases": ["css3", "css 3"], "parent": "CSS"},
+    "HTML": {"category": "Language", "aliases": ["html"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "HTML5": {"category": "Frontend", "aliases": ["html5", "html 5"], "parent": "HTML", "tier": 2, "tier_category": "Markup/Styling"},
+    "CSS": {"category": "Language", "aliases": ["css"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "CSS3": {"category": "Frontend", "aliases": ["css3", "css 3"], "parent": "CSS", "tier": 2, "tier_category": "Markup/Styling"},
 
     # ------------------ FRAMEWORKS & RUNTIMES ------------------
     "Spring Boot": {"category": "Framework", "aliases": ["spring boot", "springboot", "spring-boot"], "parent": "Spring Framework"},
@@ -82,15 +82,15 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     # ------------------ CLOUD & DEVOPS ------------------
     "Docker": {"category": "Tool/DevOps", "aliases": ["docker", "dockerized", "docker-compose"], "parent": None},
     "Kubernetes": {"category": "Tool/DevOps", "aliases": ["kubernetes", "k8s"], "parent": None},
-    "Vercel": {"category": "Cloud Platform", "aliases": ["vercel"], "parent": None},
-    "Netlify": {"category": "Cloud Platform", "aliases": ["netlify"], "parent": None},
-    "Render": {"category": "Cloud Platform", "aliases": ["render"], "parent": None},
+    "Vercel": {"category": "Cloud Platform", "aliases": ["vercel"], "parent": None, "tier": 2, "tier_category": "Hosting"},
+    "Netlify": {"category": "Cloud Platform", "aliases": ["netlify"], "parent": None, "tier": 2, "tier_category": "Hosting"},
+    "Render": {"category": "Cloud Platform", "aliases": ["render"], "parent": None, "tier": 2, "tier_category": "Hosting"},
     "AWS": {"category": "Cloud Platform", "aliases": ["aws", "amazon web services"], "parent": None},
     "Google Cloud Platform": {"category": "Cloud Platform", "aliases": ["gcp", "google cloud", "google cloud platform"], "parent": None},
     "Microsoft Azure": {"category": "Cloud Platform", "aliases": ["azure", "microsoft azure"], "parent": None},
-    "Git": {"category": "Tool/DevOps", "aliases": ["git"], "parent": None},
-    "GitHub": {"category": "Tool/DevOps", "aliases": ["github"], "parent": "Git"},
-    "VS Code": {"category": "Tool/DevOps", "aliases": ["vs code", "vscode", "visual studio code"], "parent": None},
+    "Git": {"category": "Tool/DevOps", "aliases": ["git"], "parent": None, "tier": 2, "tier_category": "VCS Tooling"},
+    "GitHub": {"category": "Tool/DevOps", "aliases": ["github"], "parent": "Git", "tier": 2, "tier_category": "VCS Tooling"},
+    "VS Code": {"category": "Tool/DevOps", "aliases": ["vs code", "vscode", "visual studio code"], "parent": None, "tier": 2, "tier_category": "IDE/Editor"},
     "Postman": {"category": "Tool/DevOps", "aliases": ["postman"], "parent": None},
     "Linux": {"category": "Tool/DevOps", "aliases": ["linux", "ubuntu"], "parent": None},
     "Maven": {"category": "Tool/DevOps", "aliases": ["maven", "apache maven"], "parent": "Java"},
@@ -119,8 +119,8 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Microservices": {"category": "Core Concept", "aliases": ["microservices", "microservice architecture"], "parent": None},
 
     # ------------------ FRONTEND GRAPHICS & WEB LIBS ------------------
-    "SVG": {"category": "Frontend", "aliases": ["svg", "scalable vector graphics"], "parent": None},
-    "Google Fonts": {"category": "Frontend", "aliases": ["google fonts"], "parent": None},
+    "SVG": {"category": "Frontend", "aliases": ["svg", "scalable vector graphics"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "Google Fonts": {"category": "Frontend", "aliases": ["google fonts"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
     "MealDB API": {"category": "API", "aliases": ["mealdb api", "mealdb", "themealdb"], "parent": None},
     "Lovable": {"category": "Tool/DevOps", "aliases": ["lovable"], "parent": None},
 
@@ -199,6 +199,27 @@ def normalize_skill_key(name: str) -> str:
 def collapse_skill_key(name: str) -> str:
     """Whitespace-free normalized key for detecting spacing variants (keeps + and #)."""
     return re.sub(r"\s+", "", normalize_skill_key(name))
+
+
+def compute_skill_tier(category: Optional[str], taxonomy_tier: Optional[int] = None) -> int:
+    """Return skill tier (1=core engineering, 2=hosting/IDE/markup/VCS) from category or stored tier."""
+    from app.core.config import settings
+
+    if taxonomy_tier is not None and int(taxonomy_tier) >= 2:
+        return 2
+    tier2_cats = {c.strip().lower() for c in getattr(settings, "TIER_2_SKILL_CATEGORIES", [])}
+    cat_key = (category or "").strip().lower()
+    if cat_key in tier2_cats:
+        return 2
+    return 1
+
+
+def resolve_skill_tier(skill) -> int:
+    """Resolve effective skill tier from the DB column first, then category rules."""
+    stored_tier = getattr(skill, "tier", None)
+    if stored_tier is not None and int(stored_tier) >= 2:
+        return 2
+    return compute_skill_tier(getattr(skill, "category", None))
 
 
 def resolve_skill_record(db, raw_name: str):

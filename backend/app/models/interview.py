@@ -43,6 +43,7 @@ class InterviewQuestion(Base):
         Index("idx_questions_difficulty", "difficulty"),
         Index("ix_interview_questions_session_slot", "session_id", "slot_position", unique=True),
         Index("ix_interview_questions_session_source_qid", "session_id", "source_question_id", unique=True, postgresql_where=sa.text("source_question_id IS NOT NULL")),
+        Index("idx_questions_project_family", "resume_id", "target_project", "question_family", "created_at"),
         {"extend_existing": True},
     )
 
@@ -56,6 +57,8 @@ class InterviewQuestion(Base):
     category = Column(String(100), nullable=False, default="Architecture")
     targeted_claim = Column(Text, nullable=True, default="")
     question_type = Column(String(20), nullable=False, default="skills")  # 'skills' or 'project'
+    project_question_type = Column(String(60), nullable=True)
+    question_family = Column(String(50), nullable=True)
 
     # Slot state machine for Phase 3 (PENDING -> GENERATING -> READY | FAILED)
     slot_status = Column(String(20), nullable=False, default="PENDING")  # PENDING, GENERATING, READY, FAILED

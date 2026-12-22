@@ -17,7 +17,7 @@ target_metadata = Base.metadata
 
 def include_object(object_, name, type_, reflected, compare_to):
     # Migration snapshot tables are intentionally outside SQLAlchemy ORM metadata.
-    if type_ == "table" and name.startswith("_skill_norm_backup_"):
+    if type_ == "table" and name.startswith(("_skill_norm_backup_", "_skill_tier_backup_")):
         return False
     return True
 

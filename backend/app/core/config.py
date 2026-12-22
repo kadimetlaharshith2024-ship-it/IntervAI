@@ -49,6 +49,78 @@ class Settings(BaseSettings):
     MAX_QUESTION_LEVEL: int = 4  # L5 bank questions not yet calibrated to 2-3 min answers
     SKILL_SLOT_RAMP_OFFSETS: list[int] = [-1, 0, 1]
     SKILL_SLOT_MAX_SHIFT: int = 1  # Max shift per skill from session base (keeps band <= 2)
+    TIER_2_SKILL_CATEGORIES: list[str] = [
+        "hosting",
+        "ide/editor",
+        "markup/styling",
+        "vcs tooling",
+        "tools",
+        "miscellaneous",
+        "• relevant coursework",
+    ]
+    CORE_PROJECT_STACK_CATEGORIES: list[str] = [
+        "framework",
+        "backend",
+        "database",
+        "databases",
+        "language",
+        "languages",
+        "ai/ml",
+        "llm integration",
+        "ai/ml service",
+        "security",
+        "core concept",
+        "library",
+        "runtime",
+        "architecture",
+        "frameworks, libraries & databases",
+        "data structure/algorithm",
+        "tool/devops",
+        "cloud platform",
+        "testing",
+        "devops",
+        "api",
+    ]
+    DEPLOYMENT_INFRA_CATEGORIES: list[str] = [
+        "tool/devops",
+        "cloud platform",
+        "cloud & devops",
+        "devops",
+        "hosting",
+        "vcs tooling",
+        "ide/editor",
+        "telephony/infrastructure",
+    ]
+    DATABASE_CATEGORIES: list[str] = [
+        "database",
+        "databases",
+        "frameworks, libraries & databases",
+    ]
+    API_BACKEND_CATEGORIES: list[str] = [
+        "backend",
+        "framework",
+        "api",
+        "runtime",
+    ]
+    AI_ML_CATEGORIES: list[str] = [
+        "ai/ml",
+        "llm integration",
+        "ai/ml service",
+    ]
+    SECURITY_ELIGIBLE_CATEGORIES: list[str] = [
+        "security",
+        "backend",
+        "framework",
+        "api",
+        "database",
+        "databases",
+        "llm integration",
+    ]
+    TARGET_PROJECT_QUESTION_WORDS: int = 25
+    MAX_PROJECT_QUESTION_WORDS: int = 35
+    PROJECT_HISTORY_PROMPT_LIMIT: int = 10
+    PROJECT_DUPLICATE_SIMILARITY_THRESHOLD: float = 0.80
+    PROJECT_UPGRADE_MAX_RETRIES: int = 2
     EWMA_ALPHA: float = 0.3
     LEVEL_HYSTERESIS_MARGIN: float = 3.0
     LEVEL_THRESHOLDS: dict[int, tuple[float, float]] = {
