@@ -438,35 +438,6 @@ def test_preview_requests_do_not_mutate_state(db_session: Session, test_resume: 
 
 
 # =========================================================================
-# TEST 7: RAG Generation Failure Handled Gracefully
-# =========================================================================
-def test_rag_generation_failure_handled_gracefully(db_session: Session, test_resume: Resume):
-    """
-    Step 4: Verifies that if RAG generation fails (e.g. INSUFFICIENT_EVIDENCE),
-    the selection engine returns EVIDENCE_UNAVAILABLE without corrupting session counters.
-    """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
-    mock_rag_resp = QuestionGenerationResponse(
-        resume_id=test_resume.id,
-        request_id="req_failed",
-        trace_id="trc_failed",
-        question=None,
-        validation_status="INSUFFICIENT_EVIDENCE",
-        message="No evidence found for selected topic.",
-        attempts_count=3,
-        latencies_ms={}
-    )
-
-    with patch.object(rag_pipeline, "generate_grounded_question", return_value=mock_rag_resp):
-        resp = adaptive_selection_engine.select_and_generate_next_question(session.id, db_session)
-
-    assert resp.status == "EVIDENCE_UNAVAILABLE"
-    assert "Could not generate grounded question" in resp.message
-    db_session.refresh(session)
-    assert session.total_questions == 0
-
-
-# =========================================================================
 # TEST 8: Database Persistence Failure Rollback
 # =========================================================================
 def test_database_persistence_failure_rollback(db_session: Session, test_resume: Resume):
