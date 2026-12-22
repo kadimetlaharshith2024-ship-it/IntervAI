@@ -1832,7 +1832,7 @@ class InterviewSessionService:
         ).order_by(
             func.count(QuestionBankQuestion.id).desc(),
             func.lower(QuestionBankQuestion.skill).asc(),
-        ).limit(15).all()
+        ).all()
 
         for level in [requested] + _nearest_levels(requested, low_bound, high_bound):
             for skill_row in common_skills:
@@ -1845,11 +1845,32 @@ class InterviewSessionService:
                     )
                     return q
 
+        # Collect any other active bank skills within <= MAX_QUESTION_LEVEL for D2 widening
+        known_candidate_keys = {normalize_skill_key(s) for s in [target_skill] + other_candidate_skills}
+        all_bank_skill_rows = db.query(
+            QuestionBankQuestion.skill,
+            func.count(QuestionBankQuestion.id).label("count"),
+        ).filter(
+            QuestionBankQuestion.is_active == True,
+            QuestionBankQuestion.difficulty_level >= min_lvl,
+            QuestionBankQuestion.difficulty_level <= cap_lvl,
+            ~QuestionBankQuestion.id.in_(excluded_ids) if excluded_ids else True,
+        ).group_by(
+            QuestionBankQuestion.skill
+        ).order_by(
+            func.count(QuestionBankQuestion.id).desc(),
+            func.lower(QuestionBankQuestion.skill).asc(),
+        ).all()
+        other_bank_skills = [
+            row[0] for row in all_bank_skill_rows
+            if normalize_skill_key(row[0]) not in known_candidate_keys
+        ]
+
         # 5. D2 widening outside band (strictly <= MAX_QUESTION_LEVEL), still preferring unused session skills
         for level in _nearest_levels(requested, min_lvl, cap_lvl):
             if low_bound <= level <= high_bound:
                 continue
-            for fallback_skill in [target_skill] + other_candidate_skills:
+            for fallback_skill in [target_skill] + other_candidate_skills + other_bank_skills:
                 q = _try_pick(fallback_skill, level)
                 if q:
                     logger.warning(
@@ -1860,7 +1881,7 @@ class InterviewSessionService:
 
         # 6. Absolute last resort if bank has < 3 distinct skills total so selection never fails
         for level in [requested] + _nearest_levels(requested, min_lvl, cap_lvl):
-            for fallback_skill in [target_skill] + (candidate_skills or []):
+            for fallback_skill in [target_skill] + (candidate_skills or []) + other_bank_skills:
                 q = _try_pick(fallback_skill, level, allow_used_skill=True)
                 if q:
                     logger.warning(
