@@ -6,6 +6,7 @@ from app.api.v1.endpoints.rag import router as rag_router
 from app.api.v1.endpoints.evaluation import router as evaluation_router
 from app.api.v1.endpoints.sessions import router as sessions_router
 from app.api.v1.endpoints.question_bank import router as question_bank_router
+from app.api.v1.endpoints.learning import router as learning_router
 
 __all__ = [
     "auth_router",
@@ -16,4 +17,5 @@ __all__ = [
     "evaluation_router",
     "sessions_router",
     "question_bank_router",
+    "learning_router",
 ]

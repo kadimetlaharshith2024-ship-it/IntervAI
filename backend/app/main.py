@@ -19,6 +19,7 @@ from app.api.v1.endpoints import (
     evaluation_router,
     sessions_router,
     question_bank_router,
+    learning_router,
 )
 
 # Global flag for shutdown
@@ -76,6 +77,12 @@ async def lifespan(app: FastAPI):
             if total_recovered > 0:
                 import logging
                 logging.getLogger(__name__).info(f"Startup recovery: reset {total_recovered} stuck GENERATING slots to PENDING")
+
+            from app.services.learning.task_generator import recover_stuck_learning_tasks
+            recovered_tasks = recover_stuck_learning_tasks(db)
+            if recovered_tasks > 0:
+                import logging
+                logging.getLogger(__name__).info(f"Startup recovery: reset {recovered_tasks} stuck learning tasks")
         finally:
             db.close()
     except Exception as recovery_err:
@@ -136,13 +143,20 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Background evaluation pool shutdown warning: {e}")
     
-    # 3. Shutdown project question generation pool
+    # 3. Shutdown project question generation pool & learning upgrade pool
     try:
         from app.services.session_service import shutdown_session_service_pools
         shutdown_session_service_pools()
         logger.info("Session service pools shutdown complete")
     except Exception as e:
         logger.warning(f"Session service pools shutdown warning: {e}")
+
+    try:
+        from app.services.learning.task_generator import shutdown_learning_pools
+        shutdown_learning_pools(wait=True)
+        logger.info("Learning worker pool shutdown complete")
+    except Exception as e:
+        logger.warning(f"Learning worker pool shutdown warning: {e}")
     
     # 4. Cancel abandoned session cleanup task
     if _abandonment_task is not None:
@@ -225,6 +239,7 @@ app.include_router(rag_router, prefix=f"{settings.API_V1_STR}/rag", tags=["RAG &
 app.include_router(evaluation_router, prefix=f"{settings.API_V1_STR}/evaluation", tags=["Answer Evaluation"])
 app.include_router(sessions_router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
 app.include_router(question_bank_router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
+app.include_router(learning_router, prefix=f"{settings.API_V1_STR}/learning", tags=["Personalised Learning"])
 
 # Global exception handler to ensure CORS headers on all error responses
 @app.exception_handler(Exception)

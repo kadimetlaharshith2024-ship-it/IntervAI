@@ -1,0 +1,83 @@
+from datetime import date, datetime
+from typing import List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class LearningWeaknessSummary(BaseModel):
+    id: UUID
+    skill_id: int
+    skill_name: str
+    subtopic_key: str
+    subtopic_display: str
+    severity_score: float
+    priority_score: float
+    occurrence_count: int
+    status: str
+    identified_gaps: List[str] = Field(default_factory=list)
+
+
+class LearningTaskSummary(BaseModel):
+    id: UUID
+    weakness_id: Optional[UUID] = None
+    skill_id: int
+    skill_name: str
+    queue_position: int
+    step_index: int
+    task_family: str
+    subtopic_key: str
+    difficulty: int
+    source: str
+    title: str
+    concept_brief: str
+    prompt_text: str
+    expected_key_points: List[str] = Field(default_factory=list)
+    status: str
+    attempts_count: int
+    last_attempt_score: Optional[float] = None
+    completed_at: Optional[datetime] = None
+
+
+class StreakSummary(BaseModel):
+    exp_balance: int = 0
+    current_streak: int = 0
+    longest_streak: int = 0
+    last_activity_local_date: Optional[date] = None
+    user_timezone: str = "Asia/Kolkata"
+    auto_streak_protection: bool = True
+
+
+class TodayLearningTaskResponse(BaseModel):
+    has_task: bool
+    task: Optional[LearningTaskSummary] = None
+    completed_today: bool = False
+    queue_remaining: int = 0
+    open_weaknesses_count: int = 0
+    streak_summary: StreakSummary = Field(default_factory=StreakSummary)
+
+
+class LearningPlanResponse(BaseModel):
+    active_or_next: Optional[LearningTaskSummary] = None
+    pending_tasks: List[LearningTaskSummary] = Field(default_factory=list)
+    completed_recent: List[LearningTaskSummary] = Field(default_factory=list)
+    weaknesses: List[LearningWeaknessSummary] = Field(default_factory=list)
+
+
+class LearningTaskSubmitRequest(BaseModel):
+    user_response: str = Field(..., min_length=1, max_length=4000)
+    idempotency_key: str = Field(..., min_length=1, max_length=128)
+
+
+class LearningTaskSubmitResponse(BaseModel):
+    task_id: UUID
+    attempt_id: UUID
+    score: float
+    passed: bool
+    task_status: str
+    feedback: str
+    missing_points: List[str] = Field(default_factory=list)
+    idempotent_replay: bool = False
+    exp_awarded: int = 0
+    current_streak: int = 0
+    exp_balance: int = 0
