@@ -1,10 +1,10 @@
 # IntervAI Project Progress
 
-## Current Status Snapshot (2026-12-21)
+## Current Status Snapshot (2026-12-22)
 
-**Branch:** `fix/phase0-safety` (HEAD: `0209350`, plus Module 6 commit pending)  
+**Branch:** `fix/phase0-safety` (Selective test cleanup Groups 1–5 committed locally; never pushed)  
 **Live Backend:** Stopped (start without `--reload` when testing live UI)  
-**Working Tree:** Module 5 committed at `0209350`; Module 6 changes tested on `intervai_test` (`intervai` untouched). Older untracked debug/check scripts and `logs/seeding_progress.json` left unstaged.
+**Working Tree:** Groups 1–5 committed locally (`606cf7d`, `2a52129`, `990a596`, `1fed182`, plus `PROGRESS.md`) after `e93fb96` (tiered rotation & 27-into-12 project families). Older untracked debug/check scripts, `.dump`, and runtime logs left unstaged.
 
 ### Module-to-PROJECT_SPEC Phase Mapping
 
@@ -16,7 +16,7 @@
 | Module 3 (Post-interview eval, scorecard & levels) | Phase 3: Evaluation after the interview and level updates (I-02, I-11) | `a5bac36` | DONE & VERIFIED LIVE | Parallel bounded-pool evaluator (scores latest answer per slot in place, 3 retries with backoff, idempotent/resumable), non-blocking `end_interview()`, `POST .../retry-evaluation`, UI polling, EWMA hysteresis levels. |
 | Module 4 (Project question quality & CAS upgrade) | Phase 4: Project question quality (I-04) | `217eb77` | DONE & VERIFIED LIVE | 11 distinct archetypes (`PROJECT_ARCHETYPES`), eligibility-only baseline templates, structural validator (`validate_project_question`), shared bounded pool with Gemini CAS upgrade. Live session `c70fdda2-89ee-4094-a0b6-eeb6118bcebc` upgraded 3/3 project slots to `source='llm'`, `version=2`. |
 | Module 5 (Anti-repeat, Option C difficulty, skills & question bank) | Phase 5: Skills and question bank integrity (I-05, I-06) | `0209350` | DONE | Option C ramp `(base-1, base, base+1)` + tight band (median base, `±1` per-skill shift, span `≤ 2`), `MAX_QUESTION_LEVEL=4` default (configurable), band-aware fallback + logging, prominence→recency→lowercase-key skill ordering, soft cross-session exclusion, fixed `user_skill_level_service.py` (skill slots only + D7 alias resolution + explicit `±1` cap on first EWMA update), reversible migration `d7a1b2c3e4f5` tested on copy DB (`intervai_mig_copy`) and applied to `intervai` (`175→170` skills, `0` non-lowercase, `mysql` merged `12+2→14`, `0` mismatched QB rows), `key_points` + FastEmbed quality gates + completed resumable L2–L4 seeding pass (`182/400` calls, top-40 coverage `677→1,258`, `L2: 245→541`, `L3: 59→262`, `L4: 42→124`, `KP: 4→585`). |
-| Module 6 (Full test suite cleanup) | Phase 6: Test suite and tooling (I-08) | pending commit | DONE | Fixed production bugs & test drift without weakening assertions: **630 total — 584 passed, 43 failed, 3 skipped, 0 errors** (vs original `c533a7b`: `623 total — 478 passed, 142 failed, 3 skipped, 0 errors`, and Module 5 start: `576 total — 401 passed, 171 failed, 3 skipped, 1 error`). Zero real LLM calls (`-m "not live"`, D12) and strict `intervai_test` DB isolation (D13). See Module 6 Breakdown below. |
+| Module 6 (Full test suite cleanup) | Phase 6: Test suite and tooling (I-08) | `9b296f6`..`1fed182` | DONE | Selective cleanup & production fixes on `intervai_test` (`-m "not live"`): **581 executed (582 collected, 1 `live` deselected) — 578 passed, 3 skipped, 0 failed, 0 errors** (vs original `c533a7b`: `623 total — 478 passed, 142 failed, 3 skipped, 0 errors`). See Module 6 / Selective Cleanup Breakdown below. |
 | Module 7 (Security, deploy, backups, docs) | Phase 7: Security, deployment and documents (I-13, I-15, I-16, I-17, D16) | — | PENDING | Key rotation check, deployment, load test, README/deck updates. |
 
 ### Verified Live Sessions (`intervai`)
@@ -38,24 +38,25 @@
    - `intervai.interview_answers` has `33` historical duplicate `(session_id, question_id)` pairs across `166` rows (new duplicates blocked by Module 1 idempotency; take `pg_dump` backup before any dedupe + unique-index migration).
    - `intervai.relationships` has legacy non-project rows (`Experience=244`, `Achievements=34`, `Education=31`, `Certifications=19`, `Languages=9`; `Projects=1,627`).
    - Older resumes in `intervai` retain pre-Module-2 unordered `technologies` arrays until re-analyzed.
-4. **Module 6 — Full-Suite Audit & Comparison (`intervai_test` only, `-m "not live"`):**
+4. **Module 6 — Selective Cleanup & Final Verification (`intervai_test` only, `-m "not live"`):**
    - **Counts comparison:**
-     - Original commit (`c533a7b`): `623` total (`478 passed, 142 failed, 3 skipped, 0 errors`) across 35 files.
-     - Module 5 start (`steps/165`): `576` total (`401 passed, 171 failed, 3 skipped, 1 error`) across 32 files.
-     - Module 6 final: **`630` total (`584 passed, 43 failed, 3 skipped, 0 errors`)** across 12 remaining failing files (all 43 already failed on `c533a7b`; zero new regressions).
-   - **Real bugs fixed during Module 6:**
-     - `backend/app/services/question_bank_service.py`: fixed `SKILL_ALIASES_PATH` (`resources/skill_aliases.yaml`), restored D7 `normalize_skill()`, populated `_canonical_index`/`_alias_index` in `_load_fallback_aliases()`, made `record_question_usage()` idempotent + updated counters/history/`SkillCoverage`, and fixed `refresh_skill_coverage()` empty-skill resets/`is_sufficient`.
-     - `backend/app/services/relationship_service.py`: fixed `is_tech_only_line()` false positive on `'Title — Subtitle tech, tech, tech'` dash-subtitle headers (`RecipePal`, `Motus`), bringing `test_resume_intelligence_godmode.py` + `test_resume_intelligence_repairs.py` + `test_relationships.py` to `33/33` passing.
-     - `backend/app/services/evaluation/injection_guard.py`: filtered `#{1,4} System` and `System prompt/instruction:` header injections.
-     - `backend/app/models/interview.py` & `backend/alembic/env.py`: set `InterviewSession.updated_at nullable=False` matching `5213dd9dd373` and skipped `_skill_norm_backup_*` tables in `include_object()` (`test_alembic_check_no_drift.py` passing).
-   - **Test isolation & drift updates (zero weakened assertions):**
-     - `backend/tests/conftest.py`: added `Base.metadata.create_all`, `seed_minimal_question_bank()`, and `isolate_fallback_log` (stops tests mutating tracked `app/logs/fallback_log.jsonl`).
-     - Eliminated global DB wipes / shared state in `test_next_question_integration.py` (savepoint rollback), `test_phase1_privacy_gate.py` (`dependency_overrides.clear()` + isolated SQLite), `test_hardening_task1_pii.py` (`repo_root` `sys.path`).
-     - Aligned outdated test expectations with current spec D4 (`generate_question_plan=False`, 6-slot `/start`), D5 (`PENDING` on `/submit`, idempotency, direct `InterviewAnswer` seeding), O2 (`LEVEL_HYSTERESIS_MARGIN=3.0`), O3 (`MIN_EVALUATED_ANSWERS=4`), O4 (`ABANDONED` when `< 4` answered), 4-tuple `chunk_project_blocks`, `TECHNICAL SKILLS` heading regex, and `validate_raw_evaluation_output(..., answer_text=...)`.
-   - **Remaining 43 failures (all pre-existing on `c533a7b`, disabled/superseded v1 features):**
-     - O1 bank-only skills vs legacy `rag_pipeline` / missing skills (21): `test_duplicate_question_skip_godmode.py` (7), `test_prefetch_part_c.py` (5), `test_phase7_safety_reliability_recovery.py` (5), `test_phase1_backup_pool.py` (2), `test_phase7_follow_up_intelligence.py` (2).
-     - Pre-D4/O3 adaptive runtime behavior (17): `test_phase7_end_to_end.py` (6), `test_simulation_10q.py` (4), `test_phase7_score_based_adaptation.py` (4), `test_phase11_overhaul_edge_cases.py` (3).
-     - Pre-existing `0320333`/v1 validator & RAG mock drift (5): `test_difficulty_calibration_five_levels.py` (3 — `FakeLLMProvider` entity mismatch / `NonExistentEntity`), `test_phase2_difficulty_calibration.py` (1 — `word_count_exceeded` removed in `0320333`), `test_quality_part_b.py` (1 — `PROJECT_DEPTH` vs `CLAIM_VERIFICATION`).
+     - Original commit (`c533a7b`): `623` total (`478 passed, 142 failed, 3 skipped, 0 errors`).
+     - Post-rotation feature (`e93fb96`): `634` total (`589 passed, 42 failed, 3 skipped, 0 errors`).
+     - Final (`1fed182` + `PROGRESS.md`): **582 collected (`581` `-m "not live"` executed, `1` `live` deselected) — `578 passed, 3 skipped, 0 failed, 0 errors`**.
+   - **Selective cleanup commits (Groups 1–4, local only):**
+     - **Group 1 (`606cf7d`) — Deleted (`53` tests in Group 1 + `1` in Group 4 = `54` total deleted, all documented in `DECISIONS.md`):**
+       - Deleted files (`7` files, `50` tests): `test_duplicate_question_skip_godmode.py` (7), `test_prefetch_part_c.py` (5), `test_phase1_backup_pool.py` (2), `test_simulation_10q.py` (4), `test_phase7_end_to_end.py` (8), `test_phase7_score_based_adaptation.py` (12), `test_phase7_follow_up_intelligence.py` (12).
+       - Deleted individual tests (`4` tests): `test_phase11_overhaul_edge_cases.py::{test_next_question_idempotency_prevents_duplicates, test_duplicate_rejection_falls_back_to_next_eligible_topic_cleanly}` (2), `test_phase7_safety_reliability_recovery.py::test_rag_generation_failure_handled_gracefully` (1), and `test_quality_part_b.py::TestPartBBreadthQuota::test_quota_prefers_unmet_claim_when_budget_is_tight` (1, in `1fed182`).
+     - **Group 2 (`2a52129`) — Rewritten (`5` tests) + Fixed validator/ended-session guards (`1` test fixed):**
+       - Restored `DIFFICULTY_WORD_CAPS` / `word_count_exceeded` rejection (`PROJECT_SPEC` 4.1) in `backend/app/services/rag/validator.py` (fixes `test_phase2_difficulty_calibration.py::test_word_count_cap_enforced_by_difficulty`).
+       - Enforced ended/completed/abandoned status rejection (`HTTPException(400)`) in `backend/app/services/session_service.py` & `backend/app/api/v1/endpoints/evaluation.py` (Invariants 2 & 4) while preserving duplicate-submit idempotency (D11).
+       - Rewrote `5` tests for fixed 6-slot API (`O4 >= 4` evaluated / `< 4` `ABANDONED`, D10 rollback/no orphan rows, D11 idempotent start/submit/end): `test_phase7_safety_reliability_recovery.py` (4) and `test_phase11_overhaul_edge_cases.py::test_next_question_on_ended_session_raises_400` (1).
+     - **Group 3 (`990a596`) — D2 widening & empty-bank-only 503 (`1` test fixed + `1` test added):**
+       - Fixed `backend/app/services/adaptive_selection_service.py` (`_select_skill_question_with_widening`) & `backend/app/services/session_service.py` (`_select_question_for_skill_slot`) so skill selection widens across candidate skills and any active bank question on a non-empty bank and raises `503` ONLY when the bank has zero active questions.
+       - Updated `test_difficulty_calibration_five_levels.py::test_interview_state_preservation_on_generation_failure` (empty SQLite bank fixture expects `503` while preserving Q1/A1 state) and added `test_d2_widening_succeeds_on_small_nonempty_bank_without_503`.
+     - **Group 4 (`1fed182`) — Mock LLM & quota strategy cleanup (`2` tests fixed + `1` obsolete test deleted):**
+       - Removed hardcoded `"FastAPI"`/`"IntervAI"` fallback in `backend/app/services/llm/fake.py` (`SDKContractFakeProvider`) and added calibrated L1/L2 outputs (`test_rag_pipeline_generates_and_persists_contract_metadata` and `test_all_five_difficulty_levels_via_rag_generation` passing).
+       - Removed `TestPartBBreadthQuota::test_quota_prefers_unmet_claim_when_budget_is_tight` from `backend/tests/test_quality_part_b.py` and documented it under D4 in `DECISIONS.md`.
 
 ---
 
