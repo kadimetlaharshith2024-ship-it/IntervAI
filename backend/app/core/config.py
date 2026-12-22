@@ -147,6 +147,35 @@ class Settings(BaseSettings):
     SEED_MAX_WORDS: int = 45
     SEED_NEAR_DUPLICATE_THRESHOLD: float = 0.82
 
+    # Personalised Learning & Gamification Settings (Module L0 / L-O1..L-O6)
+    LEARNING_WEAKNESS_THRESHOLD: float = 65.0
+    LEARNING_IMPROVED_SCORE: float = 75.0
+    LEARNING_MIN_SCORE_GAIN: float = 20.0
+    LEARNING_MIN_TASKS_FOR_BADGE: int = 2
+    LEARNING_TASK_PASS_SCORE: float = 55.0
+    LEARNING_DEDUPE_LOOKBACK_TASKS: int = 30
+    LEARNING_SIMILARITY_HISTORY_LIMIT: int = 10
+    LEARNING_DUPLICATE_SIMILARITY_THRESHOLD: float = 0.80
+    LEARNING_MAX_PROMPT_WORDS: int = 35
+    LEARNING_TARGET_PROMPT_WORDS: int = 25
+    LEARNING_UPGRADE_MAX_RETRIES: int = 2
+    LEARNING_UPGRADE_MAX_WORKERS: int = 2
+    LEARNING_DEFAULT_TIMEZONE: str = "Asia/Kolkata"
+    STREAK_DAY_CUTOFF_HOUR: int = 3
+    STREAK_PROTECTION_COST_EXP: int = 50
+    STREAK_MAX_CONSECUTIVE_PROTECTED_DAYS: int = 1
+    EXP_TASK_BASE: int = 25
+    EXP_IMPROVEMENT_BADGE: int = 150
+    STREAK_MILESTONE_REWARDS: dict[int, tuple[int, str, str]] = {
+        10: (100, "STREAK_10", "Consistency Starter"),
+        25: (250, "STREAK_25", "Dedicated Learner"),
+        50: (500, "STREAK_50", "Learning Champion"),
+        75: (750, "STREAK_75", "Discipline Master"),
+        100: (1200, "STREAK_100", "Elite Achiever"),
+    }
+    MILESTONE_BONUS_ONCE_PER_USER: bool = True
+    RECOVERY_DOUBLE_TASK_MONTHLY_LIMIT: int = 1
+
     # Latency Budget & Retry Limits (Phase 1.6 Job Architecture)
     TOTAL_QUESTION_DEADLINE_SECONDS: float = 45.0
     GENERATION_JOB_TIMEOUT_SECONDS: float = 45.0

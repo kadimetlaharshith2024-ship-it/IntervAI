@@ -7,6 +7,15 @@ from app.models.relationship import Relationship
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
 from app.models.rag import ResumeChunk, ResumeClaim, RetrievalTrace
 from app.models.question_bank import QuestionBankQuestion, QuestionBankImportLog, CandidateQuestionHistory, SkillCoverage, SkillCoverageHistory, QuestionUsageHistory
+from app.models.learning import (
+    UserLearningProfile,
+    UserWeakness,
+    DailyLearningTask,
+    LearningTaskAttempt,
+    ExpTransaction,
+    LearningDailyActivity,
+    UserBadge,
+)
 
 __all__ = [
     "Base",
@@ -29,4 +38,11 @@ __all__ = [
     "SkillCoverage",
     "SkillCoverageHistory",
     "QuestionUsageHistory",
+    "UserLearningProfile",
+    "UserWeakness",
+    "DailyLearningTask",
+    "LearningTaskAttempt",
+    "ExpTransaction",
+    "LearningDailyActivity",
+    "UserBadge",
 ]
