@@ -64,9 +64,14 @@ IntervAI must extend completed mock interviews into a **3–5 minute daily impro
      - *Semantic check:* Compute FastEmbed cosine similarity against the user's **last 10 completed/assigned tasks for that `skill_id`**; reject `>= 0.80` (retry LLM up to 2 times, else fall back to deterministic template).
      - *Plain English validator:* Prompts must pass deterministic checks: `<= 35` words (`target 25`), `<= 2` sentences, no stacked multi-part questions, no unstored tech claims.
 
-### L-D6: Ordered Task Queue Instead of Brittle Calendar Dates
-- **Decision:** Store `queue_position` (integer) instead of pre-binding `Day 1..Day N` to fixed calendar timestamps.
-- **Why:** If a student misses Day 2 and returns on Day 4, the next pending task in the queue becomes Today's Task automatically without leaving dead/overdue calendar dates or shifting 20 future rows. Completed tasks record `completed_at` and `activity_local_date`.
+### L-D6: Ordered Day-Node Queue (15–20 Roadmap Nodes, Locked Until Allocated)
+- **Decision:** Store `queue_position` (integer `1..N`, default capacity `LEARNING_SAGA_MAP_MAX_NODES = 20`, dividing multi-interview weaknesses cleanly into `2–3` progressive sub-tasks each) instead of pre-binding `Day 1..Day N` to fixed calendar timestamps.
+- **Locking Rules (`Day 1` bottom -> `Day 15–20` top):**
+  - **Completed (`COMPLETED`):** Unlocked, glossy bright node displaying **1 to 3 gold stars** computed from score (`55–69 -> 1 star`, `70–84 -> 2 stars`, `85+ -> 3 stars`).
+  - **Current / Unlocked (`ACTIVE` or head `PENDING` task):** Larger glowing/pulsing node with active ring & bouncing user avatar pin (only `1` current unlocked active task at a time).
+  - **Locked Allocated (`PENDING` after head):** Shows padlock icon and upcoming skill preview badge; unlocks sequentially as soon as the previous Day node is passed.
+  - **Locked Unallocated (slots beyond allocated weakness tasks):** Desaturated node with padlock icon (`"Complete an interview to allocate weaknesses and unlock"`).
+- **Why:** If a student misses Day 2 and returns on Day 4, the broken day's unfinished task remains allocated at Today's current active node without dead calendar slots or losing progress.
 
 ### L-D7: Hybrid Plan Refresh Without Losing Progress
 - **Decision:** When a `COMPLETED` interview triggers a plan refresh inside a single DB transaction (`D10`):
@@ -89,11 +94,12 @@ IntervAI must extend completed mock interviews into a **3–5 minute daily impro
 - **Activity log:** One row per `(user_id, activity_local_date)` in `learning_daily_activity` (unique constraint) records whether the day was `COMPLETED` (task passed) or `PROTECTED` (EXP spent).
 - **Concurrency/Clock safety:** `activity_local_date` is always computed server-side from UTC `now()` + `user_timezone`, never trusted from the client request body.
 
-### L-D11: EXP Streak Protection Rules (No Topic Skipping)
-- **Decision:** When a user returns after missing `missed_days == 1` gap day (before resetting the streak on read/rollover):
-  - If `exp_balance >= protection_cost` (configurable, fixed default `STREAK_PROTECTION_COST = 50` EXP) and auto-protection is enabled (or explicitly confirmed within grace window), deduct `50 EXP`, write `PROTECTED` to `learning_daily_activity` for the missed date, increment `streak_cycle_id`? **No** — keep the same `streak_cycle_id`, and emit an explicit UI banner explaining `"50 EXP used to protect your N-day streak for <date>"`.
-  - If `missed_days >= 2` or `exp_balance < protection_cost`, start a **new `streak_cycle_id`** (`current_streak = 0`, keep `longest_streak` intact).
-  - **Crucial Safeguard:** The missed learning task stays at the **front of the pending queue** — spending EXP protects the streak counter, **never** skips a weak topic.
+### L-D11: EXP Streak Protection, Reallocation & Broken-Streak Refill (No Topic Skipping)
+- **Decision:** Handle missed/broken streaks with strict anti-skip protection plus both automatic guard and explicit user refill:
+  - **Broken-Day Task Reallocation:** If a student breaks their streak, the exact unfinished task from the broken day **remains allocated to the head node (`queue_position = 1`)** when they come back and restart their streak — EXP and resets NEVER skip a weak topic (`L-I-11`).
+  - **Auto-Protection (when enabled) & Explicit EXP Refill:**
+    - When `missed_days == 1` and `auto_streak_protection == True` with `exp_balance >= 50`, deduct `50 EXP`, write `PROTECTED` to `learning_daily_activity` for `missed_date`, preserve `streak_cycle_id`, and display an explicit protection notice.
+    - Whenever a streak breaks (`current_streak` resets from `N -> 0`), snapshot `recoverable_streak = N` and `recoverable_missed_date = last_activity + 1 day` on `user_learning_profiles` so the user can also click **"Refill Broken Streak (-50 EXP)"** (`POST /api/v1/learning/streak/refill`) once they have `>= 50 EXP` (within the 1-day consecutive protection policy), atomically restoring their streak and writing a `STREAK_PROTECTION_SPEND` ledger row + `PROTECTED` activity row!
 
 ### L-D12: Idempotent Streak Milestones (`10, 25, 50, 75, 100` Days)
 - **Decision:** Milestones live in a dedicated `user_badges` / `streak_milestone_claims` table keyed cleanly by `(user_id, badge_code, streak_cycle_id)` with a unique constraint.
@@ -137,7 +143,7 @@ IntervAI must extend completed mock interviews into a **3–5 minute daily impro
 All new tables link cleanly to existing `users`, `skills`, `interview_sessions`, and `question_bank_questions`:
 
 1. **`user_learning_profiles`** (1 row per user)
-   - `user_id` (PK / unique FK `users.id` cascade), `exp_balance` (`INTEGER NOT NULL DEFAULT 0 CHECK (exp_balance >= 0)`), `current_streak` (`INTEGER NOT NULL DEFAULT 0`), `longest_streak` (`INTEGER NOT NULL DEFAULT 0`), `streak_cycle_id` (`INTEGER NOT NULL DEFAULT 1`), `last_activity_local_date` (`DATE`), `user_timezone` (`VARCHAR(64) DEFAULT 'Asia/Kolkata'`), `auto_streak_protection` (`BOOLEAN DEFAULT TRUE`), `updated_at`.
+   - `user_id` (PK / unique FK `users.id` cascade), `exp_balance` (`INTEGER NOT NULL DEFAULT 0 CHECK (exp_balance >= 0)`), `current_streak` (`INTEGER NOT NULL DEFAULT 0`), `longest_streak` (`INTEGER NOT NULL DEFAULT 0`), `streak_cycle_id` (`INTEGER NOT NULL DEFAULT 1`), `recoverable_streak` (`INTEGER NOT NULL DEFAULT 0`), `recoverable_missed_date` (`DATE`), `last_activity_local_date` (`DATE`), `user_timezone` (`VARCHAR(64) DEFAULT 'Asia/Kolkata'`), `auto_streak_protection` (`BOOLEAN DEFAULT TRUE`), `updated_at`.
 2. **`user_weaknesses`**
    - `id` (UUID PK), `user_id` (FK), `skill_id` (FK `skills.id`), `subtopic_key` (`VARCHAR(100)` lowercase), `subtopic_display` (`VARCHAR(120)`), `source_session_id` (FK `interview_sessions.id`), `baseline_difficulty` (`INTEGER`), `baseline_score` (`FLOAT`), `latest_score` (`FLOAT`), `severity_score` (`FLOAT`), `priority_score` (`FLOAT`), `identified_gaps` (`JSON`), `occurrence_count` (`INTEGER DEFAULT 1`), `status` (`OPEN | IN_PROGRESS | READY_FOR_REASSESSMENT | IMPROVED`), `last_practiced_at` (`TIMESTAMPTZ`), `created_at`, `updated_at`.
    - Unique index: `(user_id, skill_id, subtopic_key)`.
@@ -173,3 +179,30 @@ All new tables link cleanly to existing `users`, `skills`, `interview_sessions`,
 12. **`L-I-12`**: Streak milestones grant bonus EXP at most once per `(user_id, milestone_tier)` (per `L-O4`), protected by DB unique constraints under concurrent requests.
 13. **`L-I-13`**: `Weakness Conqueror` / improvement badges require `COMPLETED` baseline `< threshold`, `>= 2` completed tasks on that `skill_id`, and a later `COMPLETED` interview on the **same `skill_id`** at `difficulty >= baseline_difficulty` scoring `>= LEARNING_IMPROVED_SCORE`.
 14. **`L-I-14`**: All learning & gamification tests run against `intervai_test` only (`D13`) with mocked LLMs (`D12`) and injected deterministic clocks.
+
+---
+
+## 6. Candy-Crush Saga Roadmap UI Architecture (Module L6)
+
+A dedicated route (`/learning`, separate from `/dashboard` and active interview screens) implemented with **React + Tailwind CSS v4 + Lucide Icons** (no extra animation packages required; spring/bounce/squash motion via CSS keyframes):
+
+1. **The Saga Map (Spatial Progression):**
+   - Responsive mobile-first portrait column centered on desktop (`max-w-[440px]`–`max-w-[480px]`) with pastel candy-themed illustrated backdrop and subtle scroll parallax layers.
+   - Smooth **S-curved winding SVG path** running **bottom (`Day 1`) -> top (`Day 15–20`)**, with numbered circular level nodes anchored cleanly along computed SVG curve coordinates.
+   - Three node states:
+     - **Completed:** Glossy bright gradient circle + **1 to 3 gold stars** beneath (`55–69 -> 1`, `70–84 -> 2`, `85+ -> 3`).
+     - **Current / Unlocked:** Larger pulsing/glowing ring node (`#` Day number + allocated skill badge). Auto-scrolls smoothly to focus the current active Day node on initial page load.
+     - **Locked:** Desaturated slate node with `Lock` icon (both queued future days awaiting prior completion and unallocated slots beyond current weaknesses).
+2. **Social Signifiers (Passive Competition, Privacy-Safe):**
+   - Anonymized cohort/peer avatar pins anchored directly next to the Day nodes peers are currently on (derived cleanly from anonymized DB aggregates or neutral pace benchmarks — never fake PII).
+   - Bouncing avatar pin on the current user's active Day node; compact milestone badge on peers sitting on milestone nodes (`Day 5/10/15/20`).
+3. **Chunky Game-Loop Modal (`LearningNodeModal`):**
+   - Clicking any **Completed** or **Current/Unlocked** node opens a centered, high-contrast, glossy modal with spring pop-in animation and tactile hover/squash buttons:
+     - **Ribbon Banner Header:** Day number & Skill/Subtopic tag (e.g., `"Day 4 · HashMap"`).
+     - **Objectives Cards:** Icon cards (`Target Score >= 55`, `+25 EXP Reward`, `Expected Key Points count`).
+     - **Booster Bar:** 3 toggleable pre-study helper slots with checkmarks when selected (e.g., *Concept Brief Open*, *Key-Point Checklist Hint*, *2-Min Example Reminder* — real study helpers, not EXP cheats).
+     - **Mini-Leaderboard:** Compact 3-row anonymized benchmark scores for that Day level.
+     - **Glossy 3D Green `"PLAY"` / `"START TASK"` CTA Button:** Expands the inline 3–5 min verification workspace (`concept_brief`, `prompt_text`, textarea, submit).
+     - **Win / Fail States + Preview Toggle:** Includes real submission feedback PLUS a demo toggle to preview both **Post-Level Win** (1–3 animated gold stars filling up + EXP burst + `"NEXT"` button) and **Fail / Retry** (`Out of Moves / Needs Review` icon + missing key points + oversized `"RETRY"` button).
+4. **Top Roadmap HUD & EXP Refill Drawer:**
+   - Sticky top bar inside `/learning`: **Streak pill** (`current_streak`), **EXP Balance**, **Roadmap progress** (`X / 20 days`), **Weakness Explorer / History drawer**, and explicit **"Refill Broken Streak (-50 EXP)"** button whenever `recoverable_streak > 0`.

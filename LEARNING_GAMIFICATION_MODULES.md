@@ -17,8 +17,8 @@
 | **Module L2** | Sequential Learning Plan & Anti-Repeat Task Engine | Module L1 | Circular skill/gap rotation, 6 indexed task families, 3-tier duplicate prevention, plain-English `<= 35`-word validator, baseline/bank generator + hybrid plan refresh. |
 | **Module L3** | Micro-Task Verification & Non-Blocking LLM CAS Upgrade | Module L2 | Fast active-check evaluator (`>= 55.0` pass), bounded retry + hint feedback, idempotent task completion + background CAS personalization. |
 | **Module L4** | EXP Ledger & Timezone-Safe Streak + Protection Engine | Module L3 | Atomic `exp_transactions` ledger (`FOR UPDATE`, non-negative check), `user_timezone` + cutoff logic, `PROTECTED` missed-day EXP deduction (no topic skipping), concurrent milestone claims. |
-| **Module L5** | Improvement Achievements (`Weakness Conqueror`) & Badge System | Modules L1, L3, L4 | Comparable-session verification (`same skill_id`, `difficulty >= baseline_difficulty`, `>= 2` tasks completed) + unique badge persistence & +EXP credit. |
-| **Module L6** | Learning Dashboard, Daily Task UX & Progress Views | Modules L3, L4, L5 | Frontend routes (`Today's Task`, `Learning Roadmap`, `Badges & EXP History`, explicit streak-protection notice), read-only initial fetches, AbortController cleanup. |
+| **Module L5** | Streak Refill, Improvement Badges & Peer Summary API | Modules L1, L3, L4 | Reversible migration for `recoverable_streak` + `POST /streak/refill`, `Weakness Conqueror` comparable-session engine, anonymized `/peers` & `/session-summary` endpoints. |
+| **Module L6** | Candy-Crush Saga Roadmap UI (`/learning` Dashboard) | Modules L3, L4, L5 | Mobile-first portrait Candy-Crush Saga Map (`S-curve SVG`, bottom-to-top Day `1..20`, 1–3 gold stars / pulsing unlocked / padlock locked), peer avatar pins, Chunky Play Modal with Objectives, 3 Boosters, Mini-Leaderboard, Win/Fail preview toggle & streak refill button + scorecard link. |
 | **Module L7** | Hardening, Load/Concurrency Tests & Tuning Guardrails | Module L6 | Clock-frozen midnight/DST/timezone suite, concurrent submit/milestone race tests, latency check (`<150ms` dashboard GET), token/cost accounting, doc updates. |
 
 ---
@@ -110,33 +110,33 @@
 
 ---
 
-### Module L5 — Improvement Achievements (`Weakness Conqueror`)
-- **Goal:** Reward measurable technical improvement across interviews using strictly comparable metrics.
-- **Engineering Precautions (`L-D13`):**
-  - Never compare an `ABANDONED` session or a lower-difficulty widened question against a harder baseline.
-  - Require: `baseline_session.status == "COMPLETED"`, `baseline_score < LEARNING_WEAKNESS_THRESHOLD`, `completed_tasks_for_skill >= 2`, later `COMPLETED` session assessing the **same canonical `skill_id`** at `difficulty >= baseline_difficulty` with `new_score >= LEARNING_IMPROVED_SCORE` (`75.0`) and `gain >= 20.0`.
+### Module L5 — Broken-Streak EXP Refill, Improvement Achievements & Peers API
+- **Goal:** Support explicit manual broken-streak refill (`-50 EXP`), reward measurable technical improvement (`Weakness Conqueror`), and expose anonymized peer/milestone signifiers for the Saga Map.
+- **Engineering Precautions (`L-D11`, `L-D13`, `L-D14`):**
+  - Broken streak keeps the exact unfinished task queued at `queue_position = 1` when the student comes back; `recoverable_streak` + `recoverable_missed_date` allow spending `50 EXP` via `POST /api/v1/learning/streak/refill` (non-negative ledger enforced).
+  - Improvement badges compare `same canonical skill_id`, `difficulty >= baseline_difficulty`, `>= 2` completed tasks, and `COMPLETED` sessions only (never `ABANDONED`).
+  - Peer milestone positions (`GET /api/v1/learning/peers`) use anonymized display labels/initials (no PII emails/resumes exposed).
 - **Tasks:**
-  1. Build `backend/app/services/learning/achievement_service.py` hooked into post-interview completion right after `WeaknessService` updates scores.
-  2. Award `WEAKNESS_CONQUEROR_<SKILL_ID>` (or `Weakness Conqueror` per `skill_id` context key) + `EXP_IMPROVEMENT_BADGE` (`+150 EXP`) idempotently via `gamification_service.credit_exp()` and `user_badges`.
-  3. Update `user_weaknesses.status = 'IMPROVED'` when threshold passes and return newly unlocked achievements cleanly for scorecard display.
-- **Done when:** Integration tests prove: (a) jumping `35 -> 78` on the same `skill_id` at `L2 -> L2` after `>= 2` completed tasks unlocks `Weakness Conqueror` + `+150 EXP` once; (b) jumping `35 -> 78` on a *easier* difficulty (`L3 -> L1`) or with `0` learning tasks completed or via `ABANDONED` session does **not** unlock the badge.
+  1. Add reversible Alembic migration (`f9b0c1d2e3f4`, tested on copy DB `intervai_l5_copy` first) adding `recoverable_streak` (`INTEGER DEFAULT 0`) and `recoverable_missed_date` (`DATE NULL`) on `user_learning_profiles`. Update `PlanService` default capacity to `max_queue_size = 20`, `steps_per_weakness = 3` so multi-interview weaknesses divide cleanly across consecutive Day nodes.
+  2. Update `GamificationService` to snapshot `recoverable_streak` on reset and implement atomic `refill_broken_streak(user_id)`. Add `POST /api/v1/learning/streak/refill`.
+  3. Build `backend/app/services/learning/achievement_service.py` (`evaluate_improvements_for_session`) hooked into `background_evaluation.py`, plus `GET /api/v1/learning/session-summary/{session_id}` & `GET /api/v1/learning/peers`.
+- **Done when:** Integration tests prove broken-streak refill deducts `50 EXP` and restores streak while keeping the broken day's task queued, `Weakness Conqueror` obeys strict comparability (`L2 -> L2` passes, `L3 -> L1` or `< 2` tasks fails), and migration `upgrade -> downgrade -> upgrade` passes cleanly on a copy DB.
 
 ---
 
-### Module L6 — Frontend Learning Dashboard, Micro-Task Runner & Badges UI
-- **Goal:** Provide a clean, motivating student experience inside the existing frontend without adding polling spam or misleading UI.
-- **Engineering Precautions (Carried from Module 1 Frontend Contract):**
-  - Strictly server-driven state: `GET /learning/today` returns exact current task, streak status, EXP balance, and any `protection_notice`.
-  - Use `AbortController` / request guards under React `StrictMode` so state loads never double-fire.
-  - Disable double-submit on task answer button using a client-generated per-attempt `idempotency_key`; render clear validation hints when `passed=false`.
-  - Keep existing interview UI clean (do **not** leak learning reminders inside an active mock interview).
+### Module L6 — Candy-Crush Saga Roadmap UI (`/learning` Dedicated Dashboard)
+- **Goal:** Build a dedicated mobile-first Candy-Crush-inspired progression roadmap at `/learning` using **React + Tailwind CSS v4 + Lucide Icons** (`lucide-react` already installed; zero new packages required).
+- **Engineering Precautions:**
+  - Server-driven state via `GET /api/v1/learning/today`, `/plan`, `/history`, `/peers`, `POST /tasks/{id}/submit`, and `POST /streak/refill` (wrapped with `AbortController` under React `StrictMode`, zero LLM calls).
+  - Double-submit guard (`idempotency_key` generated per attempt), explicit EXP refill / protection banner, and clean separation from live `/interview/:sessionId` routes.
 - **Tasks:**
-  1. Add **Learning Plan** tab / route showing:
-     - **Today's Micro-Task card** (`Concept Brief`, `Active Question`, `3–5 min` estimate, answer box, instant feedback on submit).
-     - **Sequential Queue Preview** (shows upcoming rotating skill topics & `COMPLETED` / `PENDING` / `IMPROVED` progress cleanly).
-     - **Gamification Header & Ledger Drawer** (`Streak count`, `EXP balance`, transparent `"Streak Protected (-50 EXP)"` banner when triggered, `EXP History` table, earned `Badges & Achievements` shelf with shareable summary card).
-  2. Add post-interview link on the Interview Scorecard (`"View Personalised Learning Plan"` + indicator of newly detected weaknesses / unlocked `Weakness Conqueror` badges).
-- **Done when:** Playwright / React Testing Library walkthrough (with mocked API responses) passes end-to-end: view scorecard gaps -> open today's task -> fail empty submit -> pass valid submit (`+25 EXP`, `Streak = 1`) -> reload page (still shows completed state for today, next queued task previewed) -> protection banner displayed clearly when missed-day rollback event occurred.
+  1. Add `frontend/src/api/learning.js` client wrappers matching `client.js` interceptors.
+  2. Build modular UI components under `frontend/src/components/learning/`:
+     - `SagaMap.jsx`: Vertically scrollable centered portrait viewport (`max-w-[460px]` on desktop) with pastel candy-themed illustrated backdrop + subtle scroll parallax layers, bottom-to-top **S-curved winding SVG path** (`Day 1..20`), glowing/pulsing Current node, gold 1–3 star Completed nodes, desaturated Padlock Locked nodes (both unallocated slots and upcoming locked days), auto-scroll camera focus onto the current active Day node on initial load, and anonymized bouncing player + friend avatar pins (`Milestone` badge on milestone nodes).
+     - `ChunkyLevelModal.jsx`: High-contrast rounded modal with dimmed backdrop & CSS spring pop-in animation featuring Ribbon Banner (`Day N`), Objectives icon cards, 3 toggleable Booster buttons with checkmarks, 3-row Friend Mini-Leaderboard, oversized 3D glossy green `"PLAY"` CTA button expanding the inline verification prompt/answer form, and a **Win / Fail state + demo preview toggle** (1–3 animated gold stars filling up + `"NEXT"` button vs `"Out of Moves / Needs Review"` + oversized `"RETRY"` button).
+     - `GamificationDrawer.jsx`: Compact slide-over/tab drawer inside `/learning` for EXP Transaction Ledger, Streak Refill button (`-50 EXP`), Earned Badges, and Timezone / Auto-Protection settings.
+  3. Add `frontend/src/pages/LearningRoadmap.jsx`, register `/learning` route in `App.jsx` & sidebar nav link in `AppLayout.jsx`, and add `"Open Learning Roadmap"` button + newly detected weaknesses / `Weakness Conqueror` highlights in `InterviewScorecard.jsx`.
+- **Done when:** `npm run build` succeeds and Vitest (`@testing-library/react`) suite tests: (a) initial render focuses active node and shows Completed (stars) / Current (pulsing) / Locked (padlock) states accurately (days beyond allocated weaknesses stay locked); (b) clicking Current node opens Chunky Modal -> `"PLAY"` submits answer -> Win state animates gold stars & advances unlock to next node; (c) Fail state shows missing key points & `"RETRY"`; (d) preview toggle switches Win/Fail cleanly; (e) Streak Refill button calls `/streak/refill` and updates EXP/streak HUD.
 
 ---
 
