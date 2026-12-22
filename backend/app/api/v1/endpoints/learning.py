@@ -1,4 +1,4 @@
-"""Learning Plan & Daily Micro-Task Endpoints (Module L3)."""
+"""Learning Plan, Daily Micro-Task & Gamification Endpoints (Modules L3 & L4)."""
 
 from datetime import datetime, timezone
 import logging
@@ -12,26 +12,39 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.learning import (
     DailyLearningTask,
+    ExpTransaction,
+    LearningDailyActivity,
     LearningTaskAttempt,
-    UserLearningProfile,
+    UserBadge,
     UserWeakness,
 )
 from app.models.skill import Skill
 from app.models.user import User
 from app.schemas.learning import (
+    DailyActivitySummary,
+    ExpTransactionSummary,
+    LearningHistoryResponse,
     LearningPlanResponse,
+    LearningPreferencesUpdateRequest,
     LearningTaskSubmitRequest,
     LearningTaskSubmitResponse,
     LearningTaskSummary,
     LearningWeaknessSummary,
     StreakSummary,
     TodayLearningTaskResponse,
+    UserBadgeSummary,
 )
+from app.services.learning.gamification_service import get_gamification_service, resolve_timezone
 from app.services.learning.task_evaluator import task_evaluator
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def get_learning_now() -> datetime:
+    """Dependency returning current UTC time (overridable in clock-frozen tests)."""
+    return datetime.now(timezone.utc)
 
 
 def _to_task_summary(task: DailyLearningTask, skill_name: str) -> LearningTaskSummary:
@@ -54,6 +67,30 @@ def _to_task_summary(task: DailyLearningTask, skill_name: str) -> LearningTaskSu
         attempts_count=task.attempts_count or 0,
         last_attempt_score=task.last_attempt_score,
         completed_at=task.completed_at,
+    )
+
+
+def _to_streak_summary(profile) -> StreakSummary:
+    return StreakSummary(
+        exp_balance=profile.exp_balance,
+        current_streak=profile.current_streak,
+        longest_streak=profile.longest_streak,
+        streak_cycle_id=profile.streak_cycle_id,
+        last_activity_local_date=profile.last_activity_local_date,
+        user_timezone=profile.user_timezone,
+        auto_streak_protection=profile.auto_streak_protection,
+    )
+
+
+def _to_badge_summary(badge: UserBadge) -> UserBadgeSummary:
+    return UserBadgeSummary(
+        id=badge.id,
+        badge_code=badge.badge_code,
+        badge_name=badge.badge_name,
+        category=badge.category,
+        context_key=badge.context_key,
+        metadata_json=dict(badge.metadata_json or {}),
+        awarded_at=badge.awarded_at,
     )
 
 
@@ -91,8 +128,13 @@ def _head_task(db: Session, user_id: UUID) -> Optional[DailyLearningTask]:
 def get_today_learning_task(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    now_utc: datetime = Depends(get_learning_now),
 ):
-    """Strictly read-only (0 LLM calls): return today's active or next queued task."""
+    """Return today's queued micro-task (0 LLM calls) plus idempotent streak rollover state."""
+    gamification = get_gamification_service(db)
+    sync_info = gamification.sync_streak_state(current_user.id, now_utc=now_utc, commit=True)
+    profile = sync_info["profile"]
+
     head = _head_task(db, current_user.id)
     pending_count = (
         db.query(DailyLearningTask)
@@ -111,24 +153,6 @@ def get_today_learning_task(
         .count()
     )
 
-    profile = (
-        db.query(UserLearningProfile)
-        .filter(UserLearningProfile.user_id == current_user.id)
-        .first()
-    )
-    streak_summary = (
-        StreakSummary(
-            exp_balance=profile.exp_balance,
-            current_streak=profile.current_streak,
-            longest_streak=profile.longest_streak,
-            last_activity_local_date=profile.last_activity_local_date,
-            user_timezone=profile.user_timezone,
-            auto_streak_protection=profile.auto_streak_protection,
-        )
-        if profile is not None
-        else StreakSummary()
-    )
-
     task_summary = None
     if head is not None:
         names = _skill_name_map(db, [head.skill_id])
@@ -137,10 +161,11 @@ def get_today_learning_task(
     return TodayLearningTaskResponse(
         has_task=task_summary is not None,
         task=task_summary,
-        completed_today=False,
+        completed_today=sync_info["completed_today"],
         queue_remaining=pending_count,
         open_weaknesses_count=open_weaknesses,
-        streak_summary=streak_summary,
+        protection_notice=sync_info["protection_notice"],
+        streak_summary=_to_streak_summary(profile),
     )
 
 
@@ -215,9 +240,11 @@ def submit_learning_task(
     payload: LearningTaskSubmitRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    now_utc: datetime = Depends(get_learning_now),
 ):
-    """Verify student's daily task explanation and transition task atomically (D10/D11)."""
-    # 1. Idempotent replay check before mutating or re-scoring
+    """Verify task answer and atomically credit EXP, update streak, and unlock milestones (D10/D11)."""
+    gamification = get_gamification_service(db)
+
     existing_attempt = (
         db.query(LearningTaskAttempt)
         .filter(
@@ -228,7 +255,8 @@ def submit_learning_task(
     )
     if existing_attempt is not None:
         task_row = db.query(DailyLearningTask).filter(DailyLearningTask.id == existing_attempt.task_id).first()
-        profile = db.query(UserLearningProfile).filter(UserLearningProfile.user_id == current_user.id).first()
+        sync_info = gamification.sync_streak_state(current_user.id, now_utc=now_utc, commit=False)
+        profile = sync_info["profile"]
         return LearningTaskSubmitResponse(
             task_id=existing_attempt.task_id,
             attempt_id=existing_attempt.id,
@@ -239,8 +267,11 @@ def submit_learning_task(
             missing_points=list(existing_attempt.missing_points or []),
             idempotent_replay=True,
             exp_awarded=0,
-            current_streak=profile.current_streak if profile else 0,
-            exp_balance=profile.exp_balance if profile else 0,
+            current_streak=profile.current_streak,
+            longest_streak=profile.longest_streak,
+            exp_balance=profile.exp_balance,
+            protection_notice=sync_info["protection_notice"],
+            unlocked_badges=[],
         )
 
     task = (
@@ -261,8 +292,15 @@ def submit_learning_task(
         )
 
     eval_result = task_evaluator.evaluate_response(task, payload.user_response)
-    now_utc = datetime.now(timezone.utc)
     next_attempt_num = (task.attempts_count or 0) + 1
+    gamification_outcome = {
+        "exp_awarded": 0,
+        "exp_balance": 0,
+        "current_streak": 0,
+        "longest_streak": 0,
+        "protection_notice": None,
+        "unlocked_badges": [],
+    }
 
     try:
         attempt = LearningTaskAttempt(
@@ -293,8 +331,18 @@ def submit_learning_task(
                     weakness.last_practiced_at = now_utc
                     if weakness.status == "OPEN":
                         weakness.status = "IN_PROGRESS"
+
+            gamification_outcome = gamification.record_task_completion(
+                current_user.id, task, now_utc=now_utc
+            )
         else:
             task.status = "ACTIVE"
+            sync_info = gamification.sync_streak_state(current_user.id, now_utc=now_utc, commit=False)
+            profile = sync_info["profile"]
+            gamification_outcome["exp_balance"] = profile.exp_balance
+            gamification_outcome["current_streak"] = profile.current_streak
+            gamification_outcome["longest_streak"] = profile.longest_streak
+            gamification_outcome["protection_notice"] = sync_info["protection_notice"]
 
         db.commit()
         db.refresh(attempt)
@@ -303,7 +351,6 @@ def submit_learning_task(
         logger.error(f"Database persistence failed while submitting learning task {task_id}: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail="Database persistence failure while saving task attempt")
 
-    profile = db.query(UserLearningProfile).filter(UserLearningProfile.user_id == current_user.id).first()
     return LearningTaskSubmitResponse(
         task_id=task.id,
         attempt_id=attempt.id,
@@ -313,7 +360,97 @@ def submit_learning_task(
         feedback=attempt.feedback,
         missing_points=list(attempt.missing_points or []),
         idempotent_replay=False,
-        exp_awarded=0,
-        current_streak=profile.current_streak if profile else 0,
-        exp_balance=profile.exp_balance if profile else 0,
+        exp_awarded=gamification_outcome["exp_awarded"],
+        current_streak=gamification_outcome["current_streak"],
+        longest_streak=gamification_outcome["longest_streak"],
+        exp_balance=gamification_outcome["exp_balance"],
+        protection_notice=gamification_outcome["protection_notice"],
+        unlocked_badges=[_to_badge_summary(b) for b in gamification_outcome["unlocked_badges"]],
     )
+
+
+@router.get("/history", response_model=LearningHistoryResponse)
+def get_learning_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    now_utc: datetime = Depends(get_learning_now),
+):
+    """Return EXP ledger, daily streak activity, and earned badges."""
+    sync_info = get_gamification_service(db).sync_streak_state(
+        current_user.id, now_utc=now_utc, commit=True
+    )
+    profile = sync_info["profile"]
+
+    tx_rows = (
+        db.query(ExpTransaction)
+        .filter(ExpTransaction.user_id == current_user.id)
+        .order_by(ExpTransaction.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    activity_rows = (
+        db.query(LearningDailyActivity)
+        .filter(LearningDailyActivity.user_id == current_user.id)
+        .order_by(LearningDailyActivity.activity_local_date.desc())
+        .limit(60)
+        .all()
+    )
+    badge_rows = (
+        db.query(UserBadge)
+        .filter(UserBadge.user_id == current_user.id)
+        .order_by(UserBadge.awarded_at.desc())
+        .all()
+    )
+
+    return LearningHistoryResponse(
+        streak_summary=_to_streak_summary(profile),
+        transactions=[
+            ExpTransactionSummary(
+                id=t.id,
+                delta_exp=t.delta_exp,
+                balance_after=t.balance_after,
+                tx_type=t.tx_type,
+                reference_id=t.reference_id,
+                description=t.description,
+                created_at=t.created_at,
+            )
+            for t in tx_rows
+        ],
+        daily_activity=[
+            DailyActivitySummary(
+                activity_local_date=a.activity_local_date,
+                activity_type=a.activity_type,
+                streak_cycle_id=a.streak_cycle_id,
+                streak_day_number=a.streak_day_number,
+                task_id=a.task_id,
+                exp_delta=a.exp_delta,
+            )
+            for a in activity_rows
+        ],
+        badges=[_to_badge_summary(b) for b in badge_rows],
+    )
+
+
+@router.patch("/preferences", response_model=StreakSummary)
+def update_learning_preferences(
+    payload: LearningPreferencesUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update user_timezone or auto_streak_protection with strict timezone validation."""
+    gamification = get_gamification_service(db)
+    profile = gamification._get_or_create_profile_locked(current_user.id)
+
+    if payload.user_timezone is not None:
+        try:
+            resolve_timezone(payload.user_timezone)
+        except ValueError as err:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+        profile.user_timezone = payload.user_timezone.strip()
+
+    if payload.auto_streak_protection is not None:
+        profile.auto_streak_protection = payload.auto_streak_protection
+
+    db.commit()
+    db.refresh(profile)
+    return _to_streak_summary(profile)

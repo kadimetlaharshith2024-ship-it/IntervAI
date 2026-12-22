@@ -39,10 +39,40 @@ class LearningTaskSummary(BaseModel):
     completed_at: Optional[datetime] = None
 
 
+class UserBadgeSummary(BaseModel):
+    id: UUID
+    badge_code: str
+    badge_name: str
+    category: str
+    context_key: str
+    metadata_json: dict = Field(default_factory=dict)
+    awarded_at: datetime
+
+
+class ExpTransactionSummary(BaseModel):
+    id: UUID
+    delta_exp: int
+    balance_after: int
+    tx_type: str
+    reference_id: Optional[str] = None
+    description: str
+    created_at: datetime
+
+
+class DailyActivitySummary(BaseModel):
+    activity_local_date: date
+    activity_type: str
+    streak_cycle_id: int
+    streak_day_number: int
+    task_id: Optional[UUID] = None
+    exp_delta: int
+
+
 class StreakSummary(BaseModel):
     exp_balance: int = 0
     current_streak: int = 0
     longest_streak: int = 0
+    streak_cycle_id: int = 1
     last_activity_local_date: Optional[date] = None
     user_timezone: str = "Asia/Kolkata"
     auto_streak_protection: bool = True
@@ -54,6 +84,7 @@ class TodayLearningTaskResponse(BaseModel):
     completed_today: bool = False
     queue_remaining: int = 0
     open_weaknesses_count: int = 0
+    protection_notice: Optional[str] = None
     streak_summary: StreakSummary = Field(default_factory=StreakSummary)
 
 
@@ -80,4 +111,19 @@ class LearningTaskSubmitResponse(BaseModel):
     idempotent_replay: bool = False
     exp_awarded: int = 0
     current_streak: int = 0
+    longest_streak: int = 0
     exp_balance: int = 0
+    protection_notice: Optional[str] = None
+    unlocked_badges: List[UserBadgeSummary] = Field(default_factory=list)
+
+
+class LearningHistoryResponse(BaseModel):
+    streak_summary: StreakSummary
+    transactions: List[ExpTransactionSummary] = Field(default_factory=list)
+    daily_activity: List[DailyActivitySummary] = Field(default_factory=list)
+    badges: List[UserBadgeSummary] = Field(default_factory=list)
+
+
+class LearningPreferencesUpdateRequest(BaseModel):
+    user_timezone: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    auto_streak_protection: Optional[bool] = None
