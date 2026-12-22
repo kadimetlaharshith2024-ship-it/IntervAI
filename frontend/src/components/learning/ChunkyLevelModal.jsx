@@ -116,31 +116,6 @@ export default function ChunkyLevelModal({
     setSubmitting(true);
     setSubmitError(null);
 
-    // Offline/built-in fallback curriculum nodes score locally without failing network
-    if (task.isLocalMock) {
-      const words = answer.trim().split(/\s+/).length;
-      const passed = words >= 5;
-      const mockRes = {
-        task_id: task.id,
-        attempt_id: `local-${Date.now()}`,
-        score: passed ? 90 : 30,
-        passed,
-        task_status: passed ? 'COMPLETED' : 'ACTIVE',
-        feedback: passed
-          ? 'Strong breakdown! You clearly explained the core mechanism and edge cases.'
-          : 'Write at least a few concrete sentences covering the key ideas below.',
-        missing_points: passed ? [] : task.expected_key_points || [],
-        exp_awarded: passed ? (node.day % 5 === 0 ? 150 : 25) : 0,
-        current_streak: passed ? 6 : 5,
-      };
-      setAttemptResult(mockRes);
-      setPreviewMode(null);
-      setPhase(passed ? 'WIN' : 'FAIL');
-      if (passed && onCompleted) onCompleted(mockRes);
-      setSubmitting(false);
-      return;
-    }
-
     const idempotencyKey =
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()

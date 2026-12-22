@@ -20,8 +20,17 @@ logger = logging.getLogger(__name__)
 
 
 def _normalize_subtopic(raw_label: Optional[str], fallback_display: str) -> Tuple[str, str]:
-    """Return lowercase subtopic_key (<=100) and clean display text (<=120)."""
+    """Return lowercase subtopic_key (<=100) and concise display text (<=120)."""
     cleaned = " ".join((raw_label or "").strip().split())
+    # Strip parenthetical examples and verbose evaluator prefixes for clean task labels
+    cleaned = re.sub(r"\([^)]*\)", "", cleaned).strip()
+    cleaned = re.sub(
+        r"^(?:candidate\s+(?:missed|failed\s+to\s+explain|lacked)|missed|missing|lacks?|specific|lack\s+of\s+understanding\s+of)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip(" :-–—.")
+    cleaned = " ".join(cleaned.split())
     if not cleaned:
         cleaned = " ".join((fallback_display or "Core Concepts").strip().split())
     display = cleaned[:120]
@@ -153,28 +162,34 @@ class WeaknessService:
                 if prev_best is None or (difficulty, score) > (prev_best[1], prev_best[0]):
                     strong_skill_obs[skill.id] = (score, difficulty)
 
-            if score >= weakness_threshold:
+            gap_items = _collect_gap_items(ans)
+            # Extract when score is below weakness threshold OR explicit missing concepts exist below mastery
+            if score >= weakness_threshold and not (score < 85.0 and gap_items):
                 continue
 
-            raw_label = question.question_family or question.category or skill.display_name or skill.canonical_name
-            subtopic_key, subtopic_display = _normalize_subtopic(
-                raw_label,
-                skill.display_name or skill.canonical_name,
-            )
-            bucket_key = (skill.id, subtopic_key)
-            if bucket_key not in grouped_obs:
-                grouped_obs[bucket_key] = {
-                    "skill": skill,
-                    "subtopic_key": subtopic_key,
-                    "subtopic_display": subtopic_display,
-                    "scores": [],
-                    "difficulties": [],
-                    "gaps": [],
-                }
-            bucket = grouped_obs[bucket_key]
-            bucket["scores"].append(score)
-            bucket["difficulties"].append(difficulty)
-            bucket["gaps"].extend(_collect_gap_items(ans))
+            # Split each distinct knowledge gap into its own trackable weakness item (up to 3 per question)
+            gap_labels: List[str] = gap_items[:3] if gap_items else [
+                question.question_family or question.category or skill.display_name or skill.canonical_name
+            ]
+            for gap_label in gap_labels:
+                subtopic_key, subtopic_display = _normalize_subtopic(
+                    gap_label,
+                    skill.display_name or skill.canonical_name,
+                )
+                bucket_key = (skill.id, subtopic_key)
+                if bucket_key not in grouped_obs:
+                    grouped_obs[bucket_key] = {
+                        "skill": skill,
+                        "subtopic_key": subtopic_key,
+                        "subtopic_display": subtopic_display,
+                        "scores": [],
+                        "difficulties": [],
+                        "gaps": [],
+                    }
+                bucket = grouped_obs[bucket_key]
+                bucket["scores"].append(score)
+                bucket["difficulties"].append(difficulty)
+                bucket["gaps"].extend([gap_label] if gap_items else [])
 
         now_utc = datetime.now(timezone.utc)
         created_count = 0

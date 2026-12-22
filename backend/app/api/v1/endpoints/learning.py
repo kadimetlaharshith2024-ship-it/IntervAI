@@ -543,28 +543,6 @@ def get_anonymized_peers(
             )
         )
 
-    # Provide neutral cohort pace markers if DB has fewer than 3 other active learners
-    if len(peers) < 3:
-        pace_nodes = [
-            min(max_nodes, max(1, current_user_day + 2)),
-            min(max_nodes, 5),
-            min(max_nodes, 10),
-        ]
-        pace_scores = [84.0, 78.0, 91.0]
-        for slot_i in range(3 - len(peers)):
-            p_num = len(peers) + 1
-            node = pace_nodes[slot_i % len(pace_nodes)]
-            peers.append(
-                PeerPinSummary(
-                    label=f"Cohort Pace {p_num}",
-                    initials=f"C{p_num}",
-                    color=palette[(p_num - 1) % len(palette)],
-                    day_node=node,
-                    is_milestone_node=node in milestone_nodes,
-                    best_score=pace_scores[slot_i % len(pace_scores)],
-                )
-            )
-
     leaderboard_by_day: Dict[int, List[PeerPinSummary]] = {}
     for day in range(1, max_nodes + 1):
         day_entries = [p for p in peers if p.day_node >= day][:3]

@@ -220,8 +220,9 @@ def test_alias_resolution_tier_priority_and_idempotency(db_session: Session):
         )
         assert len(rows) == 2
         assert rows[0].skill_id == core_skill.id
-        assert rows[0].subtopic_key == "concurrency"
+        assert rows[0].subtopic_key == "thread_lock_invariants"
         assert rows[1].skill_id == tier2_skill.id
+        assert rows[1].subtopic_key == "flexbox_wrapping"
         assert rows[0].priority_score > rows[1].priority_score
 
         # Re-running must be strictly idempotent
@@ -249,11 +250,11 @@ def test_recurrence_and_comparable_difficulty_improvement(db_session: Session):
         db_session.commit()
         assert svc.extract_and_upsert_from_session(s1.id)["created"] == 1
 
-        # Session 2: Recurrent miss on same skill/subtopic increments occurrence & merges gaps
+        # Session 2: Recurrent miss on same gap increments occurrence & keeps row tracked
         s2 = InterviewSession(id=uuid4(), user_id=user.id, resume_id=resume.id, status="COMPLETED")
         db_session.add(s2)
         db_session.flush()
-        _add_slot_answer(db_session, s2.id, resume.id, 1, core_skill.canonical_name, "Transactions", 2, 50.0, gaps=["Gap B"])
+        _add_slot_answer(db_session, s2.id, resume.id, 1, core_skill.canonical_name, "Transactions", 2, 50.0, gaps=["Gap A"])
         _add_slot_answer(db_session, s2.id, resume.id, 2, strong_skill.canonical_name, "SQL", 2, 80.0)
         _add_slot_answer(db_session, s2.id, resume.id, 3, other_skill.canonical_name, "API", 2, 80.0)
         _add_slot_answer(db_session, s2.id, resume.id, 4, strong_skill.canonical_name, "Joins", 2, 80.0)
@@ -262,7 +263,7 @@ def test_recurrence_and_comparable_difficulty_improvement(db_session: Session):
 
         wk = db_session.query(UserWeakness).filter_by(user_id=user.id, skill_id=core_skill.id).first()
         assert wk.occurrence_count == 2
-        assert wk.identified_gaps == ["Gap A", "Gap B"]
+        assert wk.identified_gaps == ["Gap A"]
         assert wk.status == "OPEN"
 
         # Session 3: High score at EASIER difficulty (L1 < baseline L2) must NOT promote to IMPROVED
@@ -350,6 +351,65 @@ def test_background_evaluation_hook_extracts_weaknesses(db_session: Session):
         weaknesses = db_session.query(UserWeakness).filter_by(user_id=user.id).all()
         assert len(weaknesses) == 1
         assert weaknesses[0].skill_id == core_skill.id
-        assert weaknesses[0].subtopic_key == "caching"
+        assert weaknesses[0].subtopic_key == "eviction_policy_details"
+    finally:
+        _cleanup(db_session, user.id, [s.id for s in skills])
+
+
+def test_multiple_gaps_per_question_split_and_allocate_linearly(db_session: Session):
+    from app.models.learning import DailyLearningTask
+    from app.services.learning.plan_service import PlanService
+
+    user, resume, skills, _ = _seed_user_resume_and_skills(db_session)
+    core_skill, _, strong_skill, other_skill = skills
+    try:
+        sess = InterviewSession(id=uuid4(), user_id=user.id, resume_id=resume.id, status="COMPLETED")
+        db_session.add(sess)
+        db_session.flush()
+
+        # Q1 has 2 distinct knowledge gaps on core_skill; Q2 has 1 missing_concept on strong_skill below 85
+        _add_slot_answer(
+            db_session,
+            sess.id,
+            resume.id,
+            1,
+            core_skill.canonical_name,
+            "Backend",
+            2,
+            48.0,
+            gaps=["Deadlock avoidance", "Thread pool exhaustion"],
+        )
+        _add_slot_answer(
+            db_session,
+            sess.id,
+            resume.id,
+            2,
+            strong_skill.canonical_name,
+            "Database",
+            2,
+            78.0,
+            gaps=["Composite index selectivity"],
+        )
+        _add_slot_answer(db_session, sess.id, resume.id, 3, other_skill.canonical_name, "Framework", 2, 90.0)
+        _add_slot_answer(db_session, sess.id, resume.id, 4, other_skill.canonical_name, "Framework", 2, 92.0)
+        db_session.commit()
+
+        res = WeaknessService(db_session).extract_and_upsert_from_session(sess.id)
+        assert res["created"] == 3
+
+        PlanService(db_session).build_or_refresh_plan(user.id, steps_per_weakness=2, max_queue_size=10)
+        tasks = (
+            db_session.query(DailyLearningTask)
+            .filter_by(user_id=user.id)
+            .order_by(DailyLearningTask.queue_position.asc())
+            .all()
+        )
+        assert len(tasks) == 6
+        assert [t.queue_position for t in tasks] == [1, 2, 3, 4, 5, 6]
+        assert {t.subtopic_key for t in tasks} == {
+            "deadlock_avoidance",
+            "thread_pool_exhaustion",
+            "composite_index_selectivity",
+        }
     finally:
         _cleanup(db_session, user.id, [s.id for s in skills])

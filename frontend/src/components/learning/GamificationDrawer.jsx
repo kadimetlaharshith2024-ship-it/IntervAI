@@ -16,18 +16,7 @@ export default function GamificationDrawer({
   if (!open) return null;
 
   const transactions = historyData?.transactions || [];
-  const badges = historyData?.badges || [
-    {
-      id: 'b-demo-1',
-      badge_name: 'Arrays Explorer',
-      category: 'ZONE_CLEAR',
-    },
-    {
-      id: 'b-demo-2',
-      badge_name: '5-Day Flame',
-      category: 'STREAK_MILESTONE',
-    },
-  ];
+  const badges = historyData?.badges || [];
   const recoverable = streakSummary?.recoverable_streak || 0;
   const expBalance = streakSummary?.exp_balance ?? 0;
 

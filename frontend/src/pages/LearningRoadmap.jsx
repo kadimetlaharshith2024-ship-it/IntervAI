@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Backpack, Flame, ShieldCheck, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Backpack, BrainCircuit, Flame, Lock, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   getLearningHistory,
@@ -12,73 +13,15 @@ import SagaMap from '../components/learning/SagaMap';
 import ChunkyLevelModal from '../components/learning/ChunkyLevelModal';
 import GamificationDrawer from '../components/learning/GamificationDrawer';
 
-// Built-in fallback curriculum ensures the Saga World always renders richly without empty/error states
-const DEFAULT_CURRICULUM_TOPICS = [
-  'Two Pointers & Sliding Window',
-  'HashMap Collision & Load Factor',
-  'Prefix Sums & Subarray Tricks',
-  'Monotonic Stack Patterns',
-  'Boss Checkpoint: Arrays & Hashing',
-  'Binary Tree BFS & Level Order',
-  'BST Validate & LCA Traversal',
-  'Binary Tree Traversal Mastery',
-  'Graph Cycle & Topological Sort',
-  'Boss Checkpoint: Trees & Graphs',
-  'Rate Limiter & Token Bucket',
-  'Caching & LRU Eviction',
-  'Consistent Hashing Sharding',
-  'Database Indexing & Isolation',
-  'Boss Checkpoint: System Design',
-];
-
-const DEFAULT_MOCK_PEERS = [
-  {
-    label: 'Ananya',
-    initials: 'AN',
-    color: '#ec4899',
-    day_node: 9,
-    is_milestone_node: false,
-    best_score: 94,
-    tooltip: 'Ananya • Cleared Level 9',
-  },
-  {
-    label: 'Rohan',
-    initials: 'RO',
-    color: '#f59e0b',
-    day_node: 10,
-    is_milestone_node: true,
-    best_score: 91,
-    tooltip: 'Rohan • On Boss Stage',
-  },
-  {
-    label: 'Meera',
-    initials: 'ME',
-    color: '#06b6d4',
-    day_node: 5,
-    is_milestone_node: true,
-    best_score: 89,
-    tooltip: 'Meera • Cleared Boss 5',
-  },
-  {
-    label: 'Kabir',
-    initials: 'KA',
-    color: '#8b5cf6',
-    day_node: 7,
-    is_milestone_node: false,
-    best_score: 86,
-    tooltip: 'Kabir • Exploring Level 7',
-  },
-];
-
 function computeInitials(fullName) {
-  if (!fullName) return 'HK';
+  if (!fullName) return 'ME';
   const parts = fullName.trim().split(/\s+/);
   const letters = parts
     .map((p) => p[0])
     .join('')
     .toUpperCase()
     .slice(0, 2);
-  return letters || 'HK';
+  return letters || 'ME';
 }
 
 export default function LearningRoadmap() {
@@ -87,13 +30,14 @@ export default function LearningRoadmap() {
   const [planData, setPlanData] = useState(null);
   const [historyData, setHistoryData] = useState(null);
   const [peersData, setPeersData] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [selectedNode, setSelectedNode] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [refilling, setRefilling] = useState(false);
   const [bannerMessage, setBannerMessage] = useState(null);
-  const [localClearedCount, setLocalClearedCount] = useState(0);
 
   const loadRoadmapData = useCallback(async (signal) => {
+    setLoading(true);
     try {
       const [today, plan, history, peers] = await Promise.all([
         getTodayLearningTask(signal).catch(() => null),
@@ -106,7 +50,9 @@ export default function LearningRoadmap() {
       if (history) setHistoryData(history);
       if (peers) setPeersData(peers);
     } catch {
-      // Fall back cleanly to built-in curriculum data without breaking UI
+      // Render locked roadmap safely if offline without fake completed nodes
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -116,104 +62,67 @@ export default function LearningRoadmap() {
     return () => controller.abort();
   }, [loadRoadmapData]);
 
-  const hasLiveTasks =
-    (planData?.completed_recent?.length || 0) > 0 ||
-    (planData?.pending_tasks?.length || 0) > 0;
+  const totalNodes = peersData?.max_nodes || 20;
 
-  const totalNodes = hasLiveTasks ? Math.max(15, peersData?.max_nodes || 20) : 15;
-
+  // Build Day 1..totalNodes strictly from real DB tasks; unallocated days stay LOCKED
   const roadmapNodes = useMemo(() => {
-    if (hasLiveTasks) {
-      const completedAsc = [...(planData?.completed_recent || [])].reverse();
-      const pendingQueue = [...(planData?.pending_tasks || [])].sort(
-        (a, b) => a.queue_position - b.queue_position
-      );
+    const completedAsc = [...(planData?.completed_recent || [])].reverse();
+    const pendingQueue = [...(planData?.pending_tasks || [])].sort(
+      (a, b) => a.queue_position - b.queue_position
+    );
 
-      const allocated = [];
-      for (const task of completedAsc) {
-        allocated.push({
-          state: 'COMPLETED',
-          skillName: task.skill_name,
-          title: task.title,
-          task,
-        });
-      }
-      pendingQueue.forEach((task, idx) => {
-        allocated.push({
-          state: idx === 0 ? 'CURRENT' : 'LOCKED_ALLOCATED',
-          skillName: task.skill_name,
-          title: task.title,
-          task,
-        });
+    const allocated = [];
+    for (const task of completedAsc) {
+      allocated.push({
+        state: 'COMPLETED',
+        skillName: task.skill_name,
+        title: task.title,
+        task,
       });
+    }
+    pendingQueue.forEach((task, idx) => {
+      allocated.push({
+        state: idx === 0 ? 'CURRENT' : 'LOCKED_ALLOCATED',
+        skillName: task.skill_name,
+        title: task.title,
+        task,
+      });
+    });
 
-      return Array.from({ length: totalNodes }, (_, i) => {
-        const item = allocated[i];
-        if (item) {
-          return {
-            day: i + 1,
-            isBoss: (i + 1) % 5 === 0,
-            state: item.state,
-            skillName: item.skillName,
-            title: item.title,
-            task: item.task,
-          };
-        }
+    return Array.from({ length: totalNodes }, (_, i) => {
+      const item = allocated[i];
+      if (item) {
         return {
           day: i + 1,
           isBoss: (i + 1) % 5 === 0,
-          state: 'LOCKED_UNALLOCATED',
-          skillName: null,
-          title: DEFAULT_CURRICULUM_TOPICS[i] || `Interview Unlock`,
-          task: null,
+          state: item.state,
+          skillName: item.skillName,
+          title: item.title,
+          task: item.task,
         };
-      });
-    }
-
-    // Rich built-in curriculum when zero live weaknesses exist yet (Level 8 active, 1..7 cleared)
-    const activeDay = Math.min(15, 8 + localClearedCount);
-    return DEFAULT_CURRICULUM_TOPICS.map((topicTitle, idx) => {
-      const day = idx + 1;
-      const state =
-        day < activeDay ? 'COMPLETED' : day === activeDay ? 'CURRENT' : 'LOCKED_ALLOCATED';
-      const taskStatus = state === 'COMPLETED' ? 'COMPLETED' : 'ACTIVE';
+      }
       return {
-        day,
-        isBoss: day % 5 === 0,
-        state,
-        skillName: topicTitle,
-        title: topicTitle,
-        task: {
-          id: `curriculum-${day}`,
-          skill_name: topicTitle,
-          queue_position: day,
-          step_index: 1,
-          task_family: day % 5 === 0 ? 'architecture_tradeoff' : 'core_mechanism',
-          title: topicTitle,
-          concept_brief: `Master ${topicTitle} through a focused 3-5 minute walkthrough covering core invariants, complexity trade-offs, and interview edge cases.`,
-          prompt_text: `Explain how ${topicTitle} works and describe one edge case interviewers commonly test.`,
-          expected_key_points: ['core mechanism', 'time/space complexity', 'edge case'],
-          status: taskStatus,
-          last_attempt_score: state === 'COMPLETED' ? 92 : null,
-          isLocalMock: true,
-        },
+        day: i + 1,
+        isBoss: (i + 1) % 5 === 0,
+        state: 'LOCKED_UNALLOCATED',
+        skillName: null,
+        title: `Day ${i + 1} · Locked`,
+        task: null,
       };
     });
-  }, [hasLiveTasks, planData, totalNodes, localClearedCount]);
+  }, [planData, totalNodes]);
 
   const completedCount = roadmapNodes.filter((n) => n.state === 'COMPLETED').length;
   const allocatedCount = roadmapNodes.filter((n) => n.state !== 'LOCKED_UNALLOCATED').length;
   const streakSummary = todayData?.streak_summary || historyData?.streak_summary || {
-    exp_balance: 1240 + localClearedCount * 25,
-    current_streak: 5 + localClearedCount,
-    longest_streak: 5 + localClearedCount,
+    exp_balance: 0,
+    current_streak: 0,
+    longest_streak: 0,
     recoverable_streak: 0,
     auto_streak_protection: true,
   };
   const protectionNotice = bannerMessage || todayData?.protection_notice;
-
-  const activePeers =
-    peersData?.peers?.length > 0 && hasLiveTasks ? peersData.peers : DEFAULT_MOCK_PEERS;
+  const activePeers = peersData?.peers || [];
 
   const handleRefillStreak = async () => {
     if (refilling) return;
@@ -229,23 +138,18 @@ export default function LearningRoadmap() {
     }
   };
 
-  const handleTaskCompleted = async (result) => {
-    if (result?.task_id?.startsWith?.('curriculum-')) {
-      setLocalClearedCount((c) => c + 1);
-    } else {
-      await loadRoadmapData();
-    }
+  const handleTaskCompleted = async () => {
+    await loadRoadmapData();
   };
 
-  const progressPercent = Math.round((completedCount / totalNodes) * 100);
+  const progressPercent = allocatedCount > 0 ? Math.round((completedCount / allocatedCount) * 100) : 0;
   const userInitials = computeInitials(user?.full_name);
 
   return (
     <div className="relative flex-1 w-full h-full bg-[#0B0F19] text-white overflow-hidden">
-      {/* 1. FLOATING GLASS TOP HUD (Always visible above full-canvas map) */}
+      {/* 1. FLOATING GLASS TOP HUD (Real user EXP, Streak, and Allocation Progress) */}
       <div className="sticky top-0 z-30 px-4 sm:px-6 pt-3 pb-2 pointer-events-none">
         <div className="pointer-events-auto max-w-5xl mx-auto rounded-2xl bg-[#0F172A]/85 backdrop-blur-xl border border-white/15 px-3.5 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.55)] flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Streak & XP Chunky 3D Pills */}
           <div className="flex items-center gap-2.5">
             <div
               data-testid="hud-streak"
@@ -268,25 +172,21 @@ export default function LearningRoadmap() {
             </div>
           </div>
 
-          {/* Center: World Progress Bar */}
           <div className="flex-1 min-w-[200px] max-w-sm space-y-1">
             <div className="flex items-center justify-between text-[11px] font-extrabold text-slate-200">
-              <span>
-                World 1: {hasLiveTasks ? 'Personalised Recovery' : 'DSA & System Foundations'}
-              </span>
+              <span>Personalised Learning Roadmap</span>
               <span className="text-cyan-300">
-                {completedCount}/{hasLiveTasks ? allocatedCount : totalNodes} Cleared
+                {completedCount}/{allocatedCount} Cleared
               </span>
             </div>
             <div className="h-2.5 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden p-0.5">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-violet-400 transition-all duration-500"
-                style={{ width: `${Math.max(4, progressPercent)}%` }}
+                style={{ width: `${progressPercent}%` }}
               />
             </div>
           </div>
 
-          {/* Right: Inventory / Bag Button */}
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -297,6 +197,28 @@ export default function LearningRoadmap() {
             <span>Bag</span>
           </button>
         </div>
+
+        {/* Empty Roadmap Guidance Banner (Shown when 0 weaknesses/tasks are allocated yet) */}
+        {!loading && allocatedCount === 0 && (
+          <div
+            data-testid="empty-roadmap-banner"
+            className="pointer-events-auto max-w-5xl mx-auto mt-2 rounded-2xl bg-slate-900/95 border border-cyan-400/35 px-4 py-2.5 text-slate-100 shadow-lg flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Lock className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+              <span>
+                All {totalNodes} days are locked. Complete a mock interview so IntervAI can turn your detected knowledge gaps into daily quests!
+              </span>
+            </div>
+            <Link
+              to="/interview"
+              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-b from-emerald-400 to-green-600 border border-emerald-200/70 border-b-[4px] border-b-green-900 text-xs font-black text-white flex items-center gap-1.5 hover:-translate-y-0.5 whitespace-nowrap"
+            >
+              <BrainCircuit className="w-3.5 h-3.5" />
+              Start Mock Interview
+            </Link>
+          </div>
+        )}
 
         {/* Broken Streak Refill / Protection Banner */}
         {(streakSummary.recoverable_streak > 0 || protectionNotice) && (
@@ -324,22 +246,26 @@ export default function LearningRoadmap() {
         )}
       </div>
 
-      {/* 2 & 3. FULL-WORKSPACE WINDING SAGA WORLD & SOCIAL PINS */}
-      <SagaMap
-        nodes={roadmapNodes}
-        peers={activePeers}
-        userInitials={userInitials}
-        onSelectNode={(node) => setSelectedNode(node)}
-      />
+      {/* 2 & 3. FULL-WORKSPACE WINDING SAGA WORLD */}
+      {loading ? (
+        <div className="h-[72vh] flex flex-col items-center justify-center gap-3 text-slate-300">
+          <RefreshCw className="w-8 h-8 text-cyan-400 animate-spin" />
+          <p className="text-xs font-bold tracking-wide">Loading your Learning Saga Map...</p>
+        </div>
+      ) : (
+        <SagaMap
+          nodes={roadmapNodes}
+          peers={activePeers}
+          userInitials={userInitials}
+          onSelectNode={(node) => setSelectedNode(node)}
+        />
+      )}
 
       {/* 4. CHUNKY GAME MODAL */}
       {selectedNode && (
         <ChunkyLevelModal
           node={selectedNode}
-          leaderboard={
-            peersData?.leaderboard_by_day?.[selectedNode.day] ||
-            activePeers.slice(0, 3)
-          }
+          leaderboard={peersData?.leaderboard_by_day?.[selectedNode.day] || []}
           onClose={() => setSelectedNode(null)}
           onCompleted={handleTaskCompleted}
         />
