@@ -457,10 +457,15 @@ def evaluate_session_batch(
 
             try:
                 from app.services.learning.weakness_service import get_weakness_service
+                from app.services.learning.plan_service import get_plan_service
+
                 weakness_result = get_weakness_service(db).extract_and_upsert_from_session(session_id)
                 logger.info(f"Weakness extraction for session {session_id}: {weakness_result}")
+                if weakness_result.get("success"):
+                    plan_result = get_plan_service(db).build_or_refresh_plan(session.user_id)
+                    logger.info(f"Learning plan refresh for user {session.user_id}: {plan_result}")
             except Exception as wk_err:
-                logger.warning(f"Failed to extract weaknesses for session {session_id}: {wk_err}")
+                logger.warning(f"Failed to extract weaknesses or refresh learning plan for session {session_id}: {wk_err}")
 
     logger.info(
         f"Batch evaluation complete for session {session_id}: "
