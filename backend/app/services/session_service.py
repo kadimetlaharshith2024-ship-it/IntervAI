@@ -2731,6 +2731,12 @@ class InterviewSessionService:
         from datetime import datetime, timezone
         
         session = self.get_session(session_id, db)
+
+        if session.status in ("ENDED", "COMPLETED", "ABANDONED", "EVALUATING", "EVALUATION_FAILED"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot generate next question: session is already {session.status}.",
+            )
         
         # Get the question plan from session_state
         plan = (session.session_state or {}).get("question_plan", [])
@@ -2824,6 +2830,12 @@ class InterviewSessionService:
         from app.schemas.adaptive_selection import NextQuestionSelectionResult, AdaptiveStrategyType
         
         session = self.get_session(session_id, db)
+
+        if session.status in ("ENDED", "COMPLETED", "ABANDONED", "EVALUATING", "EVALUATION_FAILED"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot preview next question: session is already {session.status}.",
+            )
         
         # Get the question plan from session_state
         plan = (session.session_state or {}).get("question_plan", [])

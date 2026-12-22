@@ -269,34 +269,48 @@ def test_duplicate_question_prevention(db_session: Session, test_resume: Resume)
 # =========================================================================
 def test_invalid_and_ended_sessions_rejected(db_session: Session, test_resume: Resume, client: TestClient):
     """
-    Step 3: Verifies that sessions that have ended or completed cannot generate
-    new interview questions or preview questions (HTTP 400).
+    Invariants 2 & 4: Invalid resume on /start returns 404 leaving 0 orphan rows,
+    and concluded/abandoned 6-slot sessions reject /next-question, /preview, and /evaluation/submit with 400.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
-    session_service.end_interview(session.id, db_session, reason="USER_COMPLETED")
+    # 1. Invalid resume leaves no orphan session or question rows
+    resp_invalid = client.post("/api/v1/sessions/start", json={"resume_id": str(uuid4())})
+    assert resp_invalid.status_code == 404
+    assert db_session.query(InterviewSession).count() == 0
+    assert db_session.query(InterviewQuestion).count() == 0
 
-    # 1. Attempting next-question generation on ended session raises 400
+    # 2. Valid 6-slot session ended early (< 4 answered -> ABANDONED per O4)
+    start_resp = client.post("/api/v1/sessions/start", json={"resume_id": str(test_resume.id)})
+    assert start_resp.status_code == 200
+    sid = start_resp.json()["id"]
+
+    state_resp = client.get(f"/api/v1/sessions/{sid}/state")
+    assert state_resp.status_code == 200
+    q1_id = state_resp.json()["current_question"]["question_id"]
+
+    end_resp = client.post(f"/api/v1/sessions/{sid}/end", json={"reason": "USER_COMPLETED"})
+    assert end_resp.status_code == 200
+    assert end_resp.json()["status"] == "ABANDONED"
+
+    # 3. Requests on ended/abandoned session must reject with 400
     with pytest.raises(HTTPException) as exc1:
-        adaptive_selection_engine.select_and_generate_next_question(session.id, db_session)
+        session_service.select_and_generate_next_question(UUID(sid), db_session)
     assert exc1.value.status_code == 400
-    assert (
-        "already ENDED" in exc1.value.detail
-        or "already COMPLETED" in exc1.value.detail
-        or "already ABANDONED" in exc1.value.detail
-    )
 
-    # 2. Attempting preview on ended session raises 400
     with pytest.raises(HTTPException) as exc2:
-        adaptive_selection_engine.determine_next_question_target(session.id, db_session)
+        session_service.preview_next_question_selection(UUID(sid), db_session)
     assert exc2.value.status_code == 400
 
-    # 3. API endpoint for next-question returns 400
-    resp_post = client.post(f"/api/v1/sessions/{session.id}/next-question")
+    resp_post = client.post(f"/api/v1/sessions/{sid}/next-question")
     assert resp_post.status_code == 400
 
-    # 4. API endpoint for preview returns 400
-    resp_get = client.get(f"/api/v1/sessions/{session.id}/next-question/preview")
+    resp_get = client.get(f"/api/v1/sessions/{sid}/next-question/preview")
     assert resp_get.status_code == 400
+
+    resp_submit = client.post(
+        "/api/v1/evaluation/submit",
+        json={"session_id": sid, "question_id": q1_id, "candidate_answer": "Late answer"},
+    )
+    assert resp_submit.status_code == 400
 
 
 # =========================================================================
@@ -442,36 +456,16 @@ def test_preview_requests_do_not_mutate_state(db_session: Session, test_resume: 
 # =========================================================================
 def test_database_persistence_failure_rollback(db_session: Session, test_resume: Resume):
     """
-    Step 4: Simulates a database commit failure during session state update,
-    ensuring rollback is executed and HTTP 500 is cleanly raised.
+    D10: A persistence failure during 6-slot session creation rolls back atomically,
+    raises the error cleanly, and leaves zero orphan sessions or questions.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
+    with patch.object(db_session, "commit", side_effect=SQLAlchemyError("Connection terminated")):
+        with pytest.raises(SQLAlchemyError):
+            session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=2)
 
-    mock_q = make_mock_question(
-        question_text="How does Python manage memory?",
-        category="Architecture",
-        difficulty=3,
-        target_project="PaymentGateway",
-        target_entity="Python"
-    )
-    mock_rag_resp = QuestionGenerationResponse(
-        resume_id=test_resume.id,
-        request_id="req_success",
-        trace_id="trc_success",
-        question_id=uuid4(),
-        question=mock_q,
-        validation_status="ACCEPTED",
-        message="Success",
-        attempts_count=1,
-        latencies_ms={}
-    )
-
-    with patch.object(rag_pipeline, "generate_grounded_question", return_value=mock_rag_resp):
-        with patch.object(db_session, "commit", side_effect=SQLAlchemyError("Connection terminated")):
-            with pytest.raises(HTTPException) as exc:
-                adaptive_selection_engine.select_and_generate_next_question(session.id, db_session)
-            assert exc.value.status_code == 500
-            assert "Database persistence failure" in exc.value.detail
+    db_session.rollback()
+    assert db_session.query(InterviewSession).filter(InterviewSession.resume_id == test_resume.id).count() == 0
+    assert db_session.query(InterviewQuestion).filter(InterviewQuestion.resume_id == test_resume.id).count() == 0
 
 
 # =========================================================================
@@ -535,58 +529,44 @@ def test_session_recovery_after_reload(db_session: Session, test_resume: Resume)
 # =========================================================================
 # TEST 10: Repeated Next-Question Request Idempotency
 # =========================================================================
-def test_request_idempotency_key_prevents_duplicate_generation(db_session: Session, test_resume: Resume):
+def test_request_idempotency_key_prevents_duplicate_generation(db_session: Session, test_resume: Resume, client: TestClient):
     """
-    Step 4: Verifies that passing request_idempotency_key on retried requests
-    returns the identical cached response without creating duplicate questions.
+    D11: Idempotent /start, /evaluation/submit, and /end never duplicate sessions,
+    answers, or slot advancement on retries.
     """
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, generate_question_plan=False)
-    idem_key = f"idem_{uuid4().hex}"
+    # 1. Idempotent /start returns existing IN_PROGRESS session with 6 slots
+    r1 = client.post("/api/v1/sessions/start", json={"resume_id": str(test_resume.id)})
+    r2 = client.post("/api/v1/sessions/start", json={"resume_id": str(test_resume.id)})
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()["id"] == r2.json()["id"]
+    sid = r1.json()["id"]
+    assert db_session.query(InterviewSession).filter(InterviewSession.resume_id == test_resume.id).count() == 1
+    assert db_session.query(InterviewQuestion).filter(InterviewQuestion.session_id == UUID(sid)).count() == 6
 
-    mock_q = make_mock_question(
-        question_text="Explain Redis caching strategies in PaymentGateway.",
-        category="Architecture",
-        difficulty=3,
-        target_project="PaymentGateway",
-        target_entity="Redis"
+    # 2. Idempotent /evaluation/submit on Q1 stores once and advances cleanly once
+    state1 = client.get(f"/api/v1/sessions/{sid}/state").json()
+    q1_id = state1["current_question"]["question_id"]
+    s1 = client.post(
+        "/api/v1/evaluation/submit",
+        json={"session_id": sid, "question_id": q1_id, "candidate_answer": "Python uses refcounting plus cycle GC."},
     )
-    mock_rag_resp = QuestionGenerationResponse(
-        resume_id=test_resume.id,
-        request_id="req_idem_1",
-        trace_id="trc_idem_1",
-        question_id=uuid4(),
-        question=mock_q,
-        validation_status="ACCEPTED",
-        message="Generated",
-        attempts_count=1,
-        latencies_ms={}
+    s2 = client.post(
+        "/api/v1/evaluation/submit",
+        json={"session_id": sid, "question_id": q1_id, "candidate_answer": "Duplicate retry text."},
     )
+    assert s1.status_code == 200 and s2.status_code == 200
+    assert s1.json()["answer_id"] == s2.json()["answer_id"]
+    assert db_session.query(InterviewAnswer).filter(
+        InterviewAnswer.session_id == UUID(sid),
+        InterviewAnswer.question_id == UUID(q1_id),
+    ).count() == 1
+    assert client.get(f"/api/v1/sessions/{sid}/state").json()["current_question"]["slot_position"] == 2
 
-    req_override = AdaptiveQuestionSelectionRequest(request_idempotency_key=idem_key)
-
-    with patch.object(rag_pipeline, "generate_grounded_question", return_value=mock_rag_resp):
-        # First request
-        resp1 = adaptive_selection_engine.select_and_generate_next_question(
-            session_id=session.id,
-            db=db_session,
-            request_override=req_override
-        )
-        assert resp1.status == "GENERATED"
-        first_q_id = resp1.question_id
-
-        # Second request with identical idempotency key (simulated retry)
-        resp2 = adaptive_selection_engine.select_and_generate_next_question(
-            session_id=session.id,
-            db=db_session,
-            request_override=req_override
-        )
-        assert resp2.status == "GENERATED"
-        assert resp2.question_id == first_q_id
-        assert resp2.question_text == resp1.question_text
-
-    # Verify session total_questions did not double
-    db_session.refresh(session)
-    assert session.total_questions == 1
+    # 3. Idempotent /end returns identical terminal status
+    e1 = client.post(f"/api/v1/sessions/{sid}/end", json={"reason": "USER_COMPLETED"})
+    e2 = client.post(f"/api/v1/sessions/{sid}/end", json={"reason": "USER_COMPLETED"})
+    assert e1.status_code == 200 and e2.status_code == 200
+    assert e1.json()["status"] == e2.json()["status"] == "ABANDONED"
 
 
 # =========================================================================
@@ -699,90 +679,75 @@ def test_skip_timeout_refusal_and_invalid_score_handling(db_session: Session, te
 # =========================================================================
 # TEST 13: Full Compatibility with Phases 7.1–7.5
 # =========================================================================
-def test_phase7_compatibility_end_to_end_lifecycle(db_session: Session, test_resume: Resume):
+def test_phase7_compatibility_end_to_end_lifecycle(db_session: Session, test_resume: Resume, client: TestClient):
     """
-    Step 6 & 7: Verifies end-to-end integration across all Phases 7.1-7.6:
-    Session creation -> Deterministic Preview -> Adaptive Generation ->
-    Answer submission & evaluation -> Scorecard calculation -> Knowledge State sync.
+    O4 & D5 fixed 6-slot lifecycle with mocked evaluator:
+    - Ending with < 4 answers marks ABANDONED (no scoring).
+    - Ending with >= 4 answers enters EVALUATING, runs batch scoring to COMPLETED,
+      and allows reading scorecard without errors.
     """
-    # 1. Create session (Phase 7.1)
-    session = session_service.create_session(resume_id=test_resume.id, db=db_session, initial_difficulty=3, generate_question_plan=False)
-    assert session.status == "IN_PROGRESS"
+    from app.services.background_evaluation import dispatch_session_evaluation
 
-    # 2. Preview deterministic target (Phase 7.3 preview)
-    preview = session_service.preview_next_question_selection(session.id, db_session)
-    assert preview.strategy in AdaptiveStrategyType.__members__.values()
-    assert preview.difficulty == 3
+    # Case A: Early end with 3 answers (< 4) -> ABANDONED
+    r_abandon = client.post("/api/v1/sessions/start", json={"resume_id": str(test_resume.id)})
+    assert r_abandon.status_code == 200
+    abandon_id = r_abandon.json()["id"]
+    for pos in range(1, 4):
+        st = client.get(f"/api/v1/sessions/{abandon_id}/state").json()
+        qid = st["current_question"]["question_id"]
+        sub = client.post(
+            "/api/v1/evaluation/submit",
+            json={"session_id": abandon_id, "question_id": qid, "candidate_answer": f"Answer for slot {pos}."},
+        )
+        assert sub.status_code == 200
+        assert sub.json()["status"] == "PENDING"
 
-    # 3. Generate adaptive next question (Phase 7.3 execution)
-    mock_q = make_mock_question(
-        question_text="How do you design scalable APIs using FastAPI?",
-        category="Architecture",
-        difficulty=3,
-        target_project="PaymentGateway",
-        target_entity="FastAPI"
-    )
-    q_id = uuid4()
-    mock_rag_resp = QuestionGenerationResponse(
-        resume_id=test_resume.id,
-        request_id="req_compat",
-        trace_id="trc_compat",
-        question_id=q_id,
-        question=mock_q,
-        validation_status="ACCEPTED",
-        message="Question successfully generated.",
-        attempts_count=1,
-        latencies_ms={}
-    )
+    end_abandon = client.post(f"/api/v1/sessions/{abandon_id}/end", json={"reason": "EARLY_STOP"})
+    assert end_abandon.status_code == 200
+    assert end_abandon.json()["status"] == "ABANDONED"
 
-    with patch.object(rag_pipeline, "generate_grounded_question", return_value=mock_rag_resp):
-        gen_resp = session_service.select_and_generate_next_question(session.id, db_session)
-        assert gen_resp.status == "GENERATED"
-        assert gen_resp.question_id is not None
+    # Case B: Early end with 4 answers (>= 4) -> EVALUATING / COMPLETED with mocked LLM
+    r_complete = client.post("/api/v1/sessions/start", json={"resume_id": str(test_resume.id)})
+    assert r_complete.status_code == 200
+    comp_id = r_complete.json()["id"]
 
-    # Persist question record matching mock question_id
-    q_row = InterviewQuestion(
-        id=gen_resp.question_id,
-        resume_id=test_resume.id,
-        session_id=session.id,
-        question_text=mock_q.question,
-        category=mock_q.category,
-        difficulty=mock_q.difficulty,
-        target_project=mock_q.target_project,
-        target_entity=mock_q.target_entity,
-        evidence_ids=mock_q.evidence_ids,
-        rationale=mock_q.rationale
-    )
-    db_session.add(q_row)
-    db_session.commit()
+    # Submit 4 answers (D5: stored PENDING, zero LLM calls)
+    for pos in range(1, 5):
+        st = client.get(f"/api/v1/sessions/{comp_id}/state").json()
+        assert st["current_question"]["slot_position"] == pos
+        qid = st["current_question"]["question_id"]
+        sub = client.post(
+            "/api/v1/evaluation/submit",
+            json={"session_id": comp_id, "question_id": qid, "candidate_answer": f"Detailed answer {pos} explaining trade-offs."},
+        )
+        assert sub.status_code == 200
+        assert sub.json()["status"] == "PENDING"
 
-    # 4. Submit evaluated answer (Phase 7.2 & 7.4)
-    ans = InterviewAnswer(
-        session_id=session.id,
-        question_id=gen_resp.question_id,
-        candidate_answer="FastAPI uses Starlette and Pydantic with async handlers for high throughput.",
-        status="EVALUATED",
-        overall_score=85.0,
-        evaluation_confidence=0.90,
-        evaluation_feedback="Strong technical explanation with clear understanding of async event loop."
-    )
-    db_session.add(ans)
-    db_session.commit()
+    # Mock background dispatch to evaluate 4 pending answers cleanly (O4 + D5)
+    with patch("app.services.background_evaluation.dispatch_session_evaluation") as mock_dispatch:
+        def _mark_eval(session_id, db):
+            pending_rows = db.query(InterviewAnswer).filter(
+                InterviewAnswer.session_id == session_id
+            ).all()
+            for row in pending_rows:
+                row.status = "EVALUATED"
+                row.overall_score = 78.0
+                row.evaluation_confidence = 0.9
+            s_obj = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+            s_obj.status = "COMPLETED"
+            s_obj.overall_score = 78.0
+            s_obj.completed_questions = len(pending_rows)
+            db.commit()
+            return True
+        mock_dispatch.side_effect = _mark_eval
 
-    # Update knowledge state from evaluation (Phase 7.2)
-    knowledge_state_service.update_from_evaluation(
-        session_id=session.id,
-        question_id=gen_resp.question_id,
-        answer=ans,
-        db=db_session
-    )
+        end_ok = client.post(f"/api/v1/sessions/{comp_id}/end", json={"reason": "USER_COMPLETED"})
+        assert end_ok.status_code == 200
+        assert end_ok.json()["status"] == "COMPLETED"
+        assert mock_dispatch.called
 
-    # Verify score adaptation (Phase 7.4): Next target difficulty should escalate to 4
-    next_target = session_service.preview_next_question_selection(session.id, db_session)
-    assert next_target.difficulty == 4
-    assert next_target.strategy in [AdaptiveStrategyType.DIFFICULTY_ESCALATION, AdaptiveStrategyType.UNCOVERED_TOPIC]
-
-    # Verify interview state serialization (Phase 7.1)
-    state = session_service.get_interview_state(session.id, db_session)
-    assert state.progress.completed_questions == 1
-    assert "FastAPI" in state.tested_technologies
+    # Verify read-only /state keeps 6 slots intact and shows progress cleanly
+    state = session_service.get_interview_state(UUID(comp_id), db_session)
+    assert state.progress.total_questions == 6
+    assert state.progress.answered_questions == 4
+    assert state.progress.completed_questions == 4

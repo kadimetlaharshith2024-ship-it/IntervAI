@@ -153,6 +153,19 @@ def submit_and_evaluate_answer(
             f"Duplicate submit ignored (idempotent): session={session_id} q={request.question_id} answer={answer.id}"
         )
     else:
+        if session_id is not None:
+            session_row = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+            if session_row is not None and session_row.status in (
+                "ENDED",
+                "COMPLETED",
+                "ABANDONED",
+                "EVALUATING",
+                "EVALUATION_FAILED",
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot submit answer: session is already {session_row.status}.",
+                )
         answer = InterviewAnswer(
             question_id=request.question_id,
             session_id=session_id,

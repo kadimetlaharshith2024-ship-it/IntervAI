@@ -56,7 +56,7 @@ OPEN_ENDED_EXPLORATION_REGEX = re.compile(
 )
 
 DIFFICULTY_WORD_CAPS: Dict[int, int] = {
-    1: 30,
+    1: 25,
     2: 40,
     3: 55,
     4: 70,
@@ -388,9 +388,9 @@ class IndependentGroundingValidator:
         # Candidates failing any deterministic check trigger ZERO embeddings.
         # =====================================================================
 
-        # 0. Word count cap per difficulty level (Phase 2.1)
+        # 0. Word count cap computed upfront and enforced at end of deterministic Part A1
         q_words = len(q_text.split())
-        max_words = DIFFICULTY_WORD_CAPS.get(question.difficulty, 55)
+        max_words = DIFFICULTY_WORD_CAPS.get(question.difficulty, 45)
 
         # 0b. Forbid stacked "and what trade-offs..." on Levels 1 to 3 (Phase 2.1: Must be exactly ONE question)
         if question.difficulty in (1, 2, 3):
@@ -550,6 +550,18 @@ class IndependentGroundingValidator:
                 "assessed_difficulty": estimated_diff,
                 "requested_difficulty": question.difficulty,
                 "difficulty_rationale": self.explain_difficulty_level(q_text, estimated_diff),
+            }
+
+        # 7b. Hard word-count cap per difficulty level (PROJECT_SPEC 4.1)
+        if q_words > max_words:
+            return False, (
+                f"REJECTED: Question word count ({q_words}) exceeds maximum word cap ({max_words}) "
+                f"for Level {question.difficulty}."
+            ), {
+                "code": "word_count_exceeded",
+                "word_count": q_words,
+                "max_words": max_words,
+                "difficulty": question.difficulty,
             }
 
         # =====================================================================

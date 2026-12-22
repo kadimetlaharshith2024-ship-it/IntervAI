@@ -103,22 +103,79 @@ def test_session(db_session: Session, test_user: User, test_resume: Resume):
     return session
 
 
-def test_next_question_on_ended_session_raises_400(db_session: Session, test_session: InterviewSession):
+def test_next_question_on_ended_session_raises_400(db_session: Session, test_session: InterviewSession, test_user):
     """
-    Verifies that calling next question on a session that has been concluded
-    with an end_reason raises 400 Bad Request to prevent corrupting completed sessions.
+    Verifies Invariant 4: requests to advance or submit answers on a concluded/abandoned
+    session raise HTTP 400 and never mutate state.
     """
-    session_service.end_interview(session_id=test_session.id, db=db_session, reason="USER_COMPLETED")
+    from fastapi import BackgroundTasks
+    from app.models.question_bank import QuestionBankQuestion
+    from app.models.skill import ResumeSkill, Skill
+    from app.schemas.evaluation import AnswerSubmissionRequest
+    from app.api.v1.endpoints.evaluation import submit_and_evaluate_answer
+
+    sk = Skill(canonical_name="python", display_name="Python", category="Language", tier=1)
+    db_session.add(sk)
+    db_session.flush()
+    db_session.add(ResumeSkill(resume_id=test_session.resume_id, skill_id=sk.id, extraction_confidence=0.95))
+    for lvl in (1, 2, 3, 4):
+        db_session.add(
+            QuestionBankQuestion(
+                id=uuid4(),
+                question_id=f"P11_PY_L{lvl}_{uuid4().hex[:6]}",
+                skill="python",
+                skill_id=sk.id,
+                topic="Core",
+                difficulty_level=lvl,
+                question_type="concept",
+                question=f"In Python, how does level {lvl} execution work?",
+                expected_concepts=["python"],
+                key_points=["Explain clearly"],
+                is_active=True,
+                source="synthetic_test",
+            )
+        )
+    db_session.commit()
+
+    fixed_sess = session_service.create_session(
+        resume_id=test_session.resume_id,
+        db=db_session,
+        initial_difficulty=2,
+        user_id=test_session.user_id,
+    )
+    q1 = (
+        db_session.query(InterviewQuestion)
+        .filter(InterviewQuestion.session_id == fixed_sess.id, InterviewQuestion.slot_position == 1)
+        .first()
+    )
+    assert q1 is not None
+
+    session_service.end_interview(session_id=fixed_sess.id, db=db_session, reason="USER_COMPLETED")
+    db_session.refresh(fixed_sess)
+    assert fixed_sess.status == "ABANDONED"
 
     with pytest.raises(HTTPException) as exc_info:
         session_service.select_and_generate_next_question(
-            session_id=test_session.id,
+            session_id=fixed_sess.id,
             db=db_session,
-            request_override=AdaptiveQuestionSelectionRequest()
+            request_override=AdaptiveQuestionSelectionRequest(),
         )
-
     assert exc_info.value.status_code == 400
-    assert "already" in exc_info.value.detail.lower()
+    assert "ABANDONED" in exc_info.value.detail
+
+    with pytest.raises(HTTPException) as submit_exc:
+        submit_and_evaluate_answer(
+            request=AnswerSubmissionRequest(
+                session_id=fixed_sess.id,
+                question_id=q1.id,
+                candidate_answer="Attempt after session ended.",
+            ),
+            background_tasks=BackgroundTasks(),
+            db=db_session,
+            current_user=test_user,
+        )
+    assert submit_exc.value.status_code == 400
+    assert "ABANDONED" in submit_exc.value.detail
 
 
 def test_session_ownership_enforcement(db_session: Session, test_session: InterviewSession, other_user: User):
