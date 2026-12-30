@@ -153,7 +153,7 @@ class Settings(BaseSettings):
     LEARNING_MIN_SCORE_GAIN: float = 20.0
     LEARNING_MIN_TASKS_FOR_BADGE: int = 2
     LEARNING_TASK_PASS_SCORE: float = 55.0
-    LEARNING_SAGA_MAP_MAX_NODES: int = 20
+    LEARNING_SAGA_MAP_MAX_NODES: int = 50
     LEARNING_DEFAULT_STEPS_PER_WEAKNESS: int = 3
     LEARNING_DEDUPE_LOOKBACK_TASKS: int = 30
     LEARNING_SIMILARITY_HISTORY_LIMIT: int = 10
@@ -167,7 +167,10 @@ class Settings(BaseSettings):
     STREAK_PROTECTION_COST_EXP: int = 50
     STREAK_MAX_CONSECUTIVE_PROTECTED_DAYS: int = 1
     EXP_TASK_BASE: int = 25
+    EXP_TASK_PERFECT_BONUS: int = 10
     EXP_IMPROVEMENT_BADGE: int = 150
+    LEARNING_READING_TIMER_SECONDS: int = 90
+    LEARNING_TASK_RETRY_COST_EXP: int = 40
     STREAK_MILESTONE_REWARDS: dict[int, tuple[int, str, str]] = {
         10: (100, "STREAK_10", "Consistency Starter"),
         25: (250, "STREAK_25", "Dedicated Learner"),
@@ -175,6 +178,113 @@ class Settings(BaseSettings):
         75: (750, "STREAK_75", "Discipline Master"),
         100: (1200, "STREAK_100", "Elite Achiever"),
     }
+    STREAK_POINTS_PER_DAY: int = 50
+    EXP_TO_STREAK_POINTS_RATE: int = 10
+    REWARDS_ACADEMIC_YEAR_NOTE: str = "Every Academic year the Rewards changes so WORK HARD TO CLAIM THEM"
+    REWARDS_DIR: str = ""
+    REWARDS_CATALOG: list[dict] = [
+        {
+            "code": "BADGE_GOOD_STARTER",
+            "name": "Good Starter",
+            "type": "badge",
+            "cost_sp": 250,
+            "min_days_hint": 5,
+            "description": "First milestone badge for building early daily momentum.",
+            "accent": "emerald",
+            "image_unlocked": "badges/01_good_starter.png",
+            "image_locked": "badges/01_good_starter_locked.png",
+        },
+        {
+            "code": "BADGE_SPECIAL_FOCUS",
+            "name": "Special Focus",
+            "type": "badge",
+            "cost_sp": 500,
+            "min_days_hint": 10,
+            "description": "Awarded for keeping consistent focus across study sessions.",
+            "accent": "cyan",
+            "image_unlocked": "badges/02_special_focus.png",
+            "image_locked": "badges/02_special_focus_locked.png",
+        },
+        {
+            "code": "BADGE_RISING_STAR",
+            "name": "Rising Star",
+            "type": "badge",
+            "cost_sp": 1000,
+            "min_days_hint": 18,
+            "description": "Standout consistency badge for dedicated learners.",
+            "accent": "sky",
+            "image_unlocked": "badges/03_rising_star.png",
+            "image_locked": "badges/03_rising_star_locked.png",
+        },
+        {
+            "code": "BADGE_ELITE_STREAK",
+            "name": "Elite Streak",
+            "type": "badge",
+            "cost_sp": 1750,
+            "min_days_hint": 31,
+            "description": "Proves a full month of steady interview preparation.",
+            "accent": "violet",
+            "image_unlocked": "badges/04_elite_streak.png",
+            "image_locked": "badges/04_elite_streak_locked.png",
+        },
+        {
+            "code": "BADGE_CONSISTENCY_PRO",
+            "name": "Consistency Pro",
+            "type": "badge",
+            "cost_sp": 2500,
+            "min_days_hint": 44,
+            "description": "Earned by learners who turn daily practice into habit.",
+            "accent": "indigo",
+            "image_unlocked": "badges/05_consistency_pro.png",
+            "image_locked": "badges/05_consistency_pro_locked.png",
+        },
+        {
+            "code": "BADGE_DISCIPLINE_MASTER",
+            "name": "Discipline Master",
+            "type": "badge",
+            "cost_sp": 3750,
+            "min_days_hint": 67,
+            "description": "Advanced mastery badge on the road to exclusive merch.",
+            "accent": "amber",
+            "image_unlocked": "badges/06_discipline_master.png",
+            "image_locked": "badges/06_discipline_master_locked.png",
+        },
+        {
+            "code": "BADGE_GRAND_LEGEND",
+            "name": "Grand Legend",
+            "type": "badge",
+            "cost_sp": 4500,
+            "min_days_hint": 81,
+            "description": "Pre-merch legend tier for unwavering consistency.",
+            "accent": "rose",
+            "image_unlocked": "badges/07_grand_legend.png",
+            "image_locked": "badges/07_grand_legend_locked.png",
+        },
+        {
+            "code": "MERCH_TSHIRT",
+            "name": "IntervAI T-Shirt",
+            "type": "merch",
+            "cost_sp": 5500,
+            "min_days_hint": 100,
+            "description": "Exclusive IntervAI T-shirt (requires ~100 days of practice).",
+            "accent": "amber",
+            "image_front": "t-shirt_front.png",
+            "image_back": "t-shirt_back.png",
+            "video_360": "t-shirt_360.mp4",
+        },
+        {
+            "code": "MERCH_HOODIE",
+            "name": "IntervAI Hoodie",
+            "type": "merch",
+            "cost_sp": 9350,
+            "min_days_hint": 170,
+            "description": "Limited IntervAI Hoodie (requires ~170 days of practice).",
+            "accent": "purple",
+            "image_front": "hoodie_front.png",
+            "image_back": "hoodie_back.png",
+            "video_360": "hoodie_360.mp4",
+        },
+    ]
     MILESTONE_BONUS_ONCE_PER_USER: bool = True
     RECOVERY_DOUBLE_TASK_MONTHLY_LIMIT: int = 1
 

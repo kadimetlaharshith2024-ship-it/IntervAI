@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Check, Compass, Crown, Lock, Star, Trophy } from 'lucide-react';
 
 const WORLD_WIDTH = 680;
 const STEP_Y = 128;
 const TOP_PADDING = 150;
-const BOTTOM_PADDING = 135;
+const BOTTOM_PADDING = 64;
 
 export function getBiomeForLevel(level) {
   if (level <= 5) {
@@ -33,10 +34,13 @@ export function getBiomeForLevel(level) {
       accentColor: '#A78BFA',
     };
   }
+  const stageNumber = Math.ceil(level / 5);
+  const startDay = (stageNumber - 1) * 5 + 1;
+  const endDay = stageNumber * 5;
   return {
-    id: 3,
-    title: level <= 15 ? 'Stage 3 (Days 11–15)' : 'Stage 4 (Days 16–20)',
-    subtitle: 'Amber Citadel',
+    id: stageNumber,
+    title: `Stage ${stageNumber} (Days ${startDay}–${endDay})`,
+    subtitle: stageNumber <= 4 ? 'Amber Citadel' : 'Mastery Summit',
     badgeClass: 'from-amber-500/25 to-yellow-500/20 border-amber-400/40 text-amber-200',
     nodeGrad: 'from-amber-300 via-amber-500 to-orange-700',
     nodeBevel: 'border-b-orange-950',
@@ -53,11 +57,12 @@ function computeStarsForScore(score) {
   return 1;
 }
 
-export default function SagaMap({
+function SagaMap({
   nodes = [],
   peers = [],
   userInitials = 'HK',
   onSelectNode,
+  footer = null,
 }) {
   const viewportRef = useRef(null);
   const activeNodeRef = useRef(null);
@@ -65,7 +70,7 @@ export default function SagaMap({
   const [lockedNotice, setLockedNotice] = useState(null);
   const [shakingDay, setShakingDay] = useState(null);
 
-  const nodeCount = nodes.length || 15;
+      const nodeCount = nodes.length || 5;
   const totalHeight = TOP_PADDING + (nodeCount - 1) * STEP_Y + BOTTOM_PADDING;
 
   // S-curved winding coordinates bottom (Level 1) -> top (Level 15+)
@@ -164,7 +169,7 @@ export default function SagaMap({
         ref={viewportRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         data-testid="saga-map-viewport"
-        className="relative w-full h-[calc(100vh-3.5rem)] overflow-y-auto overflow-x-hidden scroll-smooth"
+        className="relative w-full h-full overflow-y-auto overflow-x-hidden scroll-smooth"
       >
         {/* Parallax Multi-Layer Ambient World Background (Grid + Nebulae + Floating Geometrics) */}
         <div className="fixed inset-0 pointer-events-none overflow-hidden">
@@ -194,14 +199,15 @@ export default function SagaMap({
 
         {/* Centered S-Curve Path Stage Inside Full-Bleed Canvas */}
         <div
-          className="relative mx-auto pt-24"
-          style={{ width: `${WORLD_WIDTH}px`, maxWidth: '100%', height: `${totalHeight + 96}px` }}
+          className="relative mx-auto overflow-hidden"
+          style={{ width: `${WORLD_WIDTH}px`, maxWidth: '100%', height: `${totalHeight}px` }}
         >
-          {/* Floating Geometric Crystal Decor Layer (Parallax) */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{ transform: `translateY(${Math.round(scrollTop * 0.15)}px)` }}
-          >
+          {/* Floating Geometric Crystal Decor Layer (Parallax clipped so it never extends scrollHeight below Day 1) */}
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <div
+              className="absolute inset-0"
+              style={{ transform: `translateY(${Math.round(scrollTop * 0.15)}px)` }}
+            >
             {coords.map((pt, idx) => {
               if (idx % 2 === 0) return null;
               const onLeft = pt.x > WORLD_WIDTH / 2;
@@ -223,6 +229,7 @@ export default function SagaMap({
                 </div>
               );
             })}
+            </div>
           </div>
 
           {/* Dual-Layer Glowing S-Curved Winding SVG Path */}
@@ -407,42 +414,55 @@ export default function SagaMap({
                     </span>
                   )}
 
-                  {isLocked ? (
+                {isLocked ? (
                     <div className="flex flex-col items-center leading-none">
                       <Lock className="w-4 h-4 text-slate-300 mb-0.5" />
-                      <span className="text-[10px] font-black text-slate-300">{node.day}</span>
+                      <span className="text-[10px] font-black text-slate-300">Day {node.day}</span>
                     </div>
                   ) : isCompleted ? (
                     <div className="flex flex-col items-center leading-none">
                       <Check className="w-5 h-5 text-white stroke-[3]" />
-                      <span className="text-[10px] font-black text-white/95">{node.day}</span>
+                      <span className="text-[10px] font-black text-white/95">Day {node.day}</span>
                     </div>
                   ) : (
                     <span className="text-2xl font-black text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]">
-                      {node.day}
+                      Day {node.day}
                     </span>
                   )}
                 </button>
 
                 {/* Curved 3-Star Cluster Beneath Completed Nodes */}
                 {isCompleted && (
-                  <div
-                    className="mt-1 flex items-center justify-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-400/40 shadow"
-                    data-testid={`node-stars-${node.day}`}
-                  >
-                    {[1, 2, 3].map((s) => (
-                      <Star
-                        key={s}
-                        className={`w-3.5 h-3.5 ${
-                          s === 2 ? '-translate-y-0.5 scale-110' : ''
-                        } ${
-                          s <= stars
-                            ? 'text-amber-300 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.65)]'
-                            : 'text-slate-600'
-                        }`}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div
+                      className="mt-1 flex items-center justify-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-400/40 shadow"
+                      data-testid={`node-stars-${node.day}`}
+                    >
+                      {[1, 2, 3].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-3.5 h-3.5 ${
+                            s === 2 ? '-translate-y-0.5 scale-110' : ''
+                          } ${
+                            s <= stars
+                              ? 'text-amber-300 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.65)]'
+                              : 'text-slate-600'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    {/* EXP Display on Completed Nodes */}
+                    {node.task?.exp_awarded > 0 && (
+                      <motion.div
+                        className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 text-[10px] font-black tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.6)]"
+                        initial={{ scale: 0, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ type: 'spring', stiffness: 200, damping: 12, delay: 0.3 }}
+                      >
+                        +{node.task.exp_awarded} XP
+                      </motion.div>
+                    )}
+                  </>
                 )}
 
                 {/* Topic Label shown ONLY for allocated interview weakness nodes */}
@@ -463,14 +483,17 @@ export default function SagaMap({
             );
           })}
         </div>
+
+        {/* Bottom End of Map: Rewards Pipeline (no scroll space below) */}
+        {footer}
       </div>
 
-      {/* Floating Bottom-Right "Jump to Current" Button */}
+      {/* Floating Bottom-Left "Jump to Current" Button */}
       <button
         type="button"
         onClick={() => scrollToCurrent('smooth')}
         data-testid="jump-to-current"
-        className="fixed bottom-6 right-6 z-30 px-4 py-2.5 rounded-2xl bg-gradient-to-b from-cyan-400 to-indigo-600 border border-cyan-200/70 border-b-[5px] border-b-indigo-950 text-xs font-black text-white shadow-[0_12px_28px_rgba(6,182,212,0.45)] flex items-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[2px] cursor-pointer"
+        className="absolute bottom-6 left-6 z-30 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 border border-cyan-300/60 text-xs font-bold text-white shadow-[0_10px_28px_rgba(6,182,212,0.35)] flex items-center gap-2 hover:-translate-y-0.5 active:translate-y-0.5 transition-all cursor-pointer"
       >
         <Compass className="w-4 h-4" />
         <span>Jump to Current</span>
@@ -478,3 +501,5 @@ export default function SagaMap({
     </div>
   );
 }
+
+export default React.memo(SagaMap);

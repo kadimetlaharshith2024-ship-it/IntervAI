@@ -12,6 +12,7 @@ from app.services.learning.task_generator import get_eligible_families_for_skill
 from app.services.learning.task_validator import (
     check_semantic_duplicate_for_skill,
     compute_normalized_hash,
+    get_task_prompt_text,
     validate_task_prompt_structure,
 )
 
@@ -159,10 +160,11 @@ def test_circular_rotation_and_family_diversity(db_session: Session):
         # Tier-1 skills appear ahead of Tier-2 markup skill in round 1
         assert tasks[2].skill_id == s_markup.id
 
-        # Every task obeys <= 35 words and unique hashes
+        # Every task obeys <= 35 words on its primary prompt and unique hashes
         assert len({t.normalized_hash for t in tasks}) == 6
         for t in tasks:
-            assert len(t.prompt_text.split()) <= 35
+            assert len(get_task_prompt_text(t).split()) <= 35
+            assert len(t.mcq_questions or []) == 3
             assert len(t.expected_key_points) >= 2
 
         # Same skill never repeats the same task_family across step 1 and step 2
@@ -235,7 +237,8 @@ def test_hybrid_refresh_preserves_progress_and_cancels_improved(db_session: Sess
         db_session.commit()
 
         res = PlanService(db_session).build_or_refresh_plan(user.id, steps_per_weakness=2, max_queue_size=6)
-        assert res["cancelled"] == 1  # remaining PENDING task of w1
+        # Permanently assigned days (Days 1-3) are never cancelled or shifted when a weakness improves
+        assert res["cancelled"] == 0
 
         db_session.expire_all()
         t0 = db_session.query(DailyLearningTask).filter_by(id=initial[0].id).first()
@@ -261,7 +264,8 @@ def test_hybrid_refresh_preserves_progress_and_cancels_improved(db_session: Sess
 def test_semantic_similarity_blocks_near_duplicate():
     past = [
         DailyLearningTask(
-            prompt_text="How does indexing speed up queries in SynthStore under read load?",
+            title="Indexing Speed",
+            mcq_questions=[{"question": "How does indexing speed up queries in SynthStore under read load?"}],
         )
     ]
     is_dup, _, sim = check_semantic_duplicate_for_skill(
@@ -277,6 +281,65 @@ def test_semantic_similarity_blocks_near_duplicate():
         threshold=0.80,
     )
     assert is_dup_other is False
+
+
+def test_full_queue_evicts_tail_pending_for_new_interview_weaknesses(db_session: Session):
+    user, skills = _seed_l2_user_and_skills(db_session)
+    s_backend, s_db, s_markup, s_extra = skills
+    try:
+        w_old = UserWeakness(
+            user_id=user.id,
+            skill_id=s_backend.id,
+            subtopic_key="old_gap",
+            subtopic_display="Old Gap",
+            baseline_difficulty=2,
+            baseline_score=45.0,
+            latest_score=45.0,
+            severity_score=55.0,
+            priority_score=75.0,
+            status="OPEN",
+        )
+        db_session.add(w_old)
+        db_session.commit()
+
+        PlanService(db_session).build_or_refresh_plan(user.id, steps_per_weakness=3, max_queue_size=3)
+        assert (
+            db_session.query(DailyLearningTask)
+            .filter_by(user_id=user.id, status="PENDING")
+            .count()
+            == 3
+        )
+
+        # New interview finds a new weakness while queue is already full at max_queue_size=3
+        w_new = UserWeakness(
+            user_id=user.id,
+            skill_id=s_db.id,
+            subtopic_key="new_gap",
+            subtopic_display="New Gap",
+            baseline_difficulty=2,
+            baseline_score=35.0,
+            latest_score=35.0,
+            severity_score=65.0,
+            priority_score=85.0,
+            status="OPEN",
+        )
+        db_session.add(w_new)
+        db_session.commit()
+
+        res = PlanService(db_session).build_or_refresh_plan(user.id, steps_per_weakness=3, max_queue_size=3)
+        assert res["created"] >= 1
+        queued_skills = {
+            t.skill_id
+            for t in db_session.query(DailyLearningTask)
+            .filter(
+                DailyLearningTask.user_id == user.id,
+                DailyLearningTask.status.in_(["ACTIVE", "PENDING"]),
+            )
+            .all()
+        }
+        assert s_db.id in queued_skills
+    finally:
+        _cleanup_l2(db_session, user.id, [s.id for s in skills])
 
 
 def test_learning_services_contain_zero_hardcoded_tech_names():

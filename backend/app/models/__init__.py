@@ -1,5 +1,6 @@
 from app.core.database import Base
 from app.models.user import User
+from app.models.admin import Shortlisting
 from app.models.resume import Resume
 from app.models.project import Project
 from app.models.skill import Skill, ResumeSkill, UserSkillLevel
@@ -15,11 +16,14 @@ from app.models.learning import (
     ExpTransaction,
     LearningDailyActivity,
     UserBadge,
+    StreakPointTransaction,
+    RewardRedemption,
 )
 
 __all__ = [
     "Base",
     "User",
+    "Shortlisting",
     "Resume",
     "Project",
     "Skill",
@@ -45,4 +49,6 @@ __all__ = [
     "ExpTransaction",
     "LearningDailyActivity",
     "UserBadge",
+    "StreakPointTransaction",
+    "RewardRedemption",
 ]

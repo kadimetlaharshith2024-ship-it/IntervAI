@@ -10,6 +10,8 @@ import {
   BrainCircuit,
   History,
   Map,
+  Award,
+  GraduationCap,
   Menu,
   X,
   ChevronDown,
@@ -17,9 +19,23 @@ import {
   PanelLeft,
 } from 'lucide-react';
 import ThemeToggle from './ui/ThemeToggle';
+import { getRewardsCatalog } from '../api/learning';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const SIDEBAR_STORAGE_KEY = 'intervai_sidebar_collapsed';
+
+function resolveBackendOrigin() {
+  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+  return apiUrl.replace(/\/api\/v1\/?$/, '');
+}
+
+function buildMediaUrl(relativePath) {
+  if (!relativePath) return null;
+  if (relativePath.startsWith('http://') || relativePath.startsWith('https://')) {
+    return relativePath;
+  }
+  return `${resolveBackendOrigin()}${relativePath}`;
+}
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
@@ -29,6 +45,7 @@ export default function AppLayout() {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const [topBadge, setTopBadge] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
@@ -38,6 +55,40 @@ export default function AppLayout() {
   });
 
   const profileMenuRef = useRef(null);
+
+  // Fetch highest-tier redeemed badge to show beside user name in the top-left profile
+  useEffect(() => {
+    if (!user) {
+      setTopBadge(null);
+      return;
+    }
+
+    let isMounted = true;
+    const loadTopBadge = async () => {
+      try {
+        const data = await getRewardsCatalog();
+        if (!isMounted) return;
+        const redeemedBadges = (data?.rewards || []).filter(
+          (item) => item.type === 'badge' && item.redeemed && item.badge_image_url
+        );
+        if (redeemedBadges.length === 0) {
+          setTopBadge(null);
+          return;
+        }
+        redeemedBadges.sort((a, b) => Number(b.cost_sp) - Number(a.cost_sp));
+        setTopBadge(redeemedBadges[0]);
+      } catch {
+        // Keep existing badge state on transient errors
+      }
+    };
+
+    loadTopBadge();
+    window.addEventListener('intervai:rewards-updated', loadTopBadge);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('intervai:rewards-updated', loadTopBadge);
+    };
+  }, [user?.id]);
 
   // Close menus on route change
   useEffect(() => {
@@ -87,10 +138,13 @@ export default function AppLayout() {
     { to: '/resumes', label: 'Resumes', icon: FileText },
     { to: '/interview', label: 'Practice', icon: BrainCircuit },
     { to: '/learning', label: 'Learning Map', icon: Map },
+    { to: '/rewards', label: 'Rewards', icon: Award },
     { to: '/history', label: 'History', icon: History },
+    { to: '/profile', label: 'Profile', icon: GraduationCap },
   ];
 
   const isLearningRoute = location.pathname.startsWith('/learning');
+  const isRewardsRoute = location.pathname.startsWith('/rewards');
   const getPageTitle = () => {
     const path = location.pathname;
     if (path.startsWith('/dashboard')) return 'Overview';
@@ -99,12 +153,14 @@ export default function AppLayout() {
     if (path.startsWith('/interview/')) return 'Interview Cockpit';
     if (path.startsWith('/interview')) return 'Practice Interview';
     if (path.startsWith('/learning')) return 'Learning Saga Map';
+    if (path.startsWith('/rewards')) return 'Rewards';
     if (path.startsWith('/history')) return 'Practice History';
+    if (path.startsWith('/profile')) return 'Student Profile';
     return 'Platform';
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#090B0F] text-slate-800 dark:text-slate-200 transition-colors duration-150">
+    <div className={`flex ${isLearningRoute ? 'h-screen' : 'min-h-screen'} bg-slate-50 dark:bg-[#090B0F] text-slate-800 dark:text-slate-200 transition-colors duration-150`}>
       {/* =========================================================================
           DESKTOP SIDEBAR (FIXED VIEWPORT HEIGHT, STRUCTURED TOP-TO-BOTTOM)
          ========================================================================= */}
@@ -164,8 +220,17 @@ export default function AppLayout() {
                   {getInitials(user.full_name)}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {user.full_name || 'Candidate'}
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{user.full_name || 'Candidate'}</span>
+                    {topBadge?.badge_image_url && (
+                      <img
+                        src={buildMediaUrl(topBadge.badge_image_url)}
+                        alt={topBadge.name}
+                        title={topBadge.name}
+                        data-testid="topbar-user-badge"
+                        className="w-4.5 h-4.5 object-contain flex-shrink-0"
+                      />
+                    )}
                   </p>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                     {user.email}
@@ -182,10 +247,17 @@ export default function AppLayout() {
                 <button
                   type="button"
                   onClick={() => setProfileDropdownOpen((prev) => !prev)}
-                  title={`${user.full_name || 'Candidate'} (${user.email})`}
-                  className="w-8 h-8 rounded-lg bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shadow-2xs hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
+                  title={`${user.full_name || 'Candidate'}${topBadge ? ` — ${topBadge.name}` : ''} (${user.email})`}
+                  className="relative w-8 h-8 rounded-lg bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shadow-2xs hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
                 >
                   {getInitials(user.full_name)}
+                  {topBadge?.badge_image_url && (
+                    <img
+                      src={buildMediaUrl(topBadge.badge_image_url)}
+                      alt={topBadge.name}
+                      className="w-4 h-4 object-contain absolute -bottom-1 -right-1 drop-shadow"
+                    />
+                  )}
                 </button>
               </div>
             )}
@@ -352,8 +424,16 @@ export default function AppLayout() {
                     {getInitials(user.full_name)}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                      {user.full_name}
+                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{user.full_name}</span>
+                      {topBadge?.badge_image_url && (
+                        <img
+                          src={buildMediaUrl(topBadge.badge_image_url)}
+                          alt={topBadge.name}
+                          title={topBadge.name}
+                          className="w-4.5 h-4.5 object-contain flex-shrink-0"
+                        />
+                      )}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {user.email}
@@ -405,7 +485,9 @@ export default function AppLayout() {
         <main
           className={
             isLearningRoute
-              ? 'flex-1 w-full bg-[#0B0F19] relative flex flex-col'
+              ? 'flex-1 w-full h-full bg-[#0B0F19] relative flex flex-col min-h-0'
+              : isRewardsRoute
+              ? 'flex-1 w-full bg-[#090E1A]'
               : 'flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6'
           }
         >

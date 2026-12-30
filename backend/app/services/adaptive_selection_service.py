@@ -16,10 +16,7 @@ from app.models.interview import InterviewSession, InterviewQuestion, InterviewA
 from app.models.relationship import Relationship
 from app.models.rag import ResumeClaim, ResumeChunk
 from app.models.project import Project
-from app.services.question_bank_service import get_question_bank_service
-from app.services.slot_state_machine import SlotStateMachine, SlotStatus
-from app.services.fast_routing_evaluator import FastRoutingEvaluator, RoutingAction, RoutingResult, create_fast_routing_evaluator
-from app.services.fallback_logging import check_session_skill_coverage, log_fallback_skill
+from app.services.question_bank_service import question_bank_service
 from app.schemas.adaptive_selection import (
     AdaptiveStrategyType,
     NextQuestionSelectionResult,
@@ -27,7 +24,6 @@ from app.schemas.adaptive_selection import (
     AdaptiveNextQuestionResponse,
 )
 from app.schemas.rag import QuestionGenerationRequest, QuestionGenerationResponse
-from app.schemas.question_bank import QuestionBankSelectionRequest
 from app.schemas.knowledge_state import (
     TopicCoverageStatus,
     ClaimVerificationStatus,
@@ -132,44 +128,6 @@ class AdaptiveSelectionEngine:
     knowledge state, demonstrated gaps, claim verification, relationship reasoning,
     score-based adaptive difficulty, confidence guards, and duplicate-prevention guardrails.
     """
-
-    def __init__(self, force_mock_routing: bool = False):
-        """Initialize the engine with fast routing evaluator."""
-        self.force_mock_routing = force_mock_routing
-        self._routing_evaluator = None
-    
-    def _get_routing_evaluator(self) -> FastRoutingEvaluator:
-        """Lazy-initialize the fast routing evaluator."""
-        if self._routing_evaluator is None:
-            self._routing_evaluator = create_fast_routing_evaluator(force_mock=self.force_mock_routing)
-        return self._routing_evaluator
-
-    def evaluate_answer_for_routing(
-        self,
-        question: InterviewQuestion,
-        answer: InterviewAnswer,
-        db: Session
-    ) -> RoutingResult:
-        """
-        Evaluate a candidate answer using fast routing evaluator.
-        Returns routing action (harder/same/easier/probe_weak_area/new_skill).
-        Runs in ~2-3s with embedding fallback.
-        """
-        evaluator = self._get_routing_evaluator()
-        
-        # Build question data for evaluator
-        question_data = {
-            "question": question.question_text,
-            "expected_concepts": question.evidence_ids or [],  # Use evidence_ids as key points proxy
-            "key_points": question.evidence_ids or [],
-            "evaluation_rubric": {},
-            "difficulty": question.difficulty,
-            "category": question.category,
-        }
-        
-        answer_text = answer.candidate_answer or ""
-        
-        return evaluator.evaluate(question_data, answer_text)
 
     def determine_next_question_target(
         self,
@@ -466,47 +424,6 @@ class AdaptiveSelectionEngine:
             performance_signal = "NO_EVALUATION"
             target_difficulty = curr_diff
             adaptation_rationale = f"No evaluated answers available yet. Retaining difficulty {curr_diff}."
-
-        # =========================================================================
-        # FAST ROUTING INTEGRATION
-        # Use fast routing evaluation result to adjust difficulty and guide topic selection
-        # =========================================================================
-        routing_result = (session.session_state or {}).get("last_routing_result")
-        if routing_result:
-            routing_action = routing_result.get("action")
-            routing_score = routing_result.get("score", 5.0)
-            routing_confidence = routing_result.get("confidence", 0.5)
-            key_points_missed = routing_result.get("key_points_missed", [])
-            fallback_used = routing_result.get("fallback_used", False)
-            
-            # Only use routing result if it's recent (within this session's latest answer)
-            # and has reasonable confidence
-            if routing_confidence >= 0.4:
-                routing_rationale = f"Fast routing evaluation: {routing_action} (score={routing_score}/10, confidence={routing_confidence:.2f}). {routing_result.get('reasoning', '')}"
-                
-                if routing_action == "harder" and target_difficulty < config.max_difficulty:
-                    target_difficulty = min(config.max_difficulty, target_difficulty + 1)
-                    performance_signal = "ROUTING_HARDER"
-                    adaptation_rationale = routing_rationale
-                elif routing_action == "easier" and target_difficulty > config.min_difficulty:
-                    target_difficulty = max(config.min_difficulty, target_difficulty - 1)
-                    performance_signal = "ROUTING_EASIER"
-                    adaptation_rationale = routing_rationale
-                elif routing_action == "probe_weak_area" and key_points_missed:
-                    performance_signal = "ROUTING_PROBE_WEAK"
-                    # Store missed key points for topic selection
-                    adaptation_rationale = f"Fast routing: probe weak areas ({', '.join(key_points_missed[:3])}). {routing_result.get('reasoning', '')}"
-                elif routing_action == "new_skill":
-                    performance_signal = "ROUTING_NEW_SKILL"
-                    adaptation_rationale = f"Fast routing: candidate struggled, switching to new skill area. {routing_result.get('reasoning', '')}"
-                # For "same" action, keep current target_difficulty
-                else:
-                    performance_signal = "ROUTING_SAME"
-                    adaptation_rationale = routing_rationale
-                
-                # If fallback was used, note it but still apply the action
-                if fallback_used:
-                    adaptation_rationale += " [FastEmbed fallback used]"
 
         # 5. Helper sets of already asked scopes to avoid duplicates
         asked_topic_categories: Set[Tuple[str, str]] = set()
@@ -944,26 +861,28 @@ class AdaptiveSelectionEngine:
                         # Check if question bank has available questions for this skill/difficulty
                         # Only apply in skills phase
                         if is_skills_phase():
+                            from app.services.question_bank_service import question_bank_service
+                            from app.schemas.question_bank import QuestionBankSelectionRequest
+
                             try:
-                                from sqlalchemy import inspect
-                                inspector = inspect(db.bind)
-                                if "question_bank_questions" not in inspector.get_table_names():
-                                    # Question bank not initialized (e.g., SQLite test DB), skip QB check
-                                    pass
-                                else:
-                                    qb_selection = get_question_bank_service(db).select_questions_for_candidate(
-                                        QuestionBankSelectionRequest(
-                                            candidate_skills=[norm_name],
-                                            difficulties=[target_difficulty],
-                                            count=1,
-                                            candidate_id=None
-                                        )
-                                    )
-                                    if not qb_selection.slots:
-                                        continue  # No questions in bank for this skill/difficulty
+                                qb_selection = question_bank_service.select_questions_for_candidate(
+                                    db,
+                                    QuestionBankSelectionRequest(
+                                        candidate_skills=[norm_name],
+                                        difficulties=[target_difficulty],
+                                        count=1,
+                                        candidate_id=None,
+                                    ),
+                                )
+                                if not qb_selection.slots:
+                                    continue  # Skip topics with no bank question at this difficulty.
                             except Exception:
-                                # If question bank unavailable or error, skip QB check but don't skip topic
-                                pass
+                                # If the question bank is unavailable or errors, skip this topic.
+                                logger.exception(
+                                    "Question-bank availability check failed for skill '%s'",
+                                    norm_name,
+                                )
+                                continue
                         uncovered_topics.append((t_name, t_val))
 
             if uncovered_topics and excluded_topics:
@@ -1014,7 +933,7 @@ class AdaptiveSelectionEngine:
                     chosen_cat = "Fundamentals"
                     rationale_text = (
                         f"Topic '{chosen_topic_name}' ({chosen_type}) is part of candidate's project experience but being assessed "
-                        f"as a conceptual skill question in the skills phase (Q1-4) for interview breadth coverage."
+                        f"as a conceptual skill question in the skills phase (Q1-4)."
                     )
                 else:
                     chosen_cat = "Architecture"
@@ -1524,112 +1443,6 @@ class AdaptiveSelectionEngine:
             except Exception as cl_err:
                 logger.debug(f"Failed to clear prefetch_in_flight: {cl_err}")
 
-    def _select_skill_question_with_widening(
-        self,
-        db: Session,
-        session: InterviewSession,
-        skill_name: str,
-        target_difficulty: int,
-    ) -> Optional[Any]:
-        """Select a skill question with D2 widening; return None only if the bank is empty."""
-        from app.models.question_bank import QuestionBankQuestion
-        from app.models.skill import ResumeSkill, Skill
-
-        qb_service = get_question_bank_service(db)
-        existing_rows = (
-            db.query(InterviewQuestion.validation_details)
-            .filter(InterviewQuestion.session_id == session.id)
-            .all()
-        )
-        excluded_qb_ids: List[UUID] = []
-        for (details,) in existing_rows:
-            if isinstance(details, dict) and details.get("question_bank_id"):
-                try:
-                    excluded_qb_ids.append(UUID(str(details["question_bank_id"])))
-                except (ValueError, TypeError):
-                    pass
-
-        # 1. Exact target skill with adjacent-level fallback enabled
-        qb_selection = qb_service.select_questions_for_candidate(
-            QuestionBankSelectionRequest(
-                candidate_skills=[skill_name],
-                difficulties=[target_difficulty],
-                count=1,
-                candidate_id=None,
-                exclude_question_ids=excluded_qb_ids or None,
-                fallback_to_adjacent_levels=True,
-            )
-        )
-        if qb_selection.slots and qb_selection.slots[0].question is not None:
-            return qb_selection.slots[0].question
-
-        # 2. D2 widening across candidate's other stored resume skills
-        resume_skill_rows = (
-            db.query(Skill.canonical_name)
-            .join(ResumeSkill, ResumeSkill.skill_id == Skill.id)
-            .filter(ResumeSkill.resume_id == session.resume_id)
-            .order_by(Skill.canonical_name.asc())
-            .all()
-        )
-        target_lower = skill_name.strip().lower()
-        other_skills = [
-            name for (name,) in resume_skill_rows
-            if name and name.strip().lower() != target_lower
-        ]
-        if other_skills:
-            widened_sel = qb_service.select_questions_for_candidate(
-                QuestionBankSelectionRequest(
-                    candidate_skills=other_skills,
-                    difficulties=[target_difficulty],
-                    count=1,
-                    candidate_id=None,
-                    exclude_question_ids=excluded_qb_ids or None,
-                    fallback_to_adjacent_levels=True,
-                )
-            )
-            if widened_sel.slots and widened_sel.slots[0].question is not None:
-                logger.warning(
-                    f"D2 widening (candidate skills) for skill '{skill_name}' -> "
-                    f"'{widened_sel.slots[0].question.skill}'"
-                )
-                return widened_sel.slots[0].question
-
-        # 3. D2 widening across ANY active question in a non-empty bank
-        max_level = getattr(settings, "MAX_QUESTION_LEVEL", 4)
-        base_query = db.query(QuestionBankQuestion).filter(
-            QuestionBankQuestion.is_active == True
-        )
-        candidates = (
-            base_query.filter(
-                QuestionBankQuestion.difficulty_level <= max_level,
-                ~QuestionBankQuestion.id.in_(excluded_qb_ids) if excluded_qb_ids else True,
-            ).all()
-        )
-        if not candidates:
-            candidates = base_query.filter(
-                QuestionBankQuestion.difficulty_level <= max_level
-            ).all()
-        if not candidates:
-            candidates = base_query.all()
-
-        if not candidates:
-            return None
-
-        candidates.sort(
-            key=lambda q: (
-                abs((q.difficulty_level or target_difficulty) - target_difficulty),
-                q.difficulty_level or 0,
-                q.usage_count or 0,
-                str(q.id),
-            )
-        )
-        chosen = candidates[0]
-        logger.warning(
-            f"D2 widening (bank-wide) for skill '{skill_name}' at L{target_difficulty} -> "
-            f"'{chosen.skill}' at L{chosen.difficulty_level}"
-        )
-        return chosen
-
     def select_and_generate_next_question(
         self,
         session_id: UUID,
@@ -1841,15 +1654,6 @@ class AdaptiveSelectionEngine:
                     db.rollback()
                     logger.error(f"Persistence error while consuming prefetch for session {session_id}: {c_err}", exc_info=True)
                     raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
-                
-                # Record question usage for the question bank question
-                # The question bank question ID is stored in consumed_data["question_id"]
-                get_question_bank_service(db).record_question_usage(
-                    db=db,
-                    question_id=consumed_data["question_id"],
-                    session_id=session.id,
-                    candidate_id=session.user_id,
-                )
 
                 t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                 resp = AdaptiveNextQuestionResponse(
@@ -2001,11 +1805,7 @@ class AdaptiveSelectionEngine:
                             rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level")
                         )
                         db.add(new_q)
-                    
-                    # Prefetched project questions are pre-generated
-                    # Transition directly to READY
-                    SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
-                    
+
                     try:
                         db.commit()
                         db.refresh(session)
@@ -2013,9 +1813,7 @@ class AdaptiveSelectionEngine:
                         db.rollback()
                         logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
                         raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
-                    
-                    # Project question - do not record in question bank usage
-                    
+
                     t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
                     resp = AdaptiveNextQuestionResponse(
                         session_id=session.id,
@@ -2113,33 +1911,26 @@ class AdaptiveSelectionEngine:
             
             if is_skills_phase and selection.target_entity:
                 # Use Question Bank for Skills phase questions
+                from app.services.question_bank_service import question_bank_service
+                from app.schemas.question_bank import QuestionBankSelectionRequest
                 
                 # Get skill name from target_entity (already canonicalized)
                 skill_name = selection.target_entity
                 
-                # Ensure target_difficulty is defined (fallback to current difficulty)
-                if 'target_difficulty' not in locals() and 'target_difficulty' not in globals():
-                    target_difficulty = session.current_difficulty
-                
                 try:
-                    qb_question = self._select_skill_question_with_widening(
-                        db=db,
-                        session=session,
-                        skill_name=skill_name,
-                        target_difficulty=target_difficulty,
+                    qb_selection = question_bank_service.select_questions_for_candidate(
+                        db,
+                        QuestionBankSelectionRequest(
+                            candidate_skills=[skill_name],
+                            difficulties=[target_difficulty],
+                            count=1,
+                            candidate_id=None,
+                            exclude_question_ids=None
+                        )
                     )
-
-                    if qb_question is None:
-                        # Completely empty question bank (0 active questions)
-                        logger.error(
-                            f"Question bank is completely empty; cannot serve skill '{skill_name}' at difficulty {target_difficulty}"
-                        )
-                        raise HTTPException(
-                            status_code=503,
-                            detail="Question bank unavailable for skills phase: Question bank is empty (no active questions)"
-                        )
-
-                    if qb_question is not None:
+                    
+                    if qb_selection.slots:
+                        qb_question = qb_selection.slots[0].question
                         
                         # Create InterviewQuestion from Question Bank question
                         q_id = uuid4()
@@ -2173,10 +1964,6 @@ class AdaptiveSelectionEngine:
                         )
                         db.add(interview_question)
                         
-                        # Skills phase questions are pre-generated from Question Bank
-                        # Transition directly to READY
-                        SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
-                        
                         # Update knowledge state
                         k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
                         if skill_name in k_state.get("topics", {}):
@@ -2191,7 +1978,7 @@ class AdaptiveSelectionEngine:
                         db.refresh(session)
                         
                         # Record question usage
-                        get_question_bank_service(db).record_question_usage(
+                        question_bank_service.record_question_usage(
                             db=db,
                             question_id=q_id,
                             session_id=session.id,
@@ -2225,252 +2012,13 @@ class AdaptiveSelectionEngine:
                             message="Skills phase question served from centralized question bank.",
                             latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "question_bank": 1.0}
                         )
-                except HTTPException:
-                    raise
                 except Exception as qb_err:
-                    logger.error(f"Question bank selection failed for skills phase: {qb_err}")
-                    raise HTTPException(
-                        status_code=503,
-                        detail=f"Question bank unavailable for skills phase: {str(qb_err)}"
-                    )
+                    logger.warning(f"Question bank selection failed, falling back to RAG: {qb_err}")
+                    # Fall through to RAG generation
             
             # ============================================================
             # PHASE 4-6: PROJECTS PHASE - Use RAG Generation
             # ============================================================
-            
-            # Bounded wait for project question prefetch with skill-bank fallback
-            project_question_index = existing_q_count - skills_questions_count  # 0 for Q4, 1 for Q5, 2 for Q6
-            project_prefetch_key = f"project_prefetch_q{project_question_index + 4}"  # Q4, Q5, Q6
-            
-            # Check if prefetch is already available
-            sess_state = session.session_state or {}
-            if project_prefetch_key in sess_state:
-                logger.info(f"Project question {project_question_index + 4} prefetch available for session {session.id}")
-            else:
-                # Bounded wait for prefetch completion (~8 seconds)
-                import time as time_module
-                wait_start = time_module.time()
-                MAX_WAIT_SECONDS = 8.0
-                POLL_INTERVAL_SECONDS = 0.5
-                
-                logger.info(f"No prefetch for Q{project_question_index + 4}, waiting up to {MAX_WAIT_SECONDS}s for background generation...")
-                
-                prefetch_ready = False
-                while time_module.time() - wait_start < MAX_WAIT_SECONDS:
-                    time_module.sleep(POLL_INTERVAL_SECONDS)
-                    # Refresh session state from DB
-                    db.refresh(session)
-                    sess_state = session.session_state or {}
-                    if project_prefetch_key in sess_state:
-                        prefetch_ready = True
-                        logger.info(f"Project question {project_question_index + 4} prefetch ready after {time_module.time() - wait_start:.1f}s")
-                        break
-                
-                if not prefetch_ready:
-                    logger.warning(f"Timeout waiting for Q{project_question_index + 4} prefetch, falling back to Question Bank")
-                    # Fall through to Question Bank fallback below
-            
-            # If prefetch is available, consume it
-            if project_prefetch_key in sess_state:
-                # Consume pre-generated project question (same logic as lines 1767-1830)
-                consumed_data = sess_state.pop(project_prefetch_key)
-                
-                k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
-                if selection.target_topic and selection.target_topic in k_state.get("topics", {}):
-                    topic_item = k_state["topics"][selection.target_topic]
-                    topic_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
-                    topic_item["questions_asked_count"] = topic_item.get("questions_asked_count", 0) + 1
-                
-                if selection.target_project and selection.target_project in k_state.get("projects", {}):
-                    proj_item = k_state["projects"][selection.target_project]
-                    proj_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
-                
-                sess_state["knowledge_state"] = k_state
-                session.session_state = sess_state
-                flag_modified(session, "session_state")
-                session.total_questions = existing_q_count + 1
-                
-                # Insert question into DB
-                q_id = UUID(str(consumed_data["question_id"]))
-                cached_q = consumed_data["question"]
-                existing_q_row = db.query(InterviewQuestion).filter(InterviewQuestion.id == q_id).first()
-                if not existing_q_row:
-                    new_q = InterviewQuestion(
-                        id=q_id,
-                        resume_id=session.resume_id,
-                        session_id=session.id,
-                        parent_question_id=selection.parent_question_id,
-                        question_text=cached_q.get("question"),
-                        category=cached_q.get("category", selection.category),
-                        difficulty=cached_q.get("difficulty", selection.difficulty),
-                        targeted_claim=cached_q.get("target_claim_id") or "Evidence-Grounded Question",
-                        target_project=cached_q.get("target_project", selection.target_project),
-                        target_entity=cached_q.get("target_entity", selection.target_entity),
-                        target_claim_id=cached_q.get("target_claim_id"),
-                        target_relationship=cached_q.get("target_relationship"),
-                        evidence_ids=cached_q.get("evidence_ids", []) or [],
-                        evidence_text=cached_q.get("evidence_text"),
-                        rationale=cached_q.get("rationale") or selection.rationale,
-                        grounding_score=cached_q.get("grounding_score", 1.0),
-                        relevance_score=cached_q.get("relevance_score", 1.0),
-                        technical_quality_score=cached_q.get("technical_quality_score", 1.0),
-                        assessed_difficulty=cached_q.get("assessed_difficulty") or cached_q.get("difficulty", selection.difficulty),
-                        rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level")
-                    )
-                    db.add(new_q)
-                
-                # Prefetched project questions are pre-generated
-                SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
-                
-                try:
-                    db.commit()
-                    db.refresh(session)
-                except Exception as c_err:
-                    db.rollback()
-                    logger.error(f"Persistence error while consuming project prefetch for session {session_id}: {c_err}", exc_info=True)
-                    raise HTTPException(status_code=500, detail=f"Database persistence failure: {str(c_err)}")
-                
-                # Project question - do not record in question bank usage
-                
-                t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
-                return AdaptiveNextQuestionResponse(
-                    session_id=session.id,
-                    resume_id=session.resume_id,
-                    status="GENERATED",
-                    selection=selection,
-                    question_id=q_id,
-                    question_text=cached_q.get("question"),
-                    category=cached_q.get("category", selection.category),
-                    difficulty=cached_q.get("difficulty", selection.difficulty),
-                    target_project=cached_q.get("target_project", selection.target_project),
-                    target_entity=cached_q.get("target_entity", selection.target_entity),
-                    evidence_text=cached_q.get("evidence_text"),
-                    grounding_score=cached_q.get("grounding_score", 1.0),
-                    assessed_difficulty=cached_q.get("assessed_difficulty") or cached_q.get("difficulty", selection.difficulty),
-                    evidence_ids=cached_q.get("evidence_ids", []) or [],
-                    rubric_version=cached_q.get("rubric_version", "v2.0-canonical-5level"),
-                    grounding_status="VERIFIED",
-                    message="Project question served from background prefetch.",
-                    latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "project_prefetch_hit": 1.0}
-                )
-            
-            # No prefetch available after bounded wait - FALLBACK TO QUESTION BANK
-            logger.warning(f"Falling back to Question Bank for Q{project_question_index + 4} (project phase)")
-            
-            # Try Question Bank for a skill question as fallback
-            # Get candidate skills from resume
-            from app.models.skill import ResumeSkill, Skill
-            resume_skills = db.query(ResumeSkill, Skill).join(Skill, ResumeSkill.skill_id == Skill.id).filter(ResumeSkill.resume_id == session.resume_id).all()
-            fallback_skills = [s.canonical_name for rs, s in resume_skills]
-            
-            if fallback_skills:
-                try:
-                    qb_selection = get_question_bank_service(db).select_questions_for_candidate(
-                        QuestionBankSelectionRequest(
-                            candidate_skills=fallback_skills,
-                            difficulties=[session.current_difficulty],
-                            count=1,
-                            candidate_id=None,
-                            exclude_question_ids=None
-                        )
-                    )
-                    
-                    if qb_selection.slots:
-                        qb_question = qb_selection.slots[0].question
-                        
-                        # Create InterviewQuestion from Question Bank question
-                        q_id = uuid4()
-                        interview_question = InterviewQuestion(
-                            id=q_id,
-                            resume_id=session.resume_id,
-                            session_id=session.id,
-                            parent_question_id=selection.parent_question_id,
-                            question_text=qb_question.question,
-                            category=qb_question.topic,
-                            difficulty=qb_question.difficulty_level,
-                            targeted_claim="Conceptual Technical Question",
-                            target_project=None,
-                            target_entity=qb_question.skill,
-                            target_claim_id=None,
-                            target_relationship=None,
-                            evidence_ids=[],
-                            evidence_text=f"Question Bank Fallback: {qb_question.question_id}",
-                            rationale=f"Fallback from project phase to Question Bank for skill: {qb_question.skill}, topic: {qb_question.topic}",
-                            grounding_score=1.0,
-                            relevance_score=1.0,
-                            technical_quality_score=1.0,
-                            assessed_difficulty=qb_question.difficulty_level,
-                            rubric_version="v2.0-canonical-5level",
-                            validation_details={
-                                "source": "question_bank_fallback",
-                                "question_bank_id": str(qb_question.id),
-                                "question_bank_question_id": qb_question.question_id,
-                                "difficulty_rationale": f"Question Bank L{qb_question.difficulty_level}"
-                            }
-                        )
-                        db.add(interview_question)
-                        
-                        # Fallback questions go directly to READY
-                        SlotStateMachine.transition(db, q_id, SlotStatus.PENDING, SlotStatus.READY)
-                        
-                        # Update knowledge state
-                        k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
-                        if qb_question.skill in k_state.get("topics", {}):
-                            topic_item = k_state["topics"][qb_question.skill]
-                            topic_item["coverage_status"] = TopicCoverageStatus.QUESTION_ASKED.value
-                            topic_item["questions_asked_count"] = topic_item.get("questions_asked_count", 0) + 1
-                        session.session_state = dict(session.session_state or {})
-                        session.session_state["knowledge_state"] = k_state
-                        flag_modified(session, "session_state")
-                        session.total_questions = existing_q_count + 1
-                        db.commit()
-                        db.refresh(session)
-                        
-                        # Record question usage
-                        get_question_bank_service(db).record_question_usage(
-                            db=db,
-                            question_id=q_id,
-                            session_id=session.id,
-                            candidate_id=session.user_id,
-                        )
-                        
-                        return AdaptiveNextQuestionResponse(
-                            session_id=session.id,
-                            resume_id=session.resume_id,
-                            status="GENERATED",
-                            selection=selection,
-                            question_id=q_id,
-                            question_text=qb_question.question,
-                            category=qb_question.topic,
-                            difficulty=qb_question.difficulty_level,
-                            target_project=None,
-                            target_entity=qb_question.skill,
-                            evidence_text=f"Question Bank Fallback: {qb_question.question_id}",
-                            grounding_score=1.0,
-                            assessed_difficulty=qb_question.difficulty_level,
-                            difficulty_rationale=f"Question Bank Fallback L{qb_question.difficulty_level}",
-                            evidence_ids=[],
-                            rubric_version="v2.0-canonical-5level",
-                            grounding_status="VERIFIED",
-                            message="Project phase fallback: question served from Question Bank.",
-                            latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "question_bank_fallback": 1.0}
-                        )
-                except Exception as fb_err:
-                    logger.error(f"Question bank fallback failed for project phase: {fb_err}")
-            
-            # If all fallbacks fail, return PREPARING (should be very rare)
-            logger.error(f"All fallbacks exhausted for Q{project_question_index + 4}, returning PREPARING")
-            return AdaptiveNextQuestionResponse(
-                session_id=session.id,
-                resume_id=session.resume_id,
-                status="PREPARING",
-                error_code="still_preparing",
-                rubric_version="v2.0-canonical-5level",
-                selection=selection,
-                message="Still preparing your next question. Please retry in a moment."
-            )
-            
-            # Original project phase RAG generation code continues below...
             # If candidate target has target_project, verify >= 1 chunk/relationship/claim from projects/experience exists
             if selection.target_project:
                 PROJECT_EXP_SECTIONS = {
@@ -2522,6 +2070,8 @@ class AdaptiveSelectionEngine:
                 if selection.target_entity:
                     from app.core.canonicalizer import CANONICAL_TAXONOMY
                     can_ent, _ = canonicalize_entity(selection.target_entity)
+
+                    
                     e_canon = can_ent or selection.target_entity
                     e_aliases = {selection.target_entity.lower(), e_canon.lower()}
                     tax = CANONICAL_TAXONOMY.get(e_canon)
@@ -2609,18 +2159,6 @@ class AdaptiveSelectionEngine:
 
         t_elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
-        # 3. Handle RAG validation failures gracefully
-        # If INSUFFICIENT_EVIDENCE, return EVIDENCE_UNAVAILABLE immediately (test expects this)
-        if rag_resp and rag_resp.validation_status == "INSUFFICIENT_EVIDENCE":
-            return AdaptiveNextQuestionResponse(
-                session_id=session.id,
-                resume_id=session.resume_id,
-                status="EVIDENCE_UNAVAILABLE",
-                error_code="insufficient_evidence",
-                message=rag_resp.message or "Could not generate grounded question: insufficient verified evidence.",
-                rubric_version="v2.0-canonical-5level",
-            )
-
         # 3. Handle RAG validation failures gracefully: Check backup pool first
         if not rag_resp or rag_resp.validation_status != "ACCEPTED" or not rag_resp.question:
             sess_state = dict(session.session_state or {})
@@ -2664,10 +2202,6 @@ class AdaptiveSelectionEngine:
                         rubric_version=b_q.get("rubric_version", "v2.0-canonical-5level")
                     )
                     db.add(q_row)
-                
-                # Backup pool questions are pre-generated and pre-validated
-                # Transition directly to READY
-                SlotStateMachine.transition(db, b_qid, SlotStatus.PENDING, SlotStatus.READY)
 
                 # Update knowledge state
                 k_state = knowledge_state_service.get_or_initialize_knowledge_state(session, db)
@@ -2684,15 +2218,15 @@ class AdaptiveSelectionEngine:
                 db.commit()
                 db.refresh(session)
                 
-                # Record question usage for the question bank fallback question
-                get_question_bank_service(db).record_question_usage(
+                # Record question usage
+                question_bank_service.record_question_usage(
                     db=db,
-                    question_id=qb_question.id,
+                    question_id=b_qid,
                     session_id=session.id,
                     candidate_id=session.user_id,
                 )
-            
-            return AdaptiveNextQuestionResponse(
+                
+                return AdaptiveNextQuestionResponse(
                     session_id=session.id,
                     resume_id=session.resume_id,
                     status="GENERATED",
@@ -2779,7 +2313,13 @@ class AdaptiveSelectionEngine:
             db.commit()
             db.refresh(session)
             
-            # Project question generated via RAG - do not record in question bank usage
+            # Record question usage
+            question_bank_service.record_question_usage(
+                db=db,
+                question_id=rag_resp.question_id,
+                session_id=session.id,
+                candidate_id=session.user_id,
+            )
             
             logger.info(
                 f"[TIMING] select_and_generate_next_question: session={session.id} "
@@ -3124,32 +2664,19 @@ def _execute_project_question_generation(
             # Store the generated project question in session state for later retrieval
             sess_state = dict(session.session_state or {})
             project_prefetch_key = f"project_prefetch_q{project_question_index + 4}"  # Q4, Q5, Q6
-            q_obj = rag_resp.question
             sess_state[project_prefetch_key] = {
                 "question_id": str(uuid4()),
-                "question": {
-                    "question": q_obj.question,
-                    "category": q_obj.category,
-                    "difficulty": q_obj.difficulty,
-                    "target_project": q_obj.target_project,
-                    "target_entity": q_obj.target_entity,
-                    "evidence_ids": q_obj.evidence_ids,
-                    "evidence_text": q_obj.evidence_text,
-                    "grounding_score": q_obj.grounding_score,
-                    "rationale": q_obj.rationale,
-                    "assessed_difficulty": q_obj.assessed_difficulty,
-                    "rubric_version": q_obj.rubric_version,
-                },
-                "category": q_obj.category,
-                "difficulty": q_obj.difficulty,
-                "target_project": q_obj.target_project,
-                "target_entity": q_obj.target_entity,
-                "evidence_ids": q_obj.evidence_ids,
-                "evidence_text": q_obj.evidence_text,
-                "grounding_score": q_obj.grounding_score,
-                "rationale": q_obj.rationale,
-                "assessed_difficulty": q_obj.assessed_difficulty,
-                "rubric_version": q_obj.rubric_version,
+                "question": rag_resp.question.question,
+                "category": rag_resp.question.category,
+                "difficulty": rag_resp.question.difficulty,
+                "target_project": rag_resp.question.target_project,
+                "target_entity": rag_resp.question.target_entity,
+                "evidence_ids": rag_resp.question.evidence_ids,
+                "evidence_text": rag_resp.question.evidence_text,
+                "grounding_score": rag_resp.question.grounding_score,
+                "rationale": rag_resp.question.rationale,
+                "assessed_difficulty": rag_resp.question.assessed_difficulty,
+                "rubric_version": rag_resp.question.rubric_version,
                 "grounding_status": "VERIFIED",
                 "project_question_index": project_question_index,
                 "generated_at": time.time(),

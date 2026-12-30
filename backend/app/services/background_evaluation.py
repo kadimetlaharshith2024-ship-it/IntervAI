@@ -19,6 +19,7 @@ from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.models.interview import InterviewAnswer, InterviewSession, InterviewQuestion
+from app.models.learning import UserWeakness
 from app.services.evaluation.evaluator import answer_evaluator
 from app.services.evaluation.scorecard import scorecard_aggregator
 from app.core.config import settings
@@ -464,7 +465,20 @@ def evaluate_session_batch(
                 logger.info(f"Weakness extraction for session {session_id}: {weakness_result}")
                 achievement_result = get_achievement_service(db).evaluate_improvements_for_session(session_id)
                 logger.info(f"Improvement achievement check for session {session_id}: {achievement_result}")
-                if weakness_result.get("success"):
+                # Refresh plan if any weakness was created, updated, improved, or remains unqueued
+                should_refresh = (
+                    weakness_result.get("created", 0) > 0
+                    or weakness_result.get("updated", 0) > 0
+                    or weakness_result.get("improved", 0) > 0
+                    or db.query(UserWeakness)
+                    .filter(
+                        UserWeakness.user_id == session.user_id,
+                        UserWeakness.status.in_(["OPEN", "IN_PROGRESS"]),
+                    )
+                    .count()
+                    > 0
+                )
+                if should_refresh:
                     plan_result = get_plan_service(db).build_or_refresh_plan(session.user_id)
                     logger.info(f"Learning plan refresh for user {session.user_id}: {plan_result}")
             except Exception as wk_err:

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Award, Flame, History, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Award, Flame, History, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { updateLearningPreferences } from '../../api/learning';
 
 export default function GamificationDrawer({
   open,
   onClose,
   historyData,
+  loading = false,
   streakSummary,
   onRefillStreak,
   refilling,
@@ -116,6 +117,16 @@ export default function GamificationDrawer({
         </div>
 
         {/* Earned Badges Shelf */}
+        {loading && !historyData ? (
+          <div
+            data-testid="drawer-history-loading"
+            className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400"
+          >
+            <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+            <p className="text-xs font-semibold">Loading badges & XP ledger...</p>
+          </div>
+        ) : (
+        <>
         <div className="space-y-2">
           <h3 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -169,6 +180,8 @@ export default function GamificationDrawer({
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

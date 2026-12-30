@@ -1012,13 +1012,30 @@ def extract_and_store_relationships_advanced(resume_id, db: Session) -> List[Rel
     segmented = segment_resume_sections(clean_raw_text)
     raw_triplets: List[RelationshipTriplet] = []
 
-    # ONLY process Projects section for interview-assessable relationships
-    # Education, certifications, achievements, languages, experience are NOT assessable
-    # 1. Projects Section (Engineering Projects)
-    if "projects" in segmented:
-        sec_text = segmented["projects"]
-        project_blocks = chunk_project_blocks(sec_text)
-        
+    # 1. Collect project blocks from Projects section and any Experience/Internship section
+    project_blocks: List[Tuple[Optional[str], Optional[str], List[str], List[str]]] = []
+    seen_project_names = set()
+
+    if "projects" in segmented and segmented["projects"].strip():
+        for block in chunk_project_blocks(segmented["projects"]):
+            title = (block[0] or "").strip().lower()
+            if title and title not in seen_project_names:
+                seen_project_names.add(title)
+                project_blocks.append(block)
+
+    # Also scan EXPERIENCE / WORK EXPERIENCE / PROFESSIONAL EXPERIENCE / INTERNSHIP EXPERIENCE / INDUSTRY EXPERIENCE
+    if "experience" in segmented and segmented["experience"].strip():
+        for block in chunk_project_blocks(segmented["experience"]):
+            title = (block[0] or "").strip()
+            body_lines = block[2] or []
+            header_techs = block[3] or []
+            title_key = title.lower()
+            # Keep blocks that have a clear title and either technologies or bullet evidence
+            if title and title_key not in seen_project_names and (header_techs or body_lines):
+                seen_project_names.add(title_key)
+                project_blocks.append(block)
+
+    if project_blocks:
         # Extract and store Project records with P1, P2, P3 identifiers
         extract_and_store_projects(resume_id, db, project_blocks)
 

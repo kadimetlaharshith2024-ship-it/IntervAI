@@ -9,7 +9,7 @@ from app.models.resume import Resume
 
 SECTION_PATTERNS = {
     "education": r"(?i)^(?:education|academic\s+background|qualifications|academic\s+credentials|academics)\b",
-    "experience": r"(?i)^(?:work\s+experience|professional\s+experience|experience|employment\s+history|internships?|work\s+history)\b",
+    "experience": r"(?i)^(?:work\s+experience|professional\s+experience|internship\s+experience|industry\s+experience|experience|employment\s+history|internships?|work\s+history)\b",
     "projects": r"(?i)^(?:projects|academic\s+projects|personal\s+projects|key\s+projects|technical\s+projects|featured\s+projects)\b",
     "skills": r"(?i)^(?:technical\s+skills|skills\s*&?\s*tools|core\s+competencies|technologies|skills\s*&?\s*abilities|skills)\b",
     "certifications": r"(?i)^(?:certifications?|licenses\s*&?\s*certifications?|courses|professional\s+certifications?)\b",

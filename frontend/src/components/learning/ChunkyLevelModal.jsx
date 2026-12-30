@@ -1,473 +1,733 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Check,
-  Clock,
-  Flame,
-  HeartCrack,
-  Lightbulb,
-  Play,
-  RotateCcw,
-  Send,
-  Shield,
-  Sparkles,
-  Star,
-  Target,
-  Trophy,
   X,
+  CheckCircle,
+  XCircle,
+  Star,
   Zap,
+  Target,
+  BookOpen,
+  Lightbulb,
+  Clock,
+  ArrowRight,
+  ChevronRight,
+  RotateCcw,
+  AlertCircle,
+  Sparkles,
 } from 'lucide-react';
-import { submitLearningTask } from '../../api/learning';
-import { getBiomeForLevel } from './SagaMap';
+import {
+  startLearningTaskLesson,
+  generateLearningTaskQuestions,
+  submitLearningTask,
+  retryLearningTask,
+} from '../../api/learning';
+import './ChunkyLevelModal.css';
 
-const BOOSTERS = [
-  {
-    id: 'xp2x',
-    label: '2x XP Token',
-    icon: Zap,
-    gradient: 'from-cyan-400 to-blue-600 border-b-blue-950',
-  },
-  {
-    id: 'hint',
-    label: 'Hint Shield',
-    icon: Shield,
-    gradient: 'from-violet-400 to-purple-600 border-b-purple-950',
-  },
-  {
-    id: 'time',
-    label: 'Extra Time',
-    icon: Clock,
-    gradient: 'from-amber-400 to-orange-600 border-b-orange-950',
-  },
-];
-
-function scoreToStars(score) {
-  if (score === null || score === undefined) return 0;
-  if (score >= 85) return 3;
-  if (score >= 70) return 2;
-  if (score >= 55) return 1;
-  return 0;
+function formatTimer(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export default function ChunkyLevelModal({
-  node,
-  leaderboard = [],
-  onClose,
-  onCompleted,
-}) {
-  const [phase, setPhase] = useState('INTRO'); // INTRO | PLAY | WIN | FAIL
-  const [previewMode, setPreviewMode] = useState(null); // null | 'WIN' | 'FAIL'
-  const [selectedBoosters, setSelectedBoosters] = useState({
-    xp2x: false,
-    hint: true,
-    time: false,
-  });
-  const [answer, setAnswer] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState(null);
-  const [attemptResult, setAttemptResult] = useState(null);
-  const [animatedXp, setAnimatedXp] = useState(0);
+const DEFAULT_TIERS = ['easy', 'medium', 'hard'];
+
+const ChunkyLevelModal = ({ task, onClose, onComplete, onExpUpdated, streakSummary }) => {
+  const [activeTask, setActiveTask] = useState(task);
+  const [phase, setPhase] = useState('intro'); // intro, playing, result
+  const [currentQuestion, setCurrentQuestion] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [checkedQuestions, setCheckedQuestions] = useState({});
+  const [result, setResult] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [loadingLesson, setLoadingLesson] = useState(false);
+  const [generatingQuestions, setGeneratingQuestions] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
+
+  const initialTimer = task?.status === 'COMPLETED' ? 0 : (task?.reading_timer_seconds ?? 90);
+  const [secondsLeft, setSecondsLeft] = useState(initialTimer);
+
+  const modalRef = useRef(null);
+  const idempotencyKeyRef = useRef(`task-${task?.id}-${Date.now()}`);
+  const sessionStartedForIdRef = useRef(null);
 
   useEffect(() => {
-    setPhase('INTRO');
-    setPreviewMode(null);
-    setAnswer('');
-    setSubmitError(null);
-    setAttemptResult(null);
-  }, [node?.day, node?.task?.id]);
+    setActiveTask(task);
+    setPhase('intro');
+    setCurrentQuestion(0);
+    setAnswers({});
+    setCheckedQuestions({});
+    setResult(null);
+    setErrorMsg(null);
+    setSecondsLeft(task?.status === 'COMPLETED' ? 0 : (task?.reading_timer_seconds ?? 90));
+    idempotencyKeyRef.current = `task-${task?.id}-${Date.now()}`;
+    sessionStartedForIdRef.current = null;
+  }, [task?.id]);
 
-  const effectivePhase = previewMode || phase;
-  const targetXpReward = attemptResult?.exp_awarded || (node?.isBoss ? 150 : 25);
-
-  // Rolling XP counter effect when entering Win victory state
+  // Step 1 & 2: Ensure Gemini lesson paragraphs first, then generate 3 MCQs during the 90s study session
   useEffect(() => {
-    if (effectivePhase !== 'WIN') {
-      setAnimatedXp(0);
-      return undefined;
-    }
-    let current = 0;
-    const step = Math.max(2, Math.ceil(targetXpReward / 12));
-    const timer = setInterval(() => {
-      current = Math.min(targetXpReward, current + step);
-      setAnimatedXp(current);
-      if (current >= targetXpReward) clearInterval(timer);
-    }, 35);
-    return () => clearInterval(timer);
-  }, [effectivePhase, targetXpReward]);
+    if (!task?.id || sessionStartedForIdRef.current === task.id) return;
+    sessionStartedForIdRef.current = task.id;
 
-  if (!node || !node.task) return null;
-  const task = node.task;
-  const biome = getBiomeForLevel(node.day);
-  const isCompletedTask = task.status === 'COMPLETED';
-
-  const winStars =
-    attemptResult?.score !== undefined
-      ? scoreToStars(attemptResult.score)
-      : isCompletedTask
-      ? scoreToStars(task.last_attempt_score)
-      : 3;
-
-  const toggleBooster = (id) => {
-    setSelectedBoosters((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (submitting || !answer.trim()) return;
-    setSubmitting(true);
-    setSubmitError(null);
-
-    const idempotencyKey =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `task_${task.id}_${Date.now()}`;
-    try {
-      const result = await submitLearningTask(task.id, answer, idempotencyKey);
-      setAttemptResult(result);
-      setPreviewMode(null);
-      if (result.passed) {
-        setPhase('WIN');
-        if (onCompleted) {
-          onCompleted(result);
+    let cancelled = false;
+    const runStudyPipeline = async () => {
+      let current = task;
+      if (current.source !== 'gemini' && current.source !== 'gemini_lesson') {
+        setLoadingLesson(true);
+        setErrorMsg(null);
+        try {
+          const updatedLesson = await startLearningTaskLesson(current.id);
+          if (!cancelled && updatedLesson) {
+            current = updatedLesson;
+            setActiveTask(updatedLesson);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setErrorMsg(err.message || 'Could not generate Gemini lesson. Using saved refresher.');
+          }
+        } finally {
+          if (!cancelled) {
+            setLoadingLesson(false);
+          }
         }
-      } else {
-        setPhase('FAIL');
       }
-    } catch (err) {
-      setSubmitError(err.message || 'Unable to verify your answer right now.');
-    } finally {
-      setSubmitting(false);
+
+      if (cancelled) return;
+
+      if (current.source !== 'gemini' || (current.mcq_questions || []).length !== 3) {
+        setGeneratingQuestions(true);
+        try {
+          const updatedWithMcqs = await generateLearningTaskQuestions(current.id);
+          if (!cancelled && updatedWithMcqs) {
+            setActiveTask(updatedWithMcqs);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setErrorMsg(err.message || 'Could not generate Gemini questions. Using fallback questions.');
+          }
+        } finally {
+          if (!cancelled) {
+            setGeneratingQuestions(false);
+          }
+        }
+      }
+    };
+    runStudyPipeline();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [task?.id]);
+
+  // Step 3: 90-second reading timer countdown during intro phase (single interval, no per-second teardown)
+  useEffect(() => {
+    if (phase !== 'intro' || loadingLesson) return undefined;
+    const timerId = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timerId);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timerId);
+  }, [phase, loadingLesson]);
+
+  const mcqs = activeTask?.mcq_questions || [];
+  const totalQuestions = mcqs.length;
+  const retryCostExp = result?.retry_cost_exp ?? activeTask?.retry_cost_exp ?? 40;
+  const currentExpBalance = result?.exp_balance ?? streakSummary?.exp_balance ?? 0;
+
+  const handleAnswerSelect = (questionIndex, optionIndex) => {
+    if (checkedQuestions[questionIndex]) return; // Lock option once checked
+    setAnswers((prev) => ({
+      ...prev,
+      [questionIndex]: optionIndex,
+    }));
+  };
+
+  const handleStartSession = () => {
+    if (secondsLeft > 0 || generatingQuestions || totalQuestions === 0) return;
+    setErrorMsg(null);
+    setPhase('playing');
+    setCurrentQuestion(0);
+  };
+
+  const handleCheckOrAdvance = async () => {
+    const isChecked = Boolean(checkedQuestions[currentQuestion]);
+
+    // First click: reveal immediately whether picked option is right or wrong, then transform button to Next/Submit
+    if (!isChecked) {
+      if (answers[currentQuestion] === undefined) return;
+      setCheckedQuestions((prev) => ({ ...prev, [currentQuestion]: true }));
+      return;
+    }
+
+    // Second click (button has transformed into Next or Submit & Evaluate)
+    if (currentQuestion < totalQuestions - 1) {
+      setCurrentQuestion((prev) => prev + 1);
+      return;
+    }
+
+    await handleSubmit();
+  };
+
+  const handlePrevQuestion = () => {
+    if (currentQuestion > 0) {
+      setCurrentQuestion((prev) => prev - 1);
     }
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="chunky-modal-title"
-    >
-      <div className="animate-candy-pop relative w-full max-w-[460px] rounded-[2rem] border-2 border-white/20 bg-gradient-to-b from-[#131B2E] via-[#101727] to-[#0B101D] shadow-[0_28px_70px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.18)] text-slate-100">
-        {/* Top Folded Ribbon Header */}
-        <div className="relative -mt-6 mx-auto w-[86%]">
-          <div className="py-2.5 px-5 rounded-2xl bg-gradient-to-b from-cyan-400 via-indigo-500 to-purple-700 border-2 border-white/75 border-b-[6px] border-b-purple-950 shadow-[0_12px_25px_rgba(99,102,241,0.45)] text-center">
-            <span className="inline-block px-2 py-0.5 mb-0.5 rounded-full bg-slate-950/35 text-[10px] font-extrabold uppercase tracking-wider text-cyan-100">
-              {biome.title}
-            </span>
-            <h2
-              id="chunky-modal-title"
-              className="text-base sm:text-lg font-black tracking-tight text-white drop-shadow"
-            >
-              Level {node.day}: {node.title || node.skillName}
+  const handleSubmit = async () => {
+    if (Object.keys(answers).length < totalQuestions || totalQuestions === 0) {
+      setErrorMsg('Please answer all 3 questions before submitting.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const mcqAnswers = Object.entries(answers).map(([qIdx, optIdx]) => ({
+        question_index: parseInt(qIdx, 10),
+        selected_option: optIdx,
+      }));
+
+      const data = await submitLearningTask(activeTask.id, {
+        userResponse: 'MCQ task completion',
+        mcqAnswers,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+
+      setResult(data);
+      setPhase('result');
+      onExpUpdated?.();
+    } catch (error) {
+      setErrorMsg(error?.message || 'Failed to submit answers. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRetryWithExp = async () => {
+    if (isRetrying) return;
+    setIsRetrying(true);
+    setErrorMsg(null);
+    try {
+      const retryData = await retryLearningTask(activeTask.id);
+      if (retryData?.task) {
+        setActiveTask(retryData.task);
+      }
+      idempotencyKeyRef.current = `task-${activeTask.id}-${Date.now()}`;
+      setAnswers({});
+      setCheckedQuestions({});
+      setResult(null);
+      setCurrentQuestion(0);
+      setPhase('playing');
+      onExpUpdated?.();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to retry task.');
+    } finally {
+      setIsRetrying(false);
+    }
+  };
+
+  const handleContinue = () => {
+    onComplete?.(result);
+    onClose();
+  };
+
+  const getCorrectCount = () => {
+    if (result?.correct_count !== undefined) return result.correct_count;
+    if (!result?.mcq_results) return 0;
+    return result.mcq_results.filter((r) => r.is_correct).length;
+  };
+
+  const getStars = () => {
+    if (result?.stars_earned !== undefined) {
+      return result.stars_earned;
+    }
+    const correct = getCorrectCount();
+    if (correct === totalQuestions && totalQuestions > 0) return 3;
+    if (correct >= 2) return 2;
+    if (correct >= 1) return 1;
+    return 0;
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && phase !== 'result') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [phase, onClose]);
+
+  if (!activeTask) return null;
+
+  const progress =
+    phase === 'result'
+      ? 100
+      : phase === 'intro'
+      ? 15
+      : totalQuestions > 0
+      ? ((currentQuestion + 1) / totalQuestions) * 100
+      : 100;
+
+  const currentMcq = mcqs[currentQuestion];
+  const currentTier = (currentMcq?.difficulty_tier || DEFAULT_TIERS[currentQuestion] || 'medium').toLowerCase();
+  const isCurrentChecked = Boolean(checkedQuestions[currentQuestion]);
+  const selectedOpt = answers[currentQuestion];
+  const correctOpt = currentMcq?.correct_index;
+  const isLastQuestion = currentQuestion === totalQuestions - 1;
+  const canStartQuiz = !loadingLesson && !generatingQuestions && secondsLeft === 0 && totalQuestions > 0;
+  const canAffordRetry = currentExpBalance >= retryCostExp;
+
+  return createPortal(
+    <div className="chunky-modal-overlay" onClick={onClose}>
+      <motion.div
+        ref={modalRef}
+        className="chunky-modal"
+        onClick={(e) => e.stopPropagation()}
+        initial={{ opacity: 0, scale: 0.9, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.9, y: 20 }}
+        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+      >
+        {/* Header */}
+        <div className="modal-header">
+          <div className="modal-header-left">
+            <div className="skill-badge">{activeTask.skill_name}</div>
+            <h2 id="modal-title" className="modal-title">
+              {activeTask.title}
             </h2>
           </div>
-        </div>
-
-        {/* Close 3D Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close modal"
-          className="absolute -top-3 -right-3 w-10 h-10 rounded-full bg-gradient-to-b from-rose-400 to-red-600 border-2 border-white border-b-[5px] border-b-red-950 text-white shadow-lg flex items-center justify-center hover:scale-105 active:translate-y-0.5 cursor-pointer"
-        >
-          <X className="w-5 h-5 stroke-[3]" />
-        </button>
-
-        <div className="px-5 pt-4 pb-5 space-y-4">
-          {/* ================= WIN VICTORY STATE ================= */}
-          {effectivePhase === 'WIN' && (
-            <div className="space-y-4 text-center py-2" data-testid="modal-win-state">
-              <div className="flex items-center justify-center gap-3 py-1">
-                {[1, 2, 3].map((s) => (
-                  <div
-                    key={s}
-                    style={{ animationDelay: `${(s - 1) * 120}ms` }}
-                    className={`${s === 2 ? '-translate-y-2 scale-110' : ''} ${
-                      s <= winStars ? 'animate-star-pop' : 'opacity-25'
-                    }`}
-                  >
-                    <Star
-                      className={`w-12 h-12 ${
-                        s <= winStars
-                          ? 'text-amber-300 fill-amber-400 drop-shadow-[0_0_14px_rgba(251,191,36,0.7)]'
-                          : 'text-slate-600'
-                      }`}
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="rounded-2xl bg-emerald-500/12 border border-emerald-400/35 p-4 space-y-2">
-                <p className="text-lg font-black text-emerald-200 flex items-center justify-center gap-1.5">
-                  <Trophy className="w-5 h-5 text-amber-400" />
-                  Level {node.day} Cleared!
-                </p>
-                <p className="text-xs font-medium text-slate-300">
-                  {attemptResult?.feedback || '3-Star Mastery achieved cleanly.'}
-                </p>
-                <div className="flex items-center justify-center gap-2.5 pt-1">
-                  <span className="px-3 py-1 rounded-full text-xs font-black bg-cyan-500/25 border border-cyan-400/50 text-cyan-200">
-                    +{animatedXp} XP
-                  </span>
-                  <span className="px-3 py-1 rounded-full text-xs font-black bg-orange-500/25 border border-orange-400/50 text-orange-200 flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5" />
-                    {attemptResult?.current_streak || 6}d Streak
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 border-2 border-emerald-200/80 border-b-[7px] border-b-green-950 text-base font-black tracking-wide text-white shadow-[0_12px_25px_rgba(16,185,129,0.4)] hover:-translate-y-0.5 active:translate-y-1 active:border-b-[3px] cursor-pointer"
-              >
-                NEXT LEVEL
-              </button>
+          <div className="modal-header-right">
+            <div className="streak-mini">
+              <Zap className="streak-icon" />
+              <span>{streakSummary?.current_streak || 0} day streak</span>
             </div>
-          )}
-
-          {/* ================= FAIL / RETRY STATE ================= */}
-          {effectivePhase === 'FAIL' && (
-            <div className="space-y-4 text-center py-2" data-testid="modal-fail-state">
-              <div className="mx-auto w-16 h-16 rounded-full bg-rose-500/20 border-2 border-rose-400/50 flex items-center justify-center shadow-[0_0_24px_rgba(244,63,94,0.3)]">
-                <HeartCrack className="w-8 h-8 text-rose-400" />
-              </div>
-              <div className="rounded-2xl bg-rose-500/12 border border-rose-400/35 p-4 space-y-2">
-                <p className="text-base font-black text-rose-200">
-                  Not Quite There — Needs Review!
-                </p>
-                <p className="text-xs text-slate-300">
-                  {attemptResult?.feedback ||
-                    'Review the key concepts below and retry to keep your streak alive.'}
-                </p>
-                {(attemptResult?.missing_points?.length
-                  ? attemptResult.missing_points
-                  : task.expected_key_points || []
-                ).length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 justify-center pt-1">
-                    {(attemptResult?.missing_points?.length
-                      ? attemptResult.missing_points
-                      : task.expected_key_points
-                    ).map((kp, i) => (
-                      <span
-                        key={i}
-                        className="px-2.5 py-0.5 rounded-lg bg-slate-900 border border-rose-400/40 text-[11px] font-bold text-rose-200"
-                      >
-                        {kp}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewMode(null);
-                  setPhase('PLAY');
-                }}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-orange-400 via-rose-500 to-red-600 border-2 border-rose-200/80 border-b-[7px] border-b-red-950 text-base font-black tracking-wide text-white shadow-lg flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[3px] cursor-pointer"
-              >
-                <RotateCcw className="w-5 h-5 stroke-[2.5]" />
-                RETRY SESSION
-              </button>
-            </div>
-          )}
-
-          {/* ================= INTRO BRIEF ================= */}
-          {effectivePhase === 'INTRO' && (
-            <>
-              {/* 3 Compact Visual Objective Tiles */}
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-2xl bg-slate-800/80 border border-white/10 p-2.5 text-center shadow-inner">
-                  <Target className="w-5 h-5 text-cyan-400 mx-auto mb-1" />
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Type</p>
-                  <p className="text-[11px] font-black text-white">
-                    {node.day % 5 === 0 ? 'AI Boss Viva' : 'Concept + Viva'}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-slate-800/80 border border-white/10 p-2.5 text-center shadow-inner">
-                  <Lightbulb className="w-5 h-5 text-amber-400 mx-auto mb-1" />
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Target</p>
-                  <p className="text-[11px] font-black text-white">
-                    {(task.expected_key_points || []).length || 3} Key Ideas
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-slate-800/80 border border-white/10 p-2.5 text-center shadow-inner">
-                  <Sparkles className="w-5 h-5 text-emerald-400 mx-auto mb-1" />
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Reward</p>
-                  <p className="text-[11px] font-black text-emerald-300">
-                    +{node.day % 5 === 0 ? 150 : 25} XP & 3★
-                  </p>
-                </div>
-              </div>
-
-              {/* 3 Toggleable Pre-Session Booster Slots */}
-              <div className="rounded-2xl bg-slate-900/75 border border-white/10 p-3">
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 text-center mb-2.5">
-                  Pre-Session Boosters
-                </p>
-                <div className="flex items-center justify-around">
-                  {BOOSTERS.map((b) => {
-                    const Icon = b.icon;
-                    const active = !!selectedBoosters[b.id];
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => toggleBooster(b.id)}
-                        className="flex flex-col items-center gap-1.5 cursor-pointer group"
-                      >
-                        <span
-                          className={`relative w-12 h-12 rounded-full bg-gradient-to-b ${b.gradient} border-2 border-white/75 border-b-4 flex items-center justify-center text-white shadow-md transition-transform group-hover:scale-105 active:translate-y-0.5 ${
-                            active ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-900' : 'opacity-70'
-                          }`}
-                        >
-                          <Icon className="w-5 h-5" />
-                          {active && (
-                            <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-slate-900 flex items-center justify-center">
-                              <Check className="w-3 h-3 text-white stroke-[3]" />
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-300">{b.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Mini Peer Leaderboard */}
-              {leaderboard.length > 0 && (
-                <div className="rounded-2xl bg-slate-900/75 border border-white/10 p-3 space-y-1.5">
-                  <p className="text-[10px] font-black uppercase tracking-wider text-amber-300 px-1">
-                    Level {node.day} Peer Leaderboard
-                  </p>
-                  {leaderboard.slice(0, 3).map((peer, idx) => (
-                    <div
-                      key={`${peer.label}-${idx}`}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-800/80 border border-white/5 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-black text-slate-400 w-3">#{idx + 1}</span>
-                        <span
-                          className="w-6 h-6 rounded-full text-white text-[10px] font-black flex items-center justify-center"
-                          style={{ backgroundColor: peer.color }}
-                        >
-                          {peer.initials}
-                        </span>
-                        <span className="font-bold text-slate-100">{peer.label}</span>
-                      </div>
-                      <span className="text-amber-300 font-black">{peer.best_score} pts</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Chunky 3D Glossy Emerald START SESSION CTA */}
-              {isCompletedTask ? (
-                <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/40 p-3 text-center space-y-1">
-                  <p className="text-xs font-black text-emerald-300">
-                    Already Cleared • Best Score {task.last_attempt_score ?? 92}
-                  </p>
-                  <p className="text-[11px] text-slate-300">{task.prompt_text}</p>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setPhase('PLAY')}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 border-2 border-emerald-200/80 border-b-[7px] border-b-green-950 text-base font-black tracking-wider text-white shadow-[0_12px_28px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[3px] cursor-pointer"
-                >
-                  <Play className="w-5 h-5 fill-white" />
-                  START SESSION
-                </button>
-              )}
-            </>
-          )}
-
-          {/* ================= PLAY WORKSPACE ================= */}
-          {effectivePhase === 'PLAY' && (
-            <form onSubmit={handleSubmit} className="space-y-3" data-testid="modal-play-form">
-              <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3 text-xs text-slate-300">
-                <span className="block text-[10px] font-black uppercase text-cyan-300 mb-0.5">
-                  Concept Refresher
-                </span>
-                {task.concept_brief}
-              </div>
-
-              {selectedBoosters.hint && (task.expected_key_points || []).length > 0 && (
-                <div className="rounded-2xl bg-violet-500/15 border border-violet-400/35 p-2.5">
-                  <span className="block text-[10px] font-black uppercase text-violet-300 mb-1">
-                    Hint Shield Key Points
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {task.expected_key_points.map((kp, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-0.5 rounded-lg bg-slate-950/70 border border-violet-400/30 text-[11px] font-bold text-violet-200"
-                      >
-                        {kp}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-2xl bg-slate-800/90 border border-cyan-400/35 p-3.5">
-                <span className="block text-[10px] font-black uppercase tracking-wider text-cyan-300 mb-1">
-                  3–5 Min Verification Challenge
-                </span>
-                <p className="text-sm font-bold text-white leading-snug">{task.prompt_text}</p>
-              </div>
-
-              <textarea
-                rows={4}
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                placeholder="Write a clear explanation covering key concepts in your own words..."
-                className="w-full rounded-2xl border border-slate-600 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-                required
-              />
-
-              {submitError && (
-                <p className="text-xs font-bold text-rose-300 bg-rose-500/20 border border-rose-400/40 rounded-xl px-3 py-2">
-                  {submitError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting || !answer.trim()}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 border-2 border-emerald-200/80 border-b-[7px] border-b-green-950 text-base font-black text-white shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[3px] cursor-pointer"
-              >
-                <Send className="w-4 h-4" />
-                {submitting ? 'Verifying...' : 'SUBMIT ANSWER'}
-              </button>
-            </form>
-          )}
-
-          {/* Subtle Footer State Switcher (Live / Win / Fail) */}
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Preview Win / Fail State:</span>
-            <div className="flex items-center gap-1">
-              {[
-                { key: null, label: 'Session' },
-                { key: 'WIN', label: 'Win' },
-                { key: 'FAIL', label: 'Fail' },
-              ].map((opt) => (
-                <button
-                  key={String(opt.key)}
-                  type="button"
-                  onClick={() => setPreviewMode(opt.key)}
-                  className={`px-2 py-0.5 rounded-lg font-bold cursor-pointer transition-colors ${
-                    previewMode === opt.key
-                      ? 'bg-cyan-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <button className="close-btn" onClick={onClose} aria-label="Close">
+              <X size={20} />
+            </button>
           </div>
         </div>
-      </div>
-    </div>
+
+        {/* Progress Bar */}
+        <div className="progress-bar-container">
+          <motion.div
+            className="progress-bar-fill"
+            style={{ width: `${progress}%` }}
+            animate={{ width: `${progress}%` }}
+            transition={{ type: 'spring', stiffness: 200, damping: 20 }}
+          />
+        </div>
+
+        {errorMsg && (
+          <div className="modal-error-banner" role="alert">
+            <AlertCircle size={16} />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <AnimatePresence mode="wait">
+          {/* INTRO / 90s STUDY PHASE */}
+          {phase === 'intro' && (
+            <motion.div
+              key="intro"
+              className="modal-phase intro-phase"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.25 }}
+            >
+              <div className="intro-content">
+                {/* 90-Second Study Timer & Gemini Generation Status */}
+                <div className="study-timer-banner" data-testid="study-timer-banner">
+                  <div className="study-timer-left">
+                    <Clock className="study-timer-icon" />
+                    <div>
+                      <div className="study-timer-title">
+                        {secondsLeft > 0 ? '90-Second Focused Study Session' : 'Study Session Complete'}
+                      </div>
+                      <div className="study-timer-subtitle">
+                        {generatingQuestions
+                          ? 'Gemini is crafting your 3 progressive questions (Easy → Medium → Hard)...'
+                          : secondsLeft > 0
+                          ? 'Read both paragraphs carefully. Questions unlock when the timer hits 00:00.'
+                          : 'Your 3 Easy / Medium / Hard questions are unlocked and ready!'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className={`study-timer-pill ${secondsLeft === 0 ? 'ready' : ''}`}>
+                    {secondsLeft > 0 ? formatTimer(secondsLeft) : 'READY'}
+                  </div>
+                </div>
+
+                {/* Teaching Content */}
+                <div className="teaching-section">
+                  <div className="teaching-header">
+                    <BookOpen className="teaching-icon" />
+                    <h3>Concept Refresher</h3>
+                    {activeTask.source?.startsWith('gemini') && (
+                      <span className="gemini-tag">
+                        <Sparkles size={12} />
+                        Gemini Lesson
+                      </span>
+                    )}
+                  </div>
+                  {loadingLesson ? (
+                    <div className="lesson-loading">
+                      <div className="spinner" />
+                      <span>Preparing tailored explanation with Gemini...</span>
+                    </div>
+                  ) : (
+                    <div className="teaching-paragraphs">
+                      <p className="teaching-paragraph">{activeTask.teaching_paragraph_1}</p>
+                      <p className="teaching-paragraph">{activeTask.teaching_paragraph_2}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Start Questions Button (Locked until 90s completes + questions ready) */}
+                <motion.button
+                  className="start-btn"
+                  onClick={handleStartSession}
+                  disabled={!canStartQuiz}
+                  whileHover={canStartQuiz ? { scale: 1.02 } : undefined}
+                  whileTap={canStartQuiz ? { scale: 0.98 } : undefined}
+                  data-testid="start-questions-btn"
+                >
+                  {loadingLesson ? (
+                    <span>PREPARING LESSON...</span>
+                  ) : generatingQuestions ? (
+                    <span>GENERATING 3 QUESTIONS ({formatTimer(secondsLeft)})...</span>
+                  ) : secondsLeft > 0 ? (
+                    <span>UNLOCKS IN {formatTimer(secondsLeft)}</span>
+                  ) : (
+                    <>
+                      <span>START 3 QUESTIONS (EASY → HARD)</span>
+                      <ArrowRight size={18} />
+                    </>
+                  )}
+                </motion.button>
+              </div>
+            </motion.div>
+          )}
+
+          {/* PLAYING PHASE */}
+          {phase === 'playing' && currentMcq && (
+            <motion.div
+              key="playing"
+              className="modal-phase playing-phase"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.25 }}
+            >
+              <div className="playing-content">
+                {/* Question Counter */}
+                <div className="question-counter">
+                  <span>
+                    Question {currentQuestion + 1} of {totalQuestions}
+                  </span>
+                  <div className="question-dots">
+                    {Array.from({ length: totalQuestions }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={`question-dot ${i === currentQuestion ? 'active' : ''} ${
+                          checkedQuestions[i] ? 'answered' : ''
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Question Card */}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={currentQuestion}
+                    className="question-card"
+                    initial={{ opacity: 0, x: 25 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -25 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    <div className="question-header">
+                      <Target className="question-icon" />
+                      <span className="question-family">{activeTask.task_family.replace('_', ' ')}</span>
+                      <span className={`difficulty-pill tier-${currentTier}`}>
+                        {currentTier.toUpperCase()}
+                      </span>
+                    </div>
+                    <h3 className="question-text">{currentMcq.question}</h3>
+
+                    <div className="options-grid">
+                      {currentMcq.options?.map((option, optIdx) => {
+                        const isPicked = selectedOpt === optIdx;
+                        const isCorrectOption = optIdx === correctOpt;
+                        let optionStateClass = '';
+                        if (isCurrentChecked) {
+                          if (isCorrectOption) {
+                            optionStateClass = 'correct-revealed';
+                          } else if (isPicked && !isCorrectOption) {
+                            optionStateClass = 'wrong-revealed';
+                          }
+                        } else if (isPicked) {
+                          optionStateClass = 'selected';
+                        }
+
+                        return (
+                          <button
+                            key={optIdx}
+                            type="button"
+                            disabled={isCurrentChecked}
+                            className={`option-btn ${optionStateClass}`}
+                            onClick={() => handleAnswerSelect(currentQuestion, optIdx)}
+                            data-testid={`mcq-option-${optIdx}`}
+                          >
+                            <span className="option-letter">{String.fromCharCode(65 + optIdx)}</span>
+                            <span className="option-text">{option}</span>
+                            {isCurrentChecked && isCorrectOption && (
+                              <span className="option-check">
+                                <CheckCircle size={20} />
+                              </span>
+                            )}
+                            {isCurrentChecked && isPicked && !isCorrectOption && (
+                              <span className="option-wrong">
+                                <XCircle size={20} />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Immediate Feedback Right After Checking Answer */}
+                    {isCurrentChecked && (
+                      <motion.div
+                        className={`immediate-feedback ${selectedOpt === correctOpt ? 'is-correct' : 'is-wrong'}`}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        data-testid="immediate-mcq-feedback"
+                      >
+                        <div className="immediate-feedback-title">
+                          {selectedOpt === correctOpt ? (
+                            <>
+                              <CheckCircle size={18} />
+                              <span>Correct!</span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle size={18} />
+                              <span>
+                                Incorrect — Correct option is {String.fromCharCode(65 + (correctOpt ?? 0))}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {currentMcq.explanation && (
+                          <p className="immediate-feedback-expl">{currentMcq.explanation}</p>
+                        )}
+                      </motion.div>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+
+                {/* Navigation: Same Button Transforms Check Answer -> Next Question / Submit & Evaluate */}
+                <div className="navigation">
+                  <button
+                    type="button"
+                    className="nav-btn prev"
+                    onClick={handlePrevQuestion}
+                    disabled={currentQuestion === 0}
+                    aria-label="Previous question"
+                  >
+                    <ChevronRight className="nav-icon" style={{ transform: 'rotate(180deg)' }} />
+                    Previous
+                  </button>
+
+                  <div className="nav-center">
+                    <button
+                      type="button"
+                      className={`nav-btn ${isCurrentChecked ? 'submit' : 'next'}`}
+                      onClick={handleCheckOrAdvance}
+                      disabled={selectedOpt === undefined || isSubmitting}
+                      data-testid="primary-question-btn"
+                    >
+                      {isSubmitting ? (
+                        <>
+                          <div className="spinner" />
+                          Evaluating with Gemini...
+                        </>
+                      ) : !isCurrentChecked ? (
+                        <>
+                          Check Answer
+                          <CheckCircle className="nav-icon" />
+                        </>
+                      ) : isLastQuestion ? (
+                        <>
+                          Submit & Evaluate
+                          <ChevronRight className="nav-icon" />
+                        </>
+                      ) : (
+                        <>
+                          Next Question
+                          <ChevronRight className="nav-icon" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {/* RESULT PHASE */}
+          {phase === 'result' && (
+            <motion.div
+              key="result"
+              className="modal-phase result-phase"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.25 }}
+            >
+              <div className="result-content" data-testid="modal-win-state">
+                {/* Stars Animation */}
+                <div className="stars-container">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <motion.div
+                      key={i}
+                      className={`star ${i < getStars() ? 'earned' : ''}`}
+                      initial={{ scale: 0, rotate: -180 }}
+                      animate={{ scale: 1, rotate: 0 }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 200,
+                        damping: 15,
+                        delay: i * 0.12 + 0.1,
+                      }}
+                    >
+                      <Star className="star-icon" size={48} />
+                    </motion.div>
+                  ))}
+                </div>
+
+                <h2 className="result-title">
+                  {getCorrectCount() === totalQuestions ? 'Perfect Mastery!' : result?.passed ? 'Level Complete!' : 'Keep Practicing!'}
+                </h2>
+
+                <p className="result-feedback">{result?.feedback}</p>
+
+                {/* Score Summary */}
+                <div className="score-summary">
+                  <div className="score-main">
+                    <span className="score-value">{result?.score ?? 0}%</span>
+                    <span className="score-label">Score</span>
+                  </div>
+                  <div className="score-details">
+                    <div className="score-detail">
+                      <span className="detail-value">
+                        {getCorrectCount()}/{totalQuestions}
+                      </span>
+                      <span className="detail-label">Correct</span>
+                    </div>
+                    <div className="score-detail">
+                      <span className="detail-value">+{result?.exp_awarded || 0}</span>
+                      <span className="detail-label">EXP Earned</span>
+                    </div>
+                    <div className="score-detail">
+                      <span className="detail-value">{result?.current_streak || 0}</span>
+                      <span className="detail-label">Streak</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Question Review */}
+                <div className="review-section">
+                  <h3 className="review-title">
+                    <BookOpen className="review-icon" />
+                    Review Your Answers
+                  </h3>
+                  <div className="review-list">
+                    {result?.mcq_results?.map((r, i) => (
+                      <div key={i} className={`review-item ${r.is_correct ? 'correct' : 'incorrect'}`}>
+                        <div className="review-question">
+                          <span className="review-qnum">
+                            Q{i + 1} • {(r.difficulty_tier || DEFAULT_TIERS[i] || 'medium').toUpperCase()}
+                          </span>
+                          <span className="review-qtext">{r.question}</span>
+                        </div>
+                        <div className="review-answers">
+                          <div className={`review-answer ${r.is_correct ? 'user-correct' : 'user-incorrect'}`}>
+                            <span className="answer-label">Your answer:</span>
+                            <span className="answer-text">{r.user_answer}</span>
+                            {r.is_correct ? (
+                              <CheckCircle className="answer-check" />
+                            ) : (
+                              <XCircle className="answer-x" />
+                            )}
+                          </div>
+                          {!r.is_correct && (
+                            <div className="review-answer correct-answer">
+                              <span className="answer-label">Correct:</span>
+                              <span className="answer-text">{r.correct_answer}</span>
+                              <CheckCircle className="answer-check" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="review-explanation">
+                          <Lightbulb className="explanation-icon" />
+                          <span>{r.explanation}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Action Buttons (Retry deducts heavy EXP while keeping same questions) */}
+                <div className="result-actions">
+                  {getCorrectCount() < totalQuestions && (
+                    <button
+                      type="button"
+                      className="action-btn retry"
+                      onClick={handleRetryWithExp}
+                      disabled={!canAffordRetry || isRetrying}
+                      title={
+                        canAffordRetry
+                          ? `Retry the same 3 questions by spending ${retryCostExp} EXP`
+                          : `Need ${retryCostExp} EXP to retry (balance: ${currentExpBalance} EXP)`
+                      }
+                      data-testid="retry-exp-btn"
+                    >
+                      <RotateCcw className="btn-icon" />
+                      {isRetrying
+                        ? 'Deducting EXP...'
+                        : canAffordRetry
+                        ? `Retry Same Questions (-${retryCostExp} EXP)`
+                        : `Retry Locked (Need ${retryCostExp} EXP)`}
+                    </button>
+                  )}
+                  <button type="button" className="action-btn continue" onClick={handleContinue}>
+                    {result?.passed ? 'Next Level' : 'Continue'}
+                    <ChevronRight className="btn-icon" />
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </div>,
+    document.body
   );
-}
+};
+
+export default ChunkyLevelModal;

@@ -89,6 +89,19 @@ def validate_task_prompt_structure(
     return True, ""
 
 
+def get_task_prompt_text(task: DailyLearningTask) -> str:
+    """Return the canonical text prompt for deduplication/similarity checks."""
+    mcqs = getattr(task, "mcq_questions", None) or []
+    if isinstance(mcqs, list) and mcqs:
+        first = mcqs[0]
+        if isinstance(first, dict) and first.get("question"):
+            return str(first["question"]).strip()
+    legacy_prompt = getattr(task, "prompt_text", None)
+    if isinstance(legacy_prompt, str) and legacy_prompt.strip():
+        return legacy_prompt.strip()
+    return (getattr(task, "title", None) or "").strip()
+
+
 def check_semantic_duplicate_for_skill(
     prompt_text: str,
     past_skill_tasks: List[DailyLearningTask],
@@ -127,7 +140,7 @@ def check_semantic_duplicate_for_skill(
                 if sim > max_sim:
                     max_sim = sim
             else:
-                missing_texts.append(task.prompt_text)
+                missing_texts.append(get_task_prompt_text(task))
                 missing_tasks.append(task)
 
         if missing_texts:
@@ -146,12 +159,12 @@ def check_semantic_duplicate_for_skill(
             except Exception as err:
                 logger.warning(f"Batch embedding fallback during learning dedupe: {err}")
                 for task in missing_tasks:
-                    lex = _lexical_similarity(prompt_text, task.prompt_text)
+                    lex = _lexical_similarity(prompt_text, get_task_prompt_text(task))
                     if lex > max_sim:
                         max_sim = lex
     else:
         for task in recent_tasks:
-            lex = _lexical_similarity(prompt_text, task.prompt_text)
+            lex = _lexical_similarity(prompt_text, get_task_prompt_text(task))
             if lex > max_sim:
                 max_sim = lex
 

@@ -11,7 +11,12 @@ from app.models.learning import DailyLearningTask, LearningTaskAttempt, UserWeak
 from app.models.skill import Skill
 from app.models.user import User
 from app.services.learning.plan_service import PlanService
-from app.services.learning.task_generator import upgrade_future_task_with_llm
+from app.services.learning.task_generator import (
+    generate_lesson_paragraphs_with_gemini,
+    generate_mcqs_with_gemini,
+    upgrade_future_task_with_llm,
+)
+from app.services.learning.task_validator import get_task_prompt_text
 from app.services.llm.base import LLMGenerationResult
 
 
@@ -111,7 +116,7 @@ def test_submit_rejects_refusals_and_prompt_copy(db_session: Session):
     app.dependency_overrides[get_db] = lambda: db_session
     try:
         with TestClient(app) as client:
-            for idx, bad_text in enumerate(["idk", "skip", head_task.prompt_text], start=1):
+            for idx, bad_text in enumerate(["idk", "skip", get_task_prompt_text(head_task)], start=1):
                 resp = client.post(
                     f"/api/v1/learning/tasks/{head_task.id}/submit",
                     headers=headers,
@@ -209,8 +214,16 @@ def test_cas_upgrade_validates_word_cap_and_rejects_stale_version(db_session: Se
                 return LLMGenerationResult(
                     raw_content="{}",
                     parsed_json={
-                        "concept_brief": "Brief summary.",
-                        "prompt_text": " ".join(["extra"] * 38) + "?",
+                        "teaching_paragraph_1": "Brief summary paragraph one covering cache eviction.",
+                        "teaching_paragraph_2": "Brief summary paragraph two covering memory bounds.",
+                        "mcq_questions": [
+                            {
+                                "question": " ".join(["extra"] * 38) + "?",
+                                "options": ["A", "B", "C", "D"],
+                                "correct_index": 0,
+                                "explanation": "Expl.",
+                            }
+                        ] * 3,
                         "expected_key_points": ["eviction"],
                     },
                     provider="mock",
@@ -220,8 +233,16 @@ def test_cas_upgrade_validates_word_cap_and_rejects_stale_version(db_session: Se
             return LLMGenerationResult(
                 raw_content="{}",
                 parsed_json={
-                    "concept_brief": "Eviction keeps cache memory bounded.",
-                    "prompt_text": f"In {skill.display_name}, why does evicting stale keys protect memory limits?",
+                    "teaching_paragraph_1": "Eviction removes stale keys when cache memory fills.",
+                    "teaching_paragraph_2": "LRU eviction tracks recency to protect bounded memory.",
+                    "mcq_questions": [
+                        {
+                            "question": "How does TTL bounding prevent memory exhaustion under burst writes?",
+                            "options": ["Bounds memory", "Slows reads", "Deletes schema", "Stops logs"],
+                            "correct_index": 0,
+                            "explanation": "Eviction keeps cache memory bounded.",
+                        }
+                    ] * 3,
                     "expected_key_points": ["eviction", "memory limits"],
                 },
                 provider="mock",
@@ -250,4 +271,142 @@ def test_cas_upgrade_validates_word_cap_and_rejects_stale_version(db_session: Se
         )
         assert res_stale["upgraded"] is False
     finally:
+        _cleanup_l3(db_session, [user.id, other_user.id], skill.id)
+
+
+def test_90s_gemini_lesson_3_tier_mcqs_eval_and_exp_retry(db_session: Session):
+    user, other_user, skill, _, tasks = _seed_user_and_task(db_session)
+    head_task = tasks[0]
+    token = create_access_token({"sub": str(user.id), "email": user.email})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Seed 50 EXP so user can afford a 40 EXP retry after scoring 1/3
+    from app.services.learning.gamification_service import GamificationService
+    gam = GamificationService(db_session)
+    prof = gam._get_or_create_profile_locked(user.id)
+    gam._append_exp_transaction(prof, 50, "TASK_COMPLETION", None, f"seed_{uuid4().hex[:6]}", "Seed 50")
+    db_session.commit()
+
+    class _FakeGemini:
+        def generate_structured(self, prompt, system_instruction, **kwargs):
+            if "teaching_paragraph_1" in prompt:
+                return LLMGenerationResult(
+                    raw_content="{}",
+                    parsed_json={
+                        "teaching_paragraph_1": "Eviction policies decide which keys leave a bounded cache when memory is full.",
+                        "teaching_paragraph_2": "LRU evicts the least recently accessed entry while protecting hot working-set items.",
+                        "expected_key_points": ["bounded cache", "LRU eviction"],
+                    },
+                    provider="gemini",
+                    model="fake-gemini",
+                    latency_ms=5.0,
+                )
+            if "Candidate MCQ Breakdown" in prompt:
+                return LLMGenerationResult(
+                    raw_content="{}",
+                    parsed_json={
+                        "feedback": "Good grasp of the Easy core rule; review Medium and Hard eviction trade-offs before advancing.",
+                        "missing_points": ["LRU ordering under concurrent reads"],
+                    },
+                    provider="gemini",
+                    model="fake-gemini",
+                    latency_ms=5.0,
+                )
+            return LLMGenerationResult(
+                raw_content="{}",
+                parsed_json={
+                    "mcq_questions": [
+                        {
+                            "question": "What triggers cache eviction?",
+                            "options": ["Reaching configured memory capacity", "Creating a read-only index", "Increasing TTL indefinitely", "Disabling connection pooling"],
+                            "correct_index": 0,
+                            "difficulty_tier": "easy",
+                            "explanation": "Eviction runs when memory capacity is reached.",
+                        },
+                        {
+                            "question": "Which entry does LRU evict first?",
+                            "options": ["Least recently accessed key", "Most frequently updated key", "Newest inserted key", "Smallest payload key"],
+                            "correct_index": 0,
+                            "difficulty_tier": "medium",
+                            "explanation": "LRU targets the least recently used entry.",
+                        },
+                        {
+                            "question": "What edge case can hurt pure LRU under scan-heavy workloads?",
+                            "options": ["Sequential scans polluting hot keys", "Faster index lookups", "Zero lock contention", "Lower memory fragmentation"],
+                            "correct_index": 0,
+                            "difficulty_tier": "hard",
+                            "explanation": "One-off scans can evict hot keys in pure LRU.",
+                        },
+                    ]
+                },
+                provider="gemini",
+                model="fake-gemini",
+                latency_ms=5.0,
+            )
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    try:
+        fake_llm = _FakeGemini()
+        with patch("app.services.llm.factory.get_llm_provider", return_value=fake_llm):
+            with TestClient(app) as client:
+                r_lesson = client.post(f"/api/v1/learning/tasks/{head_task.id}/start-lesson", headers=headers)
+                assert r_lesson.status_code == 200
+                assert r_lesson.json()["reading_timer_seconds"] == 90
+                assert "bounded cache" in r_lesson.json()["teaching_paragraph_1"]
+
+                r_qs = client.post(f"/api/v1/learning/tasks/{head_task.id}/generate-questions", headers=headers)
+                assert r_qs.status_code == 200
+                mcqs = r_qs.json()["mcq_questions"]
+                assert len(mcqs) == 3
+                assert [m["difficulty_tier"] for m in mcqs] == ["easy", "medium", "hard"]
+                assert all(len(m["options"]) == 4 for m in mcqs)
+
+                # Answer only Q1 correctly (1/3 -> 8 EXP), Q2/Q3 wrong
+                answers_1 = [
+                    {"question_index": 0, "selected_option": mcqs[0]["correct_index"]},
+                    {"question_index": 1, "selected_option": (mcqs[1]["correct_index"] + 1) % 4},
+                    {"question_index": 2, "selected_option": (mcqs[2]["correct_index"] + 1) % 4},
+                ]
+                r_sub1 = client.post(
+                    f"/api/v1/learning/tasks/{head_task.id}/submit",
+                    headers=headers,
+                    json={"user_response": "", "mcq_answers": answers_1, "idempotency_key": f"m1_{uuid4().hex[:6]}"},
+                )
+                assert r_sub1.status_code == 200
+                b1 = r_sub1.json()
+                assert b1["correct_count"] == 1
+                assert b1["exp_awarded"] == 8
+                assert b1["exp_balance"] == 58
+                assert b1["can_retry"] is True
+                assert b1["retry_cost_exp"] == 40
+                assert "Easy core rule" in b1["feedback"]
+
+                # Retry deducts 40 EXP (58 -> 18) and keeps exact same 3 MCQs
+                r_retry = client.post(f"/api/v1/learning/tasks/{head_task.id}/retry", headers=headers)
+                assert r_retry.status_code == 200
+                rb = r_retry.json()
+                assert rb["exp_spent"] == 40
+                assert rb["exp_balance"] == 18
+                assert rb["task"]["mcq_questions"] == mcqs
+
+                # Answer 3/3 correctly on retry -> earns only incremental delta (35 - 8 = +27 EXP; 18 + 27 = 45)
+                answers_2 = [
+                    {"question_index": 0, "selected_option": mcqs[0]["correct_index"]},
+                    {"question_index": 1, "selected_option": mcqs[1]["correct_index"]},
+                    {"question_index": 2, "selected_option": mcqs[2]["correct_index"]},
+                ]
+                r_sub2 = client.post(
+                    f"/api/v1/learning/tasks/{head_task.id}/submit",
+                    headers=headers,
+                    json={"user_response": "", "mcq_answers": answers_2, "idempotency_key": f"m2_{uuid4().hex[:6]}"},
+                )
+                assert r_sub2.status_code == 200
+                b2 = r_sub2.json()
+                assert b2["correct_count"] == 3
+                assert b2["stars_earned"] == 3
+                assert b2["exp_awarded"] == 27
+                assert b2["exp_balance"] == 45
+                assert b2["can_retry"] is False
+    finally:
+        app.dependency_overrides.clear()
         _cleanup_l3(db_session, [user.id, other_user.id], skill.id)

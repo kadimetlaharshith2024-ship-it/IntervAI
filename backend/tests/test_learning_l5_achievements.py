@@ -282,8 +282,8 @@ def test_many_weaknesses_allocate_consecutively_up_to_20_days_and_peers_api(db_s
     db_session.commit()
 
     plan_res = PlanService(db_session).build_or_refresh_plan(user.id)
-    assert plan_res["created"] == 20
-    assert plan_res["total_queued"] == 20
+    assert plan_res["created"] == 21
+    assert plan_res["total_queued"] == 21
 
     s_done = InterviewSession(id=uuid4(), user_id=user.id, resume_id=resume.id, status="COMPLETED")
     db_session.add(s_done)
@@ -295,14 +295,14 @@ def test_many_weaknesses_allocate_consecutively_up_to_20_days_and_peers_api(db_s
             peers_resp = client.get("/api/v1/learning/peers", headers=headers)
             assert peers_resp.status_code == 200
             pb = peers_resp.json()
-            assert pb["max_nodes"] == 20
+            assert pb["max_nodes"] == 21
             assert pb["current_user_day"] == 1
             assert isinstance(pb["peers"], list)
             assert all("@" not in p["label"] for p in pb["peers"])
 
             sum_resp = client.get(f"/api/v1/learning/session-summary/{s_done.id}", headers=headers)
             assert sum_resp.status_code == 200
-            assert sum_resp.json()["queue_total"] == 20
+            assert sum_resp.json()["queue_total"] == 21
     finally:
         app.dependency_overrides.clear()
         _cleanup_l5(db_session, [user.id, other.id], [s.id for s in skills])

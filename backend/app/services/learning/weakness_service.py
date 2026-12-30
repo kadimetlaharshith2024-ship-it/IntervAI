@@ -63,14 +63,19 @@ def _select_latest_evaluated_answers(db: Session, session_id: UUID) -> List[Inte
     return list(latest_by_q.values())
 
 
-def _collect_gap_items(answer: InterviewAnswer) -> List[str]:
-    """Merge unique non-empty gap/missing concept notes from an evaluated answer."""
+def _collect_gap_items(answer: InterviewAnswer, allow_prose_fallback: bool = False) -> List[str]:
+    """Merge concise gap/missing-concept items first; use prose weaknesses only as fallback."""
     raw_items: List[str] = []
-    for field in (answer.identified_gaps, answer.missing_concepts, answer.weaknesses):
+    for field in (answer.identified_gaps, answer.missing_concepts):
         if isinstance(field, list):
             for entry in field:
                 if isinstance(entry, str) and entry.strip():
                     raw_items.append(entry.strip())
+
+    if not raw_items and allow_prose_fallback and isinstance(answer.weaknesses, list):
+        for entry in answer.weaknesses:
+            if isinstance(entry, str) and entry.strip():
+                raw_items.append(" ".join(entry.strip().split()[:8]))
 
     seen_lower: set[str] = set()
     unique: List[str] = []
@@ -162,7 +167,7 @@ class WeaknessService:
                 if prev_best is None or (difficulty, score) > (prev_best[1], prev_best[0]):
                     strong_skill_obs[skill.id] = (score, difficulty)
 
-            gap_items = _collect_gap_items(ans)
+            gap_items = _collect_gap_items(ans, allow_prose_fallback=(score < weakness_threshold))
             # Extract when score is below weakness threshold OR explicit missing concepts exist below mastery
             if score >= weakness_threshold and not (score < 85.0 and gap_items):
                 continue

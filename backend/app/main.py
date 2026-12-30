@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 import signal
 import sys
 import asyncio
@@ -20,6 +21,7 @@ from app.api.v1.endpoints import (
     sessions_router,
     question_bank_router,
     learning_router,
+    admin_router,
 )
 
 # Global flag for shutdown
@@ -240,6 +242,16 @@ app.include_router(evaluation_router, prefix=f"{settings.API_V1_STR}/evaluation"
 app.include_router(sessions_router, prefix=f"{settings.API_V1_STR}/sessions", tags=["Interview Sessions"])
 app.include_router(question_bank_router, prefix=f"{settings.API_V1_STR}/question-bank", tags=["Question Bank"])
 app.include_router(learning_router, prefix=f"{settings.API_V1_STR}/learning", tags=["Personalised Learning"])
+app.include_router(admin_router, prefix=f"{settings.API_V1_STR}/admin", tags=["Admin Analytics & Shortlisting"])
+
+# Serve merch images and 360 videos from /rewards so new files (e.g. hoodie_360.mp4) work without rebuilds
+_rewards_dir = (
+    settings.REWARDS_DIR.strip()
+    if getattr(settings, "REWARDS_DIR", "").strip()
+    else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "rewards"))
+)
+if os.path.isdir(_rewards_dir):
+    app.mount("/rewards", StaticFiles(directory=_rewards_dir), name="rewards")
 
 # Global exception handler to ensure CORS headers on all error responses
 @app.exception_handler(Exception)
@@ -287,23 +299,20 @@ def health_check():
     return {"status": "ok", "service": settings.PROJECT_NAME}
 
 
+_STARTUP_BUILD_TIME = os.environ.get("BUILD_TIMESTAMP", "unknown")
+try:
+    _ver_res = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+    )
+    _STARTUP_COMMIT_HASH = _ver_res.stdout.strip()[:8] if _ver_res.returncode == 0 else "unknown"
+except Exception:
+    _STARTUP_COMMIT_HASH = "unknown"
+
+
 @app.get("/api/version")
 def version():
-    """
-    Returns the API version information including git commit hash and build timestamp.
-    """
-    import subprocess
-    import os
-    commit_hash = "unknown"
-    build_time = "unknown"
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], 
-            capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        )
-        if result.returncode == 0:
-            commit_hash = result.stdout.strip()[:8]
-    except Exception:
-        pass
-    build_time = os.environ.get("BUILD_TIMESTAMP", "unknown")
-    return {"commit_hash": commit_hash, "build_time": build_time}
+    """Return the git commit hash captured when this backend process started."""
+    return {"commit_hash": _STARTUP_COMMIT_HASH, "build_time": _STARTUP_BUILD_TIME}
