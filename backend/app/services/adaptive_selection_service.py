@@ -1443,6 +1443,116 @@ class AdaptiveSelectionEngine:
             except Exception as cl_err:
                 logger.debug(f"Failed to clear prefetch_in_flight: {cl_err}")
 
+    def _select_skill_question_with_widening(
+        self,
+        db: Session,
+        session: InterviewSession,
+        skill_name: str,
+        target_difficulty: int,
+    ) -> Optional[Any]:
+        """Select a skill question with D2 widening; return None only if the bank is empty."""
+        from app.models.question_bank import QuestionBankQuestion
+        from app.models.skill import ResumeSkill, Skill
+        from app.schemas.question_bank import QuestionBankSelectionRequest
+
+        existing_rows = (
+            db.query(InterviewQuestion.validation_details)
+            .filter(InterviewQuestion.session_id == session.id)
+            .all()
+        )
+        excluded_qb_ids: List[UUID] = []
+        for (details,) in existing_rows:
+            if isinstance(details, dict) and details.get("question_bank_id"):
+                try:
+                    excluded_qb_ids.append(UUID(str(details["question_bank_id"])))
+                except (ValueError, TypeError):
+                    pass
+
+        # 1. Exact target skill with adjacent-level fallback enabled
+        qb_selection = question_bank_service.select_questions_for_candidate(
+            db,
+            QuestionBankSelectionRequest(
+                candidate_skills=[skill_name],
+                difficulties=[target_difficulty],
+                count=1,
+                candidate_id=None,
+                exclude_question_ids=excluded_qb_ids or None,
+                fallback_to_adjacent_levels=True,
+            ),
+        )
+        first_slot = qb_selection.slots[0] if qb_selection.slots else None
+        if first_slot is not None and getattr(first_slot, "question", None) is not None:
+            return first_slot.question
+
+        # 2. D2 widening across candidate's other stored resume skills
+        resume_skill_rows = (
+            db.query(Skill.canonical_name)
+            .join(ResumeSkill, ResumeSkill.skill_id == Skill.id)
+            .filter(ResumeSkill.resume_id == session.resume_id)
+            .order_by(Skill.canonical_name.asc())
+            .all()
+        )
+        target_lower = skill_name.strip().lower()
+        other_skills = [
+            name for (name,) in resume_skill_rows
+            if name and name.strip().lower() != target_lower
+        ]
+        if other_skills:
+            widened_sel = question_bank_service.select_questions_for_candidate(
+                db,
+                QuestionBankSelectionRequest(
+                    candidate_skills=other_skills,
+                    difficulties=[target_difficulty],
+                    count=1,
+                    candidate_id=None,
+                    exclude_question_ids=excluded_qb_ids or None,
+                    fallback_to_adjacent_levels=True,
+                ),
+            )
+            widened_slot = widened_sel.slots[0] if widened_sel.slots else None
+            if widened_slot is not None and getattr(widened_slot, "question", None) is not None:
+                logger.warning(
+                    f"D2 widening (candidate skills) for skill '{skill_name}' -> "
+                    f"'{widened_slot.question.skill}'"
+                )
+                return widened_slot.question
+
+        # 3. D2 widening across ANY active question in a non-empty bank
+        max_level = getattr(settings, "MAX_QUESTION_LEVEL", 4)
+        base_query = db.query(QuestionBankQuestion).filter(
+            QuestionBankQuestion.is_active == True
+        )
+        candidates = (
+            base_query.filter(
+                QuestionBankQuestion.difficulty_level <= max_level,
+                ~QuestionBankQuestion.id.in_(excluded_qb_ids) if excluded_qb_ids else True,
+            ).all()
+        )
+        if not candidates:
+            candidates = base_query.filter(
+                QuestionBankQuestion.difficulty_level <= max_level
+            ).all()
+        if not candidates:
+            candidates = base_query.all()
+
+        if not candidates:
+            return None
+
+        candidates.sort(
+            key=lambda q: (
+                abs((q.difficulty_level or target_difficulty) - target_difficulty),
+                q.difficulty_level or 0,
+                q.usage_count or 0,
+                str(q.id),
+            )
+        )
+        chosen = candidates[0]
+        logger.warning(
+            f"D2 widening (bank-wide) for skill '{skill_name}' at L{target_difficulty} -> "
+            f"'{chosen.skill}' at L{chosen.difficulty_level}"
+        )
+        return chosen
+
     def select_and_generate_next_question(
         self,
         session_id: UUID,
@@ -1918,19 +2028,23 @@ class AdaptiveSelectionEngine:
                 skill_name = selection.target_entity
                 
                 try:
-                    qb_selection = question_bank_service.select_questions_for_candidate(
-                        db,
-                        QuestionBankSelectionRequest(
-                            candidate_skills=[skill_name],
-                            difficulties=[target_difficulty],
-                            count=1,
-                            candidate_id=None,
-                            exclude_question_ids=None
-                        )
+                    qb_question = self._select_skill_question_with_widening(
+                        db=db,
+                        session=session,
+                        skill_name=skill_name,
+                        target_difficulty=selection.difficulty,
                     )
-                    
-                    if qb_selection.slots:
-                        qb_question = qb_selection.slots[0].question
+
+                    if qb_question is None:
+                        logger.error(
+                            f"Question bank is completely empty; cannot serve skill '{skill_name}' at difficulty {selection.difficulty}"
+                        )
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Question bank unavailable for skills phase: Question bank is empty (no active questions)",
+                        )
+
+                    if qb_question is not None:
                         
                         # Create InterviewQuestion from Question Bank question
                         q_id = uuid4()
@@ -2012,6 +2126,8 @@ class AdaptiveSelectionEngine:
                             message="Skills phase question served from centralized question bank.",
                             latencies_ms={"total_ms": round((time.perf_counter() - t_start) * 1000, 2), "rag_ms": 0.0, "question_bank": 1.0}
                         )
+                except HTTPException:
+                    raise
                 except Exception as qb_err:
                     logger.warning(f"Question bank selection failed, falling back to RAG: {qb_err}")
                     # Fall through to RAG generation
