@@ -268,13 +268,20 @@ class RAGPipeline:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             elapsed_s = time.perf_counter() - t_global_start
             remaining_s = deadline_seconds - elapsed_s
-            # Enforce bounded per-target latency: abort if remaining budget < one LLM call
+            # Enforce bounded per-target latency: abort if remaining budget < MIN_LLM_CALL_BUDGET
+            if remaining_s < min_llm_budget:
+                logger.warning(
+                    f"Aborting RAG attempt {attempt}: remaining budget {remaining_s:.2f}s is less than MIN_LLM_CALL_BUDGET {min_llm_budget:.2f}s."
+                )
+                last_failure_reason = f"Generation deadline budget exhausted ({remaining_s:.2f}s remaining < {min_llm_budget:.2f}s required)."
+                break
             if attempt > 1:
                 estimated_needed = max(min_llm_budget, last_llm_duration_s)
                 if remaining_s < estimated_needed:
                     logger.warning(
                         f"Aborting RAG attempt {attempt}: remaining budget {remaining_s:.2f}s is less than needed budget {estimated_needed:.2f}s."
                     )
+                    last_failure_reason = f"Generation deadline budget exhausted ({remaining_s:.2f}s remaining < {estimated_needed:.2f}s needed)."
                     break
 
             stage_timings: Dict[str, float] = {}
@@ -439,8 +446,13 @@ class RAGPipeline:
             stage_timings["context_assembly_ms"] = round(t_ctx, 2)
 
             t_llm_start = time.perf_counter()
+            # Phase 1.6: Fixed LLM request timeout (never below 10.0s to satisfy SDK contract)
+            call_timeout = max(10.0, float(getattr(settings, "LLM_REQUEST_TIMEOUT", 20.0)))
+            candidate_q = None
+            val_details = {}
+
             try:
-                candidate_q = question_generator.generate(
+                candidates = question_generator.generate_candidates(
                     final_context,
                     category=category,
                     difficulty=difficulty,
@@ -449,7 +461,9 @@ class RAGPipeline:
                     trace_id=trace_id,
                     feedback_instruction=feedback_instruction,
                     previously_asked_questions=prev_asked_texts + req_excluded + [a["question"] for a in attempts_log if a.get("question") and a.get("scores", {}).get("code") == "semantic_duplicate"],
-                    past_session_hints=past_session_hints
+                    past_session_hints=past_session_hints,
+                    timeout=call_timeout,
+                    count=3
                 )
                 t_llm = (time.perf_counter() - t_llm_start) * 1000
                 total_llm_ms += t_llm
@@ -490,38 +504,64 @@ class RAGPipeline:
                 feedback_instruction = f"Provider failure: {str(e)}. Simplify and return valid JSON."
                 continue
 
+            # Phase 1.6 Requirement 3: Validate candidates in order, take the first valid one
             t_val_start = time.perf_counter()
-            is_valid, reason, val_details = grounding_validator.validate(
-                question=candidate_q,
-                allowed_projects=allowed_projects,
-                allowed_entities=allowed_entities,
-                resolved_evidence_items=resolved_evidence_items,
-                existing_questions=existing_questions,
-                available_claims=claims_map,
-                available_relationships=rels_map,
-                db=db,
-                extra_excluded_texts=req_excluded
-            )
-            t_val = (time.perf_counter() - t_val_start) * 1000
-            total_val_ms += t_val
-            stage_timings["validation_ms"] = round(t_val, 2)
+            for cand_idx, cand in enumerate(candidates, 1):
+                t_cand_val_start = time.perf_counter()
+                is_valid, reason, v_details = grounding_validator.validate(
+                    question=cand,
+                    allowed_projects=allowed_projects,
+                    allowed_entities=allowed_entities,
+                    resolved_evidence_items=resolved_evidence_items,
+                    existing_questions=existing_questions,
+                    available_claims=claims_map,
+                    available_relationships=rels_map,
+                    db=db,
+                    extra_excluded_texts=req_excluded,
+                    phase="projects" if current_project else "skills"
+                )
+                t_cand_val = (time.perf_counter() - t_cand_val_start) * 1000
+                total_val_ms += t_cand_val
 
-            attempts_log.append({
-                "attempt": attempt,
-                "question": candidate_q.question,
-                "target_project": candidate_q.target_project,
-                "target_entity": candidate_q.target_entity,
-                "evidence_ids": candidate_q.evidence_ids,
-                "evidence_text": candidate_q.evidence_text[:200] + "..." if len(candidate_q.evidence_text) > 200 else candidate_q.evidence_text,
-                "status": "ACCEPTED" if is_valid else "REJECTED",
-                "reason": reason,
-                "scores": val_details,
-                "stage_latencies_ms": stage_timings
-            })
+                if is_valid:
+                    candidate_q = cand
+                    val_details = v_details
+                    stage_timings["validation_ms"] = round(t_cand_val, 2)
+                    attempts_log.append({
+                        "attempt": attempt,
+                        "candidate_index": cand_idx,
+                        "question": cand.question,
+                        "target_project": cand.target_project,
+                        "target_entity": cand.target_entity,
+                        "evidence_ids": cand.evidence_ids,
+                        "evidence_text": cand.evidence_text[:200] + "..." if len(cand.evidence_text) > 200 else cand.evidence_text,
+                        "status": "ACCEPTED",
+                        "reason": reason,
+                        "scores": v_details,
+                        "stage_latencies_ms": stage_timings
+                    })
+                    break
+                else:
+                    stage_timings["validation_ms"] = round(t_cand_val, 2)
+                    attempts_log.append({
+                        "attempt": attempt,
+                        "candidate_index": cand_idx,
+                        "question": cand.question,
+                        "target_project": cand.target_project,
+                        "target_entity": cand.target_entity,
+                        "evidence_ids": cand.evidence_ids,
+                        "evidence_text": cand.evidence_text[:200] + "..." if len(cand.evidence_text) > 200 else cand.evidence_text,
+                        "status": "REJECTED",
+                        "reason": reason,
+                        "scores": v_details,
+                        "stage_latencies_ms": stage_timings
+                    })
+                    last_failure_reason = reason
+                    val_details = v_details
 
-            if is_valid:
+            if candidate_q is not None:
                 accepted_question = candidate_q
-                if "val_details" in locals() and val_details:
+                if val_details:
                     if val_details.get("assessed_difficulty"):
                         accepted_question.assessed_difficulty = val_details["assessed_difficulty"]
                     if val_details.get("difficulty_rationale"):
@@ -625,6 +665,22 @@ class RAGPipeline:
                         f"CRITICAL RETRY CORRECTION (DIFFICULTY MISMATCH):\n"
                         f"Your previous question failed difficulty calibration: Requested Level {req_lvl}, but reasoning demanded Level {ass_lvl}.\n"
                         f"MANDATE FOR THIS RETRY:\n{guidance}\n"
+                        f"Cite valid evidence IDs from the context in 'evidence_ids'."
+                    )
+                elif val_details.get("code") == "word_count_exceeded":
+                    wc = val_details.get("word_count")
+                    max_allowed = val_details.get("max_allowed", 40)
+                    feedback_instruction = (
+                        f"CRITICAL RETRY CORRECTION (WORD COUNT EXCEEDED):\n"
+                        f"Your previous question contained {wc} words, which exceeded the strict word-cap of {max_allowed} words for Level {difficulty}.\n"
+                        f"MANDATE FOR THIS RETRY: Formulate exactly ONE concise question containing at most {max_allowed} words.\n"
+                        f"Cite valid evidence IDs from the context in 'evidence_ids'."
+                    )
+                elif val_details.get("code") == "stacked_tradeoffs_forbidden":
+                    feedback_instruction = (
+                        f"CRITICAL RETRY CORRECTION (STACKED CLAUSES FORBIDDEN):\n"
+                        f"Your previous question tacked on a secondary trade-off clause (e.g., 'and what trade-offs...'). Stacked trade-off inquiries are strictly forbidden for Level {difficulty}.\n"
+                        f"MANDATE FOR THIS RETRY: Formulate exactly ONE single direct question probing the core topic without secondary or tacked-on questions.\n"
                         f"Cite valid evidence IDs from the context in 'evidence_ids'."
                     )
                 else:
@@ -767,7 +823,9 @@ class RAGPipeline:
 
             err_code = "insufficient_evidence"
             reason_str = str(last_failure_reason or "").lower()
-            if "difficulty" in reason_str:
+            if "deadline" in reason_str or "budget" in reason_str:
+                err_code = "generation_timeout"
+            elif "difficulty" in reason_str:
                 err_code = "difficulty_mismatch"
             elif "duplicate" in reason_str or "redundant" in reason_str or any(a.get("scores", {}).get("code") == "semantic_duplicate" for a in attempts_log):
                 err_code = "redundancy_rejection"
@@ -776,6 +834,8 @@ class RAGPipeline:
             elif "provider" in reason_str or "timeout" in reason_str:
                 err_code = "provider_error"
 
+            val_status = "REJECTED" if err_code in ("generation_timeout", "invalid_project_reference", "invalid_claim_reference", "invalid_relationship_reference") else "INSUFFICIENT_EVIDENCE"
+
             all_rejected_texts = list(req_excluded) + [a["question"] for a in attempts_log if a.get("question") and a.get("status") != "ACCEPTED"]
 
             return QuestionGenerationResponse(
@@ -783,7 +843,7 @@ class RAGPipeline:
                 request_id=request_id,
                 trace_id=trace_id,
                 question=None,
-                validation_status="INSUFFICIENT_EVIDENCE",
+                validation_status=val_status,
                 error_code=err_code,
                 message=f"Could not generate a valid question for category '{category}'. Reason: {last_failure_reason}",
                 attempts_count=len(attempts_log),

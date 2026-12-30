@@ -90,7 +90,7 @@ class TestPrivacyReprocessingLifecycle:
         # Create resume in DB with unsanitized text manually to simulate legacy record
         resume = Resume(
             filename="legacy_unsanitized.pdf",
-            raw_text="Legacy Dev\nEmail: old.leak@corp.com\nSkills: Python, FastAPI, Docker"
+            raw_text="Legacy Dev\nEmail: old.leak@corp.com\nTECHNICAL SKILLS\nPython, FastAPI, Docker"
         )
         self.db.add(resume)
         self.db.commit()

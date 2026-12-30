@@ -1,6 +1,8 @@
+import asyncio
+import time
 from uuid import UUID
 from typing import Optional, Dict, List
-from fastapi import APIRouter, Depends, status, BackgroundTasks
+from fastapi import APIRouter, Depends, status, BackgroundTasks, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -61,7 +63,7 @@ def list_user_sessions(
         .order_by(InterviewSession.started_at.desc())
         .all()
     )
-    return [session_service.get_session(s.id, db) for s in sessions]
+    return [session_service.build_session_response(s, db) for s in sessions]
 
 
 @router.post("", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
@@ -83,7 +85,7 @@ def create_session(
         session_metadata=request.session_metadata,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/start", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -109,7 +111,7 @@ def start_interview(
         session_metadata=request.session_metadata,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/start", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -127,7 +129,7 @@ def start_interview_by_id(
         session_id=session_id,
         user_id=current_user.id if current_user else None
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/end", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -151,7 +153,7 @@ def end_interview(
         reason=reason,
         feedback_notes=notes
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.get("/{session_id}/state", response_model=InterviewStateResponse)
@@ -188,7 +190,7 @@ def update_session_difficulty(
         new_difficulty=request.difficulty,
         db=db
     )
-    return session
+    return session_service.build_session_response(session, db)
 
 
 @router.get("/{session_id}", response_model=SessionResponse)
@@ -201,7 +203,8 @@ def get_session(
     Retrieves interview session metadata and progress status.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    return session_service.get_session(session_id=session_id, db=db)
+    session = session_service.get_session(session_id=session_id, db=db)
+    return session_service.build_session_response(session, db)
 
 
 @router.post("/{session_id}/questions", response_model=SessionQuestionAssociateResponse)
@@ -300,10 +303,39 @@ def get_session_scorecard(
     db: Session = Depends(get_db)
 ):
     """
-    Retrieves the aggregated session scorecard, category breakdowns, and answer evaluations.
+    Retrieves the session scorecard, per-answer evaluation status, and progress counts.
+    Non-blocking: returns immediately while status is EVALUATING so the UI can show progress.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    session = session_service.get_session(session_id=session_id, db=db)
+    if session.status not in ("EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+        session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    return scorecard_aggregator.format_scorecard_response(session)
+
+
+@router.post("/{session_id}/retry-evaluation", response_model=SessionScorecardSchema)
+def retry_session_evaluation(
+    session_id: UUID,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """
+    Resumes evaluation for FAILED or PENDING answers in a session without re-scoring EVALUATED ones.
+    """
+    from app.services.background_evaluation import dispatch_session_evaluation
+
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    session = session_service.get_session(session_id=session_id, db=db)
+    if session.status == "COMPLETED":
+        return scorecard_aggregator.format_scorecard_response(session)
+    if session.status == "ABANDONED":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot evaluate an ABANDONED session with fewer than the minimum answered questions.",
+        )
+
+    dispatch_session_evaluation(session_id=session_id, db=db)
+    db.refresh(session)
     return scorecard_aggregator.format_scorecard_response(session)
 
 
@@ -416,7 +448,7 @@ def reconcile_session_knowledge_state(
     response_model=AdaptiveNextQuestionResponse,
     dependencies=[Depends(rate_limit(settings.RATE_LIMIT_NEXT_QUESTION_PER_MIN, 60))]
 )
-def select_and_generate_next_question(
+async def select_and_generate_next_question(
     session_id: UUID,
     background_tasks: BackgroundTasks,
     request: Optional[AdaptiveQuestionSelectionRequest] = None,
@@ -424,15 +456,101 @@ def select_and_generate_next_question(
     db: Session = Depends(get_db)
 ):
     """
-    Selects and generates the next adaptive interview question (Phase 7.3).
+    Selects and generates the next adaptive interview question (Phase 1.6 Job-Based Single Flight).
+    - Coordinates via GenerationJobManager: exactly 1 generation job per (session_id, state_version).
+    - Waits up to HTTP_WAIT_SECONDS (15s).
+    - If ready, returns the GENERATED question response.
+    - If still preparing, returns PREPARING with job_id so client polls /generation-job/{job_id}.
+    - Retries and polling attach to the SAME in-flight job without duplicate LLM calls.
+    - If ADAPTIVE_SELECTION_ENABLED is False, uses simple question selection without per-question adaptation.
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    return session_service.select_and_generate_next_question(
+
+    # If per-question adaptive selection is disabled, use simple selection directly
+    if not settings.ADAPTIVE_SELECTION_ENABLED:
+        return await asyncio.to_thread(
+            session_service.select_and_generate_next_question,
+            session_id=session_id,
+            db=db,
+            request_override=request,
+            background_tasks=background_tasks
+        )
+
+    session = await asyncio.to_thread(session_service.get_session, session_id=session_id, db=db)
+    if not session or session.status != "IN_PROGRESS":
+        return await asyncio.to_thread(
+            session_service.select_and_generate_next_question,
+            session_id=session_id,
+            db=db,
+            request_override=request,
+            background_tasks=background_tasks
+        )
+
+    from app.services.adaptive_selection_service import adaptive_selection_engine
+    from app.services.generation_job_manager import generation_job_manager
+
+    # Ensure backup pool is populated if missing/empty (lazy fill for older sessions)
+    await asyncio.to_thread(adaptive_selection_engine.ensure_backup_pool_populated, session, db)
+
+    state_version = await asyncio.to_thread(adaptive_selection_engine._get_state_version, session, db)
+
+    def _worker_sync(sess_id: UUID, s_ver: str):
+        from app.core.database import SessionLocal
+        worker_db = SessionLocal()
+        try:
+            return session_service.select_and_generate_next_question(
+                session_id=sess_id,
+                db=worker_db,
+                request_override=request,
+                background_tasks=background_tasks
+            )
+        finally:
+            worker_db.close()
+
+    async def _async_worker(sess_id: UUID, s_ver: str):
+        return await asyncio.to_thread(_worker_sync, sess_id, s_ver)
+
+    job, created = await generation_job_manager.get_or_create_job(
         session_id=session_id,
-        db=db,
-        request_override=request,
-        background_tasks=background_tasks
+        state_version=state_version,
+        worker_fn=_async_worker
     )
+
+    wait_time = float(getattr(settings, "HTTP_WAIT_SECONDS", 15.0))
+    result = await generation_job_manager.wait_for_job(job.job_id, timeout_seconds=wait_time)
+
+    if result is not None:
+        if isinstance(result, dict):
+            return AdaptiveNextQuestionResponse.model_validate(result)
+        return result
+
+    elapsed = round(time.time() - job.created_at, 1)
+    return AdaptiveNextQuestionResponse(
+        session_id=session_id,
+        resume_id=session.resume_id,
+        status="PREPARING",
+        job_id=job.job_id,
+        elapsed_seconds=elapsed,
+        message="Next interview question is currently generating. Please poll /generation-job."
+    )
+
+
+@router.get("/{session_id}/generation-job/{job_id}")
+async def get_generation_job_status(
+    session_id: UUID,
+    job_id: str,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """
+    Dedicated status endpoint for polling in-flight generation jobs (Phase 1.6 Requirement 2).
+    """
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    from app.services.generation_job_manager import generation_job_manager
+    status = generation_job_manager.get_job_status(job_id)
+    if not status or status.get("status") == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    return status
 
 
 @router.get("/{session_id}/next-question/preview", response_model=NextQuestionSelectionResult)

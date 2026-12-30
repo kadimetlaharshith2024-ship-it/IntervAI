@@ -162,7 +162,7 @@ export default function Login() {
           </form>
 
           {/* Registration Redirect */}
-          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-[#1E2533] text-center">
+          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-[#1E2533] text-center space-y-2">
             <p className="text-xs text-slate-500 dark:text-slate-400">
               New to IntervAI?{' '}
               <Link
@@ -170,6 +170,15 @@ export default function Login() {
                 className="font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 underline transition-colors"
               >
                 Create your account
+              </Link>
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Placement or College Admin?{' '}
+              <Link
+                to="/admin/login"
+                className="font-semibold text-slate-700 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 underline transition-colors"
+              >
+                Admin Portal
               </Link>
             </p>
           </div>

@@ -801,19 +801,15 @@ def test_session_isolation(db_session: Session, sample_setup):
 
 
 def test_evaluation_api_endpoints(db_session: Session, sample_setup):
-    """Test 19: FastAPI evaluation API endpoint integration."""
+    """Test 19: FastAPI evaluation API endpoint integration (D5 deferred scoring)."""
     client = TestClient(app)
     q = sample_setup["q_arch"]
 
-    # Use dependency override for get_db and set mock provider on answer_evaluator
     from app.core.database import get_db
-    from app.services.evaluation import answer_evaluator
-    orig_provider = answer_evaluator._default_provider
-    answer_evaluator._default_provider = ConfigurableMockProvider()
     app.dependency_overrides[get_db] = lambda: db_session
 
     try:
-        # 1. Submit answer
+        # 1. Submit answer (D5: stores PENDING immediately with no LLM call)
         payload = {
             "question_id": str(q.id),
             "session_id": str(q.session_id),
@@ -822,20 +818,22 @@ def test_evaluation_api_endpoints(db_session: Session, sample_setup):
         response = client.post("/api/v1/evaluation/submit", json=payload)
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] == "EVALUATED"
-        assert data["overall_score"] is not None
-        assert data["scores"]["technical_accuracy"] > 0
-        assert data["feedback"]["summary"] != ""
+        assert data["status"] == "PENDING"
+        assert data["overall_score"] is None
         answer_id = data["answer_id"]
 
-        # 2. Get answer by ID
+        # 2. Duplicate submit is idempotent (D11)
+        dup_resp = client.post("/api/v1/evaluation/submit", json=payload)
+        assert dup_resp.status_code == 200
+        assert dup_resp.json()["answer_id"] == answer_id
+
+        # 3. Get answer by ID
         get_response = client.get(f"/api/v1/evaluation/{answer_id}")
         assert get_response.status_code == 200
         get_data = get_response.json()
         assert get_data["answer_id"] == answer_id
-        assert get_data["status"] == "EVALUATED"
+        assert get_data["status"] == "PENDING"
     finally:
-        answer_evaluator._default_provider = orig_provider
         app.dependency_overrides.clear()
 
 
@@ -1139,29 +1137,36 @@ def test_question_attempt_history_api_endpoint(db_session: Session, sample_setup
     client = TestClient(app)
     q = sample_setup["q_arch"]
     from app.core.database import get_db
-    from app.services.evaluation import answer_evaluator
-    orig_provider = answer_evaluator._default_provider
-    answer_evaluator._default_provider = ConfigurableMockProvider()
     app.dependency_overrides[get_db] = lambda: db_session
 
     try:
-        # Submit attempt 1: refusal
-        payload1 = {
-            "question_id": str(q.id),
-            "session_id": str(q.session_id),
-            "candidate_answer": "I don't know."
-        }
-        resp1 = client.post("/api/v1/evaluation/submit", json=payload1)
-        assert resp1.status_code == 200
-
-        # Submit attempt 2: full answer
-        payload2 = {
-            "question_id": str(q.id),
-            "session_id": str(q.session_id),
-            "candidate_answer": "We used Redis cache-aside with 300-second TTL to reduce PostgreSQL read load."
-        }
-        resp2 = client.post("/api/v1/evaluation/submit", json=payload2)
-        assert resp2.status_code == 200
+        ans1 = InterviewAnswer(
+            id=uuid4(),
+            question_id=q.id,
+            session_id=q.session_id,
+            candidate_answer="I don't know.",
+            attempt_number=1,
+            status="EVALUATED",
+            overall_score=0.0,
+        )
+        ans2 = InterviewAnswer(
+            id=uuid4(),
+            question_id=q.id,
+            session_id=q.session_id,
+            candidate_answer="We used Redis cache-aside with 300-second TTL to reduce PostgreSQL read load.",
+            attempt_number=2,
+            status="EVALUATED",
+            overall_score=82.5,
+            technical_accuracy_score=85.0,
+            conceptual_understanding_score=85.0,
+            completeness_score=80.0,
+            depth_score=80.0,
+            reasoning_score=80.0,
+            evidence_alignment_score=85.0,
+            evaluation_feedback="Solid explanation.",
+        )
+        db_session.add_all([ans1, ans2])
+        db_session.commit()
 
         # Retrieve history
         hist_resp = client.get(f"/api/v1/evaluation/question/{q.id}/history?session_id={q.session_id}")
@@ -1181,7 +1186,6 @@ def test_question_attempt_history_api_endpoint(db_session: Session, sample_setup
         assert history[1]["feedback"] is not None
         assert history[1]["scores"] is not None
     finally:
-        answer_evaluator._default_provider = orig_provider
         app.dependency_overrides.clear()
 
 
@@ -1232,18 +1236,27 @@ def test_scorecard_api_response_deduplicates_multiple_attempts(db_session: Sessi
     app.dependency_overrides[get_db] = lambda: db_session
 
     try:
-        # Submit attempt 1
-        client.post("/api/v1/evaluation/submit", json={
-            "question_id": str(q.id),
-            "session_id": str(q.session_id),
-            "candidate_answer": "I don't know."
-        })
-        # Submit attempt 2
-        client.post("/api/v1/evaluation/submit", json={
-            "question_id": str(q.id),
-            "session_id": str(q.session_id),
-            "candidate_answer": "Redis Cache-Aside with write-through invalidation."
-        })
+        db_session.add_all([
+            InterviewAnswer(
+                id=uuid4(),
+                question_id=q.id,
+                session_id=q.session_id,
+                candidate_answer="I don't know.",
+                attempt_number=1,
+                status="EVALUATED",
+                overall_score=0.0,
+            ),
+            InterviewAnswer(
+                id=uuid4(),
+                question_id=q.id,
+                session_id=q.session_id,
+                candidate_answer="Redis Cache-Aside with write-through invalidation.",
+                attempt_number=2,
+                status="EVALUATED",
+                overall_score=85.0,
+            ),
+        ])
+        db_session.commit()
 
         # Fetch session scorecard
         resp = client.get(f"/api/v1/evaluation/session/{q.session_id}/scorecard")

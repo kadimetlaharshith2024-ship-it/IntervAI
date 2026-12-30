@@ -14,6 +14,7 @@ from app.models.interview import Base, InterviewSession, InterviewQuestion
 from app.models.resume import Resume
 from app.models.skill import Skill, ResumeSkill
 from app.models.rag import ResumeChunk
+from app.models.question_bank import QuestionBankQuestion
 from app.core.config import settings
 from app.services.session_service import session_service
 from app.services.rag.rag_pipeline import rag_pipeline
@@ -53,7 +54,7 @@ class TestTask5LatencyHardening:
             raw_text="Fullstack Developer: Python, Django, PostgreSQL"
         )
         db_session.add(res)
-        sk = Skill(name="Python", category="Language")
+        sk = Skill(canonical_name="Python", category="Language")
         db_session.add(sk)
         db_session.flush()
 
@@ -67,6 +68,27 @@ class TestTask5LatencyHardening:
             embedding_model="BAAI/bge-small-en-v1.5"
         )
         db_session.add(c_proj)
+        
+        # Add question bank questions for Python skill at difficulty 3
+        for i in range(5):
+            q = QuestionBankQuestion(
+                id=uuid4(),
+                question_id=f"PYTHON_L3_{i:03d}",
+                skill="Python",
+                skill_id=sk.id,
+                topic="Python Fundamentals",
+                difficulty_level=3,
+                question_type="concept",
+                question=f"Test Python question {i} for difficulty 3?",
+                expected_concepts=["python", "fundamentals"],
+                evaluation_rubric={"accuracy": 50, "completeness": 50},
+                is_active=True,
+                version=1,
+                source="test",
+                author="test"
+            )
+            db_session.add(q)
+        
         db_session.commit()
 
         # Create session via session_service
@@ -76,11 +98,13 @@ class TestTask5LatencyHardening:
             initial_difficulty=3
         )
 
-        # Assert Question 1 was pre-generated and stored in prefetched_question
-        prefetched = (sess.session_state or {}).get("prefetched_question")
-        assert prefetched is not None, "Expected Question 1 to be pre-generated upon session creation!"
-        assert prefetched.get("question") is not None
-        assert prefetched.get("question_id") is not None
+        # Assert Question 1 was pre-generated and stored in question_plan
+        question_plan = (sess.session_state or {}).get("question_plan")
+        assert question_plan is not None, "Expected question_plan to be pre-generated upon session creation!"
+        assert len(question_plan) >= 1, "Expected at least 1 question in question_plan"
+        q1 = question_plan[0]
+        assert q1.get("question_type") == "skills", "Expected Q1 to be skills-based"
+        assert q1.get("target_entity") == "Python", "Expected Q1 to target Python skill"
 
     def test_reproduce_slow_llm_aborts_second_attempt_when_budget_insufficient(self, db_session: Session):
         """
@@ -130,7 +154,6 @@ class TestTask5LatencyHardening:
             raise ValueError("Candidate rejected: Model returned malformed output.")
 
         def mock_perf_counter():
-            current_time[0] += 0.01
             return current_time[0]
 
         with patch("app.services.rag.generator.question_generator.generate", side_effect=slow_failing_llm):
@@ -138,8 +161,12 @@ class TestTask5LatencyHardening:
                 resp = rag_pipeline.generate_grounded_question(
                     resume_id=resume_id,
                     req=req,
-                    db=db_session
+                    db=db_session,
+                    deadline_seconds=12.0
                 )
+
+        print(f"llm_call_count = {llm_call_count}")
+        print(f"current_time = {current_time[0]}")
 
         # Because attempt 1 took 7.5s, remaining time from 12s is 4.5s.
         # If minimum budget or single attempt timeout requires more (or deadline expired),

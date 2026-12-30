@@ -106,6 +106,11 @@ class TestTask1PIIHardening:
         Test that existing rows in resume_chunks, resume_claims, relationships,
         and interview_questions.evidence_text containing unredacted PII are cleaned.
         """
+        from pathlib import Path
+        import sys
+        repo_root = str(Path(__file__).resolve().parents[2])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
         from scripts.resanitize_database import resanitize_existing_records
 
         resume_id = uuid4()

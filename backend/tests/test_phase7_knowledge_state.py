@@ -78,6 +78,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -106,10 +109,10 @@ def populated_resume(db_session: Session):
     db_session.flush()
 
     # Add skills
-    sk1 = Skill(id=101, name="Python", category="Language")
-    sk2 = Skill(id=102, name="FastAPI", category="Framework")
-    sk3 = Skill(id=103, name="PostgreSQL", category="Database")
-    sk4 = Skill(id=104, name="Docker", category="Tool/DevOps")
+    sk1 = Skill(id=101, canonical_name="Python", category="Language")
+    sk2 = Skill(id=102, canonical_name="FastAPI", category="Framework")
+    sk3 = Skill(id=103, canonical_name="PostgreSQL", category="Database")
+    sk4 = Skill(id=104, canonical_name="Docker", category="Tool/DevOps")
     db_session.add_all([sk1, sk2, sk3, sk4])
     db_session.flush()
 

@@ -229,9 +229,9 @@ class CandidateKnowledgeStateEngine:
             .all()
         )
         for rs, s in resume_skills:
-            canonical_name, topic_type = canonicalize_entity(s.name)
+            canonical_name, topic_type = canonicalize_entity(s.canonical_name)
             if not canonical_name:
-                canonical_name = s.name
+                canonical_name = s.canonical_name
             t_type = topic_type if topic_type != "General" else (s.category or "Skill")
             is_ass = is_assessable_topic(canonical_name, topic_type=t_type)
 

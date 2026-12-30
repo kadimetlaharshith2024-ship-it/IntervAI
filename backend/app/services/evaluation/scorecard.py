@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
 from fastapi import HTTPException
+from app.core.config import settings
 from sqlalchemy.orm import Session
 
 from app.models.interview import InterviewSession, InterviewQuestion, InterviewAnswer
@@ -108,26 +109,55 @@ class ScorecardAggregatorService:
         session.overall_score = session_overall_score
         session.category_scores = category_scores
 
-        # 7. Session completion rules
-        # Completion criteria:
-        # - total_questions > 0 (an empty session must NOT be completed)
-        # - completed_questions == total_questions (all questions have valid evaluations)
-        if total_questions > 0 and completed_questions == total_questions:
+        # 7. Session completion rules (preserve in-flight EVALUATING, EVALUATION_FAILED, ABANDONED, ENDED)
+        if total_questions > 0 and completed_questions == total_questions and session.status != "ABANDONED":
             session.status = "COMPLETED"
             if not session.completed_at:
                 session.completed_at = datetime.now(timezone.utc)
-        elif session.status == "ENDED":
-            # Preserve explicit ENDED state and timestamp
-            if not session.completed_at:
+        elif session.status in ("ENDED", "EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+            if session.status in ("ENDED", "ABANDONED") and not session.completed_at:
                 session.completed_at = datetime.now(timezone.utc)
         else:
             session.status = "IN_PROGRESS"
             session.completed_at = None
 
-        # 8. Commit and refresh
+        # 9. Commit and refresh
         db.commit()
         db.refresh(session)
         return session
+
+    def _calculate_next_difficulty(self, session: InterviewSession) -> int:
+        """
+        Calculate recommended difficulty for the next interview based on overall score.
+        Rules:
+        - Score >= 80: promote difficulty (+1, max 5)
+        - Score <= 40: demote difficulty (-1, min 1)
+        - Score 40-80: maintain current difficulty
+        """
+        if session.overall_score is None:
+            return session.current_difficulty
+        
+        current = session.current_difficulty
+        score = session.overall_score
+        
+        if score >= settings.INTERVIEW_DIFFICULTY_PROMOTE_THRESHOLD:
+            return min(current + 1, settings.INTERVIEW_MAX_DIFFICULTY)
+        elif score <= settings.INTERVIEW_DIFFICULTY_DEMOTE_THRESHOLD:
+            return max(current - 1, settings.INTERVIEW_MIN_DIFFICULTY)
+        else:
+            return current
+
+    def _get_progression_reason(self, score: Optional[float], current_diff: int, next_diff: int) -> str:
+        """Generate human-readable reason for difficulty progression."""
+        if score is None:
+            return "No score available; maintaining current difficulty."
+        
+        if next_diff > current_diff:
+            return f"Strong performance (score: {score:.1f}). Promoting difficulty from {current_diff} to {next_diff}."
+        elif next_diff < current_diff:
+            return f"Below-threshold performance (score: {score:.1f}). Demoting difficulty from {current_diff} to {next_diff}."
+        else:
+            return f"Performance within expected range (score: {score:.1f}). Maintaining difficulty {current_diff}."
 
     def format_scorecard_response(
         self,
@@ -140,6 +170,10 @@ class ScorecardAggregatorService:
         formatted_answers: List[EvaluationResponseSchema] = []
 
         # Deduplicate answers to only include the authoritative latest attempt per question
+        question_slots = {
+            q.id: q.slot_position
+            for q in (session.questions or [])
+        }
         answers = session.answers or []
         answers_by_question: Dict[UUID, List[InterviewAnswer]] = defaultdict(list)
         for ans in answers:
@@ -152,14 +186,25 @@ class ScorecardAggregatorService:
                 key=lambda a: (
                     getattr(a, "attempt_number", 0) or 0,
                     a.created_at or datetime.min,
-                    str(a.id)
+                    str(a.id),
                 ),
-                reverse=True
+                reverse=True,
             )
             latest_answers.append(sorted_ans[0])
 
-        # Sort the latest answers chronologically
-        latest_answers.sort(key=lambda a: (a.created_at or datetime.min, str(a.id)))
+        # Sort strictly by slot_position (unslotted legacy rows come after)
+        latest_answers.sort(
+            key=lambda a: (
+                question_slots.get(a.question_id) is None,
+                question_slots.get(a.question_id) or 0,
+                a.created_at or datetime.min,
+                str(a.id),
+            )
+        )
+
+        evaluated_count = sum(1 for a in latest_answers if a.status == "EVALUATED")
+        failed_count = sum(1 for a in latest_answers if a.status == "FAILED")
+        pending_count = sum(1 for a in latest_answers if a.status not in ("EVALUATED", "FAILED"))
 
         for ans in latest_answers:
             scores = None
@@ -204,6 +249,7 @@ class ScorecardAggregatorService:
                 EvaluationResponseSchema(
                     answer_id=ans.id,
                     question_id=ans.question_id,
+                    slot_position=question_slots.get(ans.question_id),
                     session_id=ans.session_id,
                     attempt_number=getattr(ans, "attempt_number", 1) or 1,
                     candidate_answer=ans.candidate_answer,
@@ -226,6 +272,10 @@ class ScorecardAggregatorService:
             overall_score=session.overall_score,
             completed_questions=session.completed_questions,
             total_questions=session.total_questions,
+            answered_count=len(latest_answers),
+            evaluated_count=evaluated_count,
+            failed_count=failed_count,
+            pending_count=pending_count,
             category_scores=session.category_scores or {},
             answers=formatted_answers,
             started_at=session.started_at,

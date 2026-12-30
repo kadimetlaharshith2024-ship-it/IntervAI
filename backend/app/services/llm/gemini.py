@@ -1,7 +1,7 @@
 import time
 import json
 import re
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.services.llm.base import BaseLLMProvider, LLMGenerationResult
 
 class GeminiProvider(BaseLLMProvider):
@@ -44,9 +44,11 @@ class GeminiProvider(BaseLLMProvider):
         self,
         prompt: str,
         system_instruction: str,
-        temperature: float = 0.2
+        temperature: float = 0.2,
+        timeout: Optional[float] = None
     ) -> LLMGenerationResult:
         t0 = time.time()
+        effective_timeout = timeout if timeout is not None else self.timeout
 
         actual_model = self.model_name
         if self._sdk_type == "genai":
@@ -55,7 +57,8 @@ class GeminiProvider(BaseLLMProvider):
                 system_instruction=system_instruction,
                 temperature=temperature,
                 response_mime_type="application/json",
-                max_output_tokens=self.max_output_tokens
+                max_output_tokens=self.max_output_tokens,
+                http_options={"timeout": max(12000, int(effective_timeout * 1000))}
             )
             candidate_models = [self.model_name]
             for m in ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest"]:
@@ -77,8 +80,8 @@ class GeminiProvider(BaseLLMProvider):
                     except Exception as e:
                         last_err = e
                         err_str = str(e)
-                        if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
-                            time.sleep(0.8)
+                        if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str or "504" in err_str or "DEADLINE_EXCEEDED" in err_str:
+                            time.sleep(0.5)
                             continue
                         raise
                 if response is not None:
@@ -126,13 +129,26 @@ class GeminiProvider(BaseLLMProvider):
         cleaned = re.sub(r"\s*```$", "", cleaned)
         cleaned = cleaned.strip()
         try:
-            return json.loads(cleaned)
+            parsed = json.loads(cleaned)
+            # Handle both object and array responses
+            if isinstance(parsed, list):
+                return {"candidates": parsed}
+            return parsed
         except json.JSONDecodeError:
-            match = re.search(r"(\{.*\})", cleaned, re.DOTALL)
+            match = re.search(r"(\{.*\}|\[.*\])", cleaned, re.DOTALL)
             if match:
                 try:
-                    return json.loads(match.group(1))
+                    parsed = json.loads(match.group(1))
+                    if isinstance(parsed, list):
+                        return {"candidates": parsed}
+                    return parsed
                 except json.JSONDecodeError:
                     pass
             sanitized = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", cleaned)
-            return json.loads(sanitized)
+            try:
+                parsed = json.loads(sanitized)
+                if isinstance(parsed, list):
+                    return {"candidates": parsed}
+                return parsed
+            except json.JSONDecodeError:
+                return {"candidates": []}

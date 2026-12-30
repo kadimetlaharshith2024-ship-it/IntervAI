@@ -53,10 +53,25 @@ def validate_raw_evaluation_output(
     if not isinstance(strengths, list) or not isinstance(weaknesses, list) or not isinstance(missing_concepts, list):
         return False, "'strengths', 'weaknesses', and 'missing_concepts' must be lists of strings.", None
 
-    # Clean list items
+    # Clean list items and filter out unsolicited items (Phase 2.3 Gap Logic)
+    import re
+    UNSOLICITED_PATTERN = re.compile(
+        r"(?i)\b(?:though\s+not\s+(?:explicitly\s+)?requested|not\s+specifically\s+(?:asked|requested)|optional(?:ly)?|could\s+have\s+also\s+mentioned|nice\s+to\s+have)\b"
+    )
+
     clean_strengths = [str(s).strip() for s in strengths if str(s).strip()]
-    clean_weaknesses = [str(w).strip() for w in weaknesses if str(w).strip()]
-    clean_missing = [str(m).strip() for m in missing_concepts if str(m).strip()]
+    clean_weaknesses = [str(w).strip() for w in weaknesses if str(w).strip() and not UNSOLICITED_PATTERN.search(str(w))]
+    clean_missing = [str(m).strip() for m in missing_concepts if str(m).strip() and not UNSOLICITED_PATTERN.search(str(m))]
+
+    # Phase 2.3 Gap Logic: missing_concepts must be empty if score >= 80 and nothing material was omitted
+    if overall_score >= 80.0:
+        if expected_concepts:
+            clean_missing = [
+                m for m in clean_missing
+                if any(ec.lower() in m.lower() for ec in expected_concepts)
+            ]
+        else:
+            clean_missing = []
 
     # 3. Calculate evaluation confidence
     concept_cov = None

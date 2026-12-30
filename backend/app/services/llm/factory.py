@@ -4,6 +4,7 @@ from app.services.llm.base import BaseLLMProvider
 from app.services.llm.gemini import GeminiProvider
 from app.services.llm.openai import OpenAIProvider
 from app.services.llm.mock import MockProvider
+from app.services.llm.fake import SDKContractFakeProvider
 
 def get_llm_provider(
     force_mock: bool = False,
@@ -13,6 +14,9 @@ def get_llm_provider(
 ) -> BaseLLMProvider:
     if force_mock or settings.LLM_PROVIDER == "mock":
         return MockProvider()
+
+    if settings.LLM_PROVIDER in ["fake", "fake_contract"]:
+        return SDKContractFakeProvider()
 
     provider_name = settings.LLM_PROVIDER.lower()
 

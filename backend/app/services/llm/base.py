@@ -16,7 +16,8 @@ class BaseLLMProvider(ABC):
         self,
         prompt: str,
         system_instruction: str,
-        temperature: float = 0.2
+        temperature: float = 0.2,
+        timeout: Optional[float] = None
     ) -> LLMGenerationResult:
         """Generates a structured JSON response from the LLM provider."""
         pass

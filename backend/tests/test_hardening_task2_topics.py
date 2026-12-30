@@ -66,8 +66,8 @@ class TestTask2CleanTopicExtraction:
         db_session.add_all([res, sess])
 
         # Technical skills
-        sk1 = Skill(name="Python", category="Programming Language")
-        sk2 = Skill(name="Docker", category="DevOps")
+        sk1 = Skill(canonical_name="Python", category="Programming Language")
+        sk2 = Skill(canonical_name="Docker", category="DevOps")
         db_session.add_all([sk1, sk2])
         db_session.flush()
 
@@ -182,7 +182,7 @@ class TestTask2CleanTopicExtraction:
             db_session.add_all([res, sess])
 
             for s_name in s_data["skills"]:
-                sk = Skill(name=s_name, category="Software")
+                sk = Skill(canonical_name=s_name, category="Software")
                 db_session.add(sk)
                 db_session.flush()
                 db_session.add(ResumeSkill(resume_id=res_id, skill_id=sk.id, extraction_confidence=0.9))

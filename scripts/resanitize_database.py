@@ -11,6 +11,7 @@ Guarantees no raw PII remains persisted.
 """
 import os
 import sys
+import json
 import logging
 from typing import Dict, Any
 
@@ -28,7 +29,6 @@ from sqlalchemy import text
 from app.models.resume import Resume
 from app.models.rag import ResumeChunk, ResumeClaim
 from app.models.relationship import Relationship
-from app.models.interview import InterviewQuestion
 from app.services.privacy_guard import privacy_guard, ALL_REDACTION_MARKERS
 
 logger = logging.getLogger(__name__)
@@ -118,28 +118,34 @@ def resanitize_existing_records(db: Session) -> Dict[str, int]:
             stats["relationships_sanitized"] += 1
 
     # 5. InterviewQuestions: evidence_text and question_text
-    questions = db.query(InterviewQuestion).all()
-    for q in questions:
+    # Use raw SQL to avoid issues with question_type column not existing yet in migrations
+    result = db.execute(text("SELECT id, evidence_text, question_text FROM interview_questions"))
+    for row in result:
+        q_id, evidence_text, question_text = row
         changed = False
-        if q.evidence_text:
-            sanitized_ev, _ = privacy_guard.sanitize_text(q.evidence_text)
-            if sanitized_ev != q.evidence_text:
-                q.evidence_text = sanitized_ev
+        if evidence_text:
+            sanitized_ev, _ = privacy_guard.sanitize_text(evidence_text)
+            if sanitized_ev != evidence_text:
+                db.execute(
+                    text("UPDATE interview_questions SET evidence_text = :ev WHERE id = :id"),
+                    {"ev": sanitized_ev, "id": q_id}
+                )
                 changed = True
-
-        if q.question_text:
-            sanitized_qt, _ = privacy_guard.sanitize_text(q.question_text)
-            if sanitized_qt != q.question_text:
-                q.question_text = sanitized_qt
+        if question_text:
+            sanitized_qt, _ = privacy_guard.sanitize_text(question_text)
+            if sanitized_qt != question_text:
+                db.execute(
+                    text("UPDATE interview_questions SET question_text = :qt WHERE id = :id"),
+                    {"qt": sanitized_qt, "id": q_id}
+                )
                 changed = True
-
         if changed:
             stats["questions_sanitized"] += 1
 
     # 6. InterviewSessions: clean session_state knowledge_state topics
-    from app.models.interview import InterviewSession
+    # Use raw SQL to avoid issues with next_difficulty/difficulty_progression_reason columns not existing yet in migrations
     from app.services.knowledge_state_service import JUNK_TOPIC_BLOCKLIST, is_assessable_topic
-    from sqlalchemy.orm.attributes import flag_modified
+    import json
 
     def is_junk_topic(topic_name: str) -> bool:
         t_lower = topic_name.strip().lower()
@@ -153,11 +159,12 @@ def resanitize_existing_records(db: Session) -> Dict[str, int]:
             return True
         return False
 
-    sessions = db.query(InterviewSession).all()
-    for s in sessions:
-        if not s.session_state or not isinstance(s.session_state, dict):
+    result = db.execute(text("SELECT id, session_state FROM interview_sessions"))
+    for row in result:
+        s_id, session_state = row
+        if not session_state or not isinstance(session_state, dict):
             continue
-        k_state = s.session_state.get("knowledge_state")
+        k_state = session_state.get("knowledge_state")
         if not k_state or not isinstance(k_state, dict):
             continue
         topics = k_state.get("topics", {})
@@ -189,7 +196,10 @@ def resanitize_existing_records(db: Session) -> Dict[str, int]:
         cov["coverage_percentage"] = cov_pct
 
         if changed_session:
-            flag_modified(s, "session_state")
+            db.execute(
+                text("UPDATE interview_sessions SET session_state = :ss WHERE id = :id"),
+                {"ss": json.dumps(session_state), "id": s_id}
+            )
             stats["sessions_cleaned"] = stats.get("sessions_cleaned", 0) + 1
 
     db.commit()

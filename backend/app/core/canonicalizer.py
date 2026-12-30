@@ -49,10 +49,10 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Go": {"category": "Language", "aliases": ["go", "golang"], "parent": None},
     "Rust": {"category": "Language", "aliases": ["rust"], "parent": None},
     "SQL": {"category": "Language", "aliases": ["sql", "structured query language"], "parent": None},
-    "HTML": {"category": "Language", "aliases": ["html"], "parent": None},
-    "HTML5": {"category": "Frontend", "aliases": ["html5", "html 5"], "parent": "HTML"},
-    "CSS": {"category": "Language", "aliases": ["css"], "parent": None},
-    "CSS3": {"category": "Frontend", "aliases": ["css3", "css 3"], "parent": "CSS"},
+    "HTML": {"category": "Language", "aliases": ["html"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "HTML5": {"category": "Frontend", "aliases": ["html5", "html 5"], "parent": "HTML", "tier": 2, "tier_category": "Markup/Styling"},
+    "CSS": {"category": "Language", "aliases": ["css"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "CSS3": {"category": "Frontend", "aliases": ["css3", "css 3"], "parent": "CSS", "tier": 2, "tier_category": "Markup/Styling"},
 
     # ------------------ FRAMEWORKS & RUNTIMES ------------------
     "Spring Boot": {"category": "Framework", "aliases": ["spring boot", "springboot", "spring-boot"], "parent": "Spring Framework"},
@@ -82,15 +82,15 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     # ------------------ CLOUD & DEVOPS ------------------
     "Docker": {"category": "Tool/DevOps", "aliases": ["docker", "dockerized", "docker-compose"], "parent": None},
     "Kubernetes": {"category": "Tool/DevOps", "aliases": ["kubernetes", "k8s"], "parent": None},
-    "Vercel": {"category": "Cloud Platform", "aliases": ["vercel"], "parent": None},
-    "Netlify": {"category": "Cloud Platform", "aliases": ["netlify"], "parent": None},
-    "Render": {"category": "Cloud Platform", "aliases": ["render"], "parent": None},
+    "Vercel": {"category": "Cloud Platform", "aliases": ["vercel"], "parent": None, "tier": 2, "tier_category": "Hosting"},
+    "Netlify": {"category": "Cloud Platform", "aliases": ["netlify"], "parent": None, "tier": 2, "tier_category": "Hosting"},
+    "Render": {"category": "Cloud Platform", "aliases": ["render"], "parent": None, "tier": 2, "tier_category": "Hosting"},
     "AWS": {"category": "Cloud Platform", "aliases": ["aws", "amazon web services"], "parent": None},
     "Google Cloud Platform": {"category": "Cloud Platform", "aliases": ["gcp", "google cloud", "google cloud platform"], "parent": None},
     "Microsoft Azure": {"category": "Cloud Platform", "aliases": ["azure", "microsoft azure"], "parent": None},
-    "Git": {"category": "Tool/DevOps", "aliases": ["git"], "parent": None},
-    "GitHub": {"category": "Tool/DevOps", "aliases": ["github"], "parent": "Git"},
-    "VS Code": {"category": "Tool/DevOps", "aliases": ["vs code", "vscode", "visual studio code"], "parent": None},
+    "Git": {"category": "Tool/DevOps", "aliases": ["git"], "parent": None, "tier": 2, "tier_category": "VCS Tooling"},
+    "GitHub": {"category": "Tool/DevOps", "aliases": ["github"], "parent": "Git", "tier": 2, "tier_category": "VCS Tooling"},
+    "VS Code": {"category": "Tool/DevOps", "aliases": ["vs code", "vscode", "visual studio code"], "parent": None, "tier": 2, "tier_category": "IDE/Editor"},
     "Postman": {"category": "Tool/DevOps", "aliases": ["postman"], "parent": None},
     "Linux": {"category": "Tool/DevOps", "aliases": ["linux", "ubuntu"], "parent": None},
     "Maven": {"category": "Tool/DevOps", "aliases": ["maven", "apache maven"], "parent": "Java"},
@@ -119,8 +119,8 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Microservices": {"category": "Core Concept", "aliases": ["microservices", "microservice architecture"], "parent": None},
 
     # ------------------ FRONTEND GRAPHICS & WEB LIBS ------------------
-    "SVG": {"category": "Frontend", "aliases": ["svg", "scalable vector graphics"], "parent": None},
-    "Google Fonts": {"category": "Frontend", "aliases": ["google fonts"], "parent": None},
+    "SVG": {"category": "Frontend", "aliases": ["svg", "scalable vector graphics"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
+    "Google Fonts": {"category": "Frontend", "aliases": ["google fonts"], "parent": None, "tier": 2, "tier_category": "Markup/Styling"},
     "MealDB API": {"category": "API", "aliases": ["mealdb api", "mealdb", "themealdb"], "parent": None},
     "Lovable": {"category": "Tool/DevOps", "aliases": ["lovable"], "parent": None},
 
@@ -136,7 +136,31 @@ CANONICAL_TAXONOMY: Dict[str, Dict[str, any]] = {
     "Pandas": {"category": "Library", "aliases": ["pandas"], "parent": "Python"},
     "Flutter": {"category": "Framework", "aliases": ["flutter"], "parent": "Dart"},
     "Asterisk PBX": {"category": "Telephony/Infrastructure", "aliases": ["asterisk", "asterisk pbx", "pjsip", "audiosocket"], "parent": None},
-    "Sarvam AI": {"category": "AI/ML Service", "aliases": ["sarvam ai", "sarvam", "bulbul"], "parent": None}
+    "Sarvam AI": {"category": "AI/ML Service", "aliases": ["sarvam ai", "sarvam", "bulbul"], "parent": None},
+    "GCC": {"category": "Tool/DevOps", "aliases": ["gcc", "gcc compiler", "gnu compiler collection"], "parent": None},
+    "Clang": {"category": "Tool/DevOps", "aliases": ["clang", "llvm clang", "llvm/clang"], "parent": "LLVM"},
+    "C11": {"category": "Language", "aliases": ["c11", "c11 standard"], "parent": "C"},
+    "GIL": {"category": "Core Concept", "aliases": ["gil", "global interpreter lock"], "parent": "Python"},
+    "SQL": {"category": "Language", "aliases": ["sql", "structured query language"], "parent": None},
+    "JVM": {"category": "Runtime", "aliases": ["jvm", "java virtual machine"], "parent": "Java"},
+    "JIT": {"category": "Core Concept", "aliases": ["jit", "just in time", "just-in-time"], "parent": None},
+    "AOT": {"category": "Core Concept", "aliases": ["aot", "ahead of time", "ahead-of-time"], "parent": None},
+    "WASM": {"category": "Core Concept", "aliases": ["wasm", "webassembly"], "parent": None},
+    "CPU": {"category": "Core Concept", "aliases": ["cpu", "central processing unit"], "parent": None},
+    "GPU": {"category": "Core Concept", "aliases": ["gpu", "graphics processing unit"], "parent": None},
+    "RAM": {"category": "Core Concept", "aliases": ["ram", "random access memory"], "parent": None},
+    "SSD": {"category": "Core Concept", "aliases": ["ssd", "solid state drive"], "parent": None},
+    "HTTP": {"category": "Core Concept", "aliases": ["http", "hypertext transfer protocol"], "parent": None},
+    "HTTPS": {"category": "Core Concept", "aliases": ["https", "http secure"], "parent": None},
+    "API": {"category": "Core Concept", "aliases": ["api", "application programming interface"], "parent": None},
+    "TCP": {"category": "Protocol", "aliases": ["tcp", "transmission control protocol"], "parent": None},
+    "UDP": {"category": "Protocol", "aliases": ["udp", "user datagram protocol"], "parent": None},
+    "TCP/UDP": {"category": "Protocol", "aliases": ["tcp/udp", "tcp udp"], "parent": None},
+    "Sockets": {"category": "Core Concept", "aliases": ["sockets", "socket", "network sockets", "tcp sockets", "udp sockets"], "parent": None},
+    "Wireshark": {"category": "Tool/DevOps", "aliases": ["wireshark", "wire shark"], "parent": None},
+    "Multithreading": {"category": "Core Concept", "aliases": ["multithreading", "multi-threading", "multi threading", "concurrent programming"], "parent": None},
+    "TCP Sockets": {"category": "Core Concept", "aliases": ["tcp sockets", "tcp socket"], "parent": "Sockets"},
+    "UDP Sockets": {"category": "Core Concept", "aliases": ["udp sockets", "udp socket"], "parent": "Sockets"},
 }
 
 ALIAS_INDEX: Dict[str, str] = {}
@@ -161,6 +185,83 @@ def normalize_text_token(token: str) -> str:
     cleaned = re.sub(r"[\s\-_]+", " ", cleaned)
     return cleaned
 
+
+def normalize_skill_key(name: str) -> str:
+    """Single D7 matching key: lowercase, trimmed, unified separators, collapsed spaces."""
+    if not name:
+        return ""
+    cleaned = name.lower().strip()
+    cleaned = cleaned.replace("_", " ").replace("-", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned
+
+
+def collapse_skill_key(name: str) -> str:
+    """Whitespace-free normalized key for detecting spacing variants (keeps + and #)."""
+    return re.sub(r"\s+", "", normalize_skill_key(name))
+
+
+def compute_skill_tier(category: Optional[str], taxonomy_tier: Optional[int] = None) -> int:
+    """Return skill tier (1=core engineering, 2=hosting/IDE/markup/VCS) from category or stored tier."""
+    from app.core.config import settings
+
+    if taxonomy_tier is not None and int(taxonomy_tier) >= 2:
+        return 2
+    tier2_cats = {c.strip().lower() for c in getattr(settings, "TIER_2_SKILL_CATEGORIES", [])}
+    cat_key = (category or "").strip().lower()
+    if cat_key in tier2_cats:
+        return 2
+    return 1
+
+
+def resolve_skill_tier(skill) -> int:
+    """Resolve effective skill tier from the DB column first, then category rules."""
+    stored_tier = getattr(skill, "tier", None)
+    if stored_tier is not None and int(stored_tier) >= 2:
+        return 2
+    return compute_skill_tier(getattr(skill, "category", None))
+
+
+def resolve_skill_record(db, raw_name: str):
+    """Resolve a skill name/alias to its Skill ORM row using D7 normalization.
+
+    Returns None if unknown so callers can log and continue without crashing.
+    """
+    from sqlalchemy import func
+    from app.models.skill import Skill, SkillAlias
+
+    norm = normalize_skill_key(raw_name)
+    if not norm:
+        return None
+
+    skill = db.query(Skill).filter(func.lower(Skill.canonical_name) == norm).first()
+    if skill is not None:
+        return skill
+
+    alias_row = (
+        db.query(Skill)
+        .join(SkillAlias, SkillAlias.skill_id == Skill.id)
+        .filter(func.lower(SkillAlias.alias) == norm)
+        .first()
+    )
+    if alias_row is not None:
+        return alias_row
+
+    compact = collapse_skill_key(raw_name)
+    for candidate in db.query(Skill).all():
+        if collapse_skill_key(candidate.canonical_name) == compact:
+            return candidate
+
+    for alias_entry, candidate in (
+        db.query(SkillAlias, Skill)
+        .join(Skill, SkillAlias.skill_id == Skill.id)
+        .all()
+    ):
+        if collapse_skill_key(alias_entry.alias) == compact:
+            return candidate
+
+    return None
+
 def canonicalize_entity(raw_name: str) -> Tuple[str, str]:
     if not raw_name or not raw_name.strip():
         return "", "Unknown"
@@ -182,6 +283,22 @@ def canonicalize_entity(raw_name: str) -> Tuple[str, str]:
         canonical = ALIAS_INDEX[no_punct]
         category = CANONICAL_TAXONOMY[canonical]["category"]
         return canonical, category
+
+    # Preserve all-uppercase acronyms (e.g. GIL, JVM, API, REST, CPU, GPU, RAM, SSD, HTTP, HTTPS, JWT, SQL, NoSQL)
+    # But first check if the uppercase string exists in our taxonomy (via aliases)
+    upper_norm = raw_clean.upper()
+    if raw_clean.isupper() and len(raw_clean) <= 10:
+        # Check if this uppercase acronym exists in our taxonomy via aliases
+        if upper_norm in ALIAS_INDEX:
+            canonical = ALIAS_INDEX[upper_norm]
+            category = CANONICAL_TAXONOMY[canonical]["category"]
+            return canonical, category
+        # Also check lowercase version in aliases
+        if norm in ALIAS_INDEX:
+            canonical = ALIAS_INDEX[norm]
+            category = CANONICAL_TAXONOMY[canonical]["category"]
+            return canonical, category
+        return raw_clean, "General"
 
     # Preserve CamelCase naming (e.g. CampusBridge, TalentBridge)
     if any(c.isupper() for c in raw_clean[1:]) and not raw_clean.isupper():
@@ -235,10 +352,42 @@ def is_tech_stack_or_tool_list(text: str) -> bool:
                 "c++", "c", "java", "gemini", "gemini api", "sarvam ai", "qgis",
                 "shapely", "geojson", "r-tree indexing", "asyncio", "numpy", "pandas",
                 "esp32-cam", "mpu-6050", "embedded c", "iot", "iot edge computing",
-                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis"
+                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis",
+                "c11", "c17", "c23", "gcc", "clang", "gcc/clang", "make", "cmake",
+                "gil", "gc", "jvm", "jit", "aot", "wasm", "rust", "go", "golang",
+                "typescript", "javascript", "ts", "js", "node", "nodejs", "deno",
+                "sql", "nosql", "mongodb", "mysql", "sqlite", "elasticsearch",
+                "kafka", "rabbitmq", "redis", "memcached", "grpc", "rest", "graphql",
+                "kubernetes", "k8s", "docker", "helm", "terraform", "ansible",
+                "ci/cd", "jenkins", "github actions", "gitlab ci", "prometheus",
+                "grafana", "datadog", "newrelic", "sentry", "elk", "efk",
             ]:
                 tech_matches += 1
         # If at least 2 tokens are recognized technologies or > 40% are technologies
+        if tech_matches >= 2 or (tech_matches / len(parts) >= 0.40):
+            return True
+
+    # Also detect single-line tech lists without explicit prefix (e.g., "C11, Python, GCC/Clang")
+    if len(parts) >= 2 and not any(c in norm for c in ".!?") and not re.search(r"\b(?:and|or|with|using|built|developed|implemented)\b", norm):
+        tech_matches = 0
+        for p in parts:
+            p_clean = re.sub(r"[^\w\s+#.-]", "", p).strip()
+            if p_clean in ALIAS_INDEX or p_clean in [
+                "python", "fastapi", "react", "react.js", "docker", "gcp", "aws",
+                "c++", "c", "java", "gemini", "gemini api", "sarvam ai", "qgis",
+                "shapely", "geojson", "r-tree indexing", "asyncio", "numpy", "pandas",
+                "esp32-cam", "mpu-6050", "embedded c", "iot", "iot edge computing",
+                "pydantic", "pydantic v2", "spring boot", "postgresql", "redis",
+                "c11", "c17", "c23", "gcc", "clang", "gcc/clang", "make", "cmake",
+                "gil", "gc", "jvm", "jit", "aot", "wasm", "rust", "go", "golang",
+                "typescript", "javascript", "ts", "js", "node", "nodejs", "deno",
+                "sql", "nosql", "mongodb", "mysql", "sqlite", "elasticsearch",
+                "kafka", "rabbitmq", "redis", "memcached", "grpc", "rest", "graphql",
+                "kubernetes", "k8s", "docker", "helm", "terraform", "ansible",
+                "ci/cd", "jenkins", "github actions", "gitlab ci", "prometheus",
+                "grafana", "datadog", "newrelic", "sentry", "elk", "efk",
+            ]:
+                tech_matches += 1
         if tech_matches >= 2 or (tech_matches / len(parts) >= 0.40):
             return True
 
@@ -318,11 +467,16 @@ def clean_project_title(raw_title: str) -> Optional[str]:
     if "redact" in norm or norm.startswith("["):
         return None
 
-    cleaned = re.sub(r"(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}|present)\b.*", "", cleaned).strip()
+    cleaned = re.sub(
+        r"(?i)\b(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+        r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|\d{4}|present)\b.*",
+        "",
+        cleaned,
+    ).strip()
     cleaned = re.sub(r"(?i)\b(?:full stack developer|developer|engineer|lead|intern|personal project)\b", "", cleaned).strip()
     cleaned = re.sub(r"[\|\–\—\-]+$", "", cleaned).strip()
 
-    if 3 <= len(cleaned) <= 60 and len(cleaned.split()) <= 6:
+    if 3 <= len(cleaned) <= 80 and len(cleaned.split()) <= 12:
         # Re-check after cleaning
         if is_patent_or_metadata(cleaned) or is_tech_stack_or_tool_list(cleaned):
             return None

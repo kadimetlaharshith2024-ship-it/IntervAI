@@ -1,7 +1,7 @@
 import time
 import json
 import re
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.services.llm.base import BaseLLMProvider, LLMGenerationResult
 
 class MockProvider(BaseLLMProvider):
@@ -14,7 +14,8 @@ class MockProvider(BaseLLMProvider):
         self,
         prompt: str,
         system_instruction: str,
-        temperature: float = 0.2
+        temperature: float = 0.2,
+        timeout: Optional[float] = None
     ) -> LLMGenerationResult:
         t0 = time.time()
 

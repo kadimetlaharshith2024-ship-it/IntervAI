@@ -942,7 +942,7 @@ def test_category_l_completed_session_reopens_when_new_question_added(edge_db: S
 # ==============================================================================
 
 def test_category_p_api_submit_evaluation_flow(edge_client: TestClient, baseline_entities):
-    """End-to-end API test for POST /api/v1/evaluation/submit."""
+    """End-to-end API test for POST /api/v1/evaluation/submit (D5 deferred scoring)."""
     q = baseline_entities["question"]
     s = baseline_entities["session"]
 
@@ -956,7 +956,7 @@ def test_category_p_api_submit_evaluation_flow(edge_client: TestClient, baseline
     )
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] in ["EVALUATED", "FAILED"]
+    assert data["status"] == "PENDING"
     assert data["attempt_number"] == 1
     assert data["question_id"] == str(q.id)
     assert data["session_id"] == str(s.id)
@@ -965,20 +965,16 @@ def test_category_p_api_submit_evaluation_flow(edge_client: TestClient, baseline
     assert "session_progress" in data
 
 
-def test_category_p_api_attempt_history_endpoint(edge_client: TestClient, baseline_entities):
+def test_category_p_api_attempt_history_endpoint(edge_client: TestClient, baseline_entities, edge_db: Session):
     """End-to-end API test for GET /api/v1/evaluation/question/{id}/history."""
     q = baseline_entities["question"]
     s = baseline_entities["session"]
 
-    # Submit 2 answers
-    edge_client.post(
-        "/api/v1/evaluation/submit",
-        json={"question_id": str(q.id), "session_id": str(s.id), "candidate_answer": "Attempt 1 text."}
-    )
-    edge_client.post(
-        "/api/v1/evaluation/submit",
-        json={"question_id": str(q.id), "session_id": str(s.id), "candidate_answer": "Attempt 2 text."}
-    )
+    edge_db.add_all([
+        InterviewAnswer(id=uuid4(), question_id=q.id, session_id=s.id, candidate_answer="Attempt 1 text.", attempt_number=1, status="EVALUATED", overall_score=50.0),
+        InterviewAnswer(id=uuid4(), question_id=q.id, session_id=s.id, candidate_answer="Attempt 2 text.", attempt_number=2, status="EVALUATED", overall_score=85.0),
+    ])
+    edge_db.commit()
 
     resp = edge_client.get(f"/api/v1/evaluation/question/{q.id}/history?session_id={s.id}")
     assert resp.status_code == 200
@@ -988,15 +984,21 @@ def test_category_p_api_attempt_history_endpoint(edge_client: TestClient, baseli
     assert history[1]["attempt_number"] == 2
 
 
-def test_category_p_api_scorecard_endpoints(edge_client: TestClient, baseline_entities):
+def test_category_p_api_scorecard_endpoints(edge_client: TestClient, baseline_entities, edge_db: Session):
     """End-to-end API test for GET /api/v1/evaluation/session/{id}/scorecard and POST .../recalculate."""
     q = baseline_entities["question"]
     s = baseline_entities["session"]
 
-    edge_client.post(
-        "/api/v1/evaluation/submit",
-        json={"question_id": str(q.id), "session_id": str(s.id), "candidate_answer": "Redis caching answer."}
-    )
+    edge_db.add(InterviewAnswer(
+        id=uuid4(),
+        question_id=q.id,
+        session_id=s.id,
+        candidate_answer="Redis caching answer.",
+        attempt_number=1,
+        status="EVALUATED",
+        overall_score=88.0,
+    ))
+    edge_db.commit()
 
     # 1. GET Scorecard
     get_resp = edge_client.get(f"/api/v1/evaluation/session/{s.id}/scorecard")

@@ -70,6 +70,9 @@ def db_session():
     Base.metadata.create_all(engine)
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     session = TestingSessionLocal()
+    from tests.conftest import seed_minimal_question_bank
+    seed_minimal_question_bank(session)
+    session.commit()
     try:
         yield session
     finally:
@@ -109,7 +112,7 @@ def test_create_session_service_success(db_session: Session, resume_fixture: Res
     assert session.resume_id == resume_fixture.id
     assert session.status == "IN_PROGRESS"
     assert session.completed_questions == 0
-    assert session.total_questions == 0
+    assert session.total_questions == 6  # Fixed 6-question structure (3 skills + 3 projects)
     assert session.overall_score is None
     assert session.category_scores == {}
     assert session.started_at is not None
@@ -124,7 +127,7 @@ def test_create_session_api_endpoint(client: TestClient, resume_fixture: Resume)
     assert data["resume_id"] == str(resume_fixture.id)
     assert data["status"] == "IN_PROGRESS"
     assert data["completed_questions"] == 0
-    assert data["total_questions"] == 0
+    assert data["total_questions"] == 6  # Fixed 6-question structure
     assert "id" in data
 
     # Resume-scoped convenience POST /api/v1/resumes/{resume_id}/sessions
@@ -170,7 +173,7 @@ def test_get_nonexistent_session(client: TestClient):
 # Test 3: Question association with a valid session
 # --------------------------------------------------------------------------
 def test_associate_question_success(db_session: Session, resume_fixture: Resume):
-    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session)
+    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session, generate_question_plan=False)
     question = InterviewQuestion(
         id=uuid4(),
         resume_id=resume_fixture.id,
@@ -185,7 +188,7 @@ def test_associate_question_success(db_session: Session, resume_fixture: Resume)
     updated_q = session_service.associate_question(session.id, question.id, db_session)
     assert updated_q.session_id == session.id
 
-    # Verify session total_questions counter is updated
+    # Verify session total_questions counter is updated (0 pre-created + 1 manual = 1)
     db_session.refresh(session)
     assert session.total_questions == 1
     assert session.completed_questions == 0
@@ -197,7 +200,7 @@ def test_associate_question_success(db_session: Session, resume_fixture: Resume)
 
 
 def test_associate_question_api_endpoints(client: TestClient, db_session: Session, resume_fixture: Resume):
-    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session)
+    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session, generate_question_plan=False)
     question = InterviewQuestion(
         id=uuid4(),
         resume_id=resume_fixture.id,
@@ -216,11 +219,11 @@ def test_associate_question_api_endpoints(client: TestClient, db_session: Sessio
     assert resp.status_code == 200
     assert resp.json()["status"] == "ASSOCIATED"
 
-    # List questions via GET /api/v1/sessions/{session_id}/questions
+    # List questions via GET /api/v1/sessions/{session.id}/questions
     list_resp = client.get(f"/api/v1/sessions/{session.id}/questions")
     assert list_resp.status_code == 200
     q_data = list_resp.json()
-    assert q_data["total_questions"] == 1
+    assert q_data["total_questions"] == 1  # 0 pre-created + 1 manual
     assert q_data["questions"][0]["id"] == str(question.id)
 
 
@@ -291,7 +294,7 @@ def test_reassignment_to_different_session_rejected(db_session: Session, resume_
 # Test 6: Session-linked answer evaluation and scorecard updates
 # --------------------------------------------------------------------------
 def test_session_linked_answer_evaluation_updates_scorecard(db_session: Session, resume_fixture: Resume, client: TestClient):
-    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session)
+    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session, generate_question_plan=False)
     question = InterviewQuestion(
         id=uuid4(),
         resume_id=resume_fixture.id,
@@ -303,7 +306,7 @@ def test_session_linked_answer_evaluation_updates_scorecard(db_session: Session,
     db_session.add(question)
     db_session.commit()
 
-    # Recalculate session to reflect total_questions = 1
+    # Recalculate session to reflect total_questions = 1 (0 pre-created + 1 manual)
     scorecard_aggregator.calculate_session_scorecard(db_session, session.id)
     db_session.refresh(session)
     assert session.total_questions == 1
@@ -353,7 +356,7 @@ def test_session_linked_answer_evaluation_updates_scorecard(db_session: Session,
 # Test 7: Auto-association when unlinked question receives session-linked answer
 # --------------------------------------------------------------------------
 def test_unlinked_question_auto_associates_on_session_answer_submission(db_session: Session, resume_fixture: Resume):
-    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session)
+    session = session_service.create_session(resume_id=resume_fixture.id, db=db_session, generate_question_plan=False)
     # Question created with session_id = None
     question = InterviewQuestion(
         id=uuid4(),

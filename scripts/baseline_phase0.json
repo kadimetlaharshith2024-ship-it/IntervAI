@@ -1,0 +1,426 @@
+{
+  "metadata": {
+    "label": "Baseline Phase 0",
+    "evaluated_at": "2026-10-30T17:07:02.982669+00:00",
+    "since_filter": null,
+    "total_sessions": 35,
+    "total_questions": 194,
+    "total_traces": 367
+  },
+  "latency": {
+    "count": 367,
+    "p50_ms": 8510.77,
+    "p90_ms": 35463.75,
+    "p95_ms": 86773.86,
+    "max_ms": 286853.6,
+    "share_over_10s_pct": 41.69,
+    "stages": {
+      "db_preload": {
+        "count": 353,
+        "mean_ms": 26.55,
+        "p50_ms": 15.86,
+        "p95_ms": 76.49,
+        "max_ms": 287.92
+      },
+      "retrieval": {
+        "count": 353,
+        "mean_ms": 49.57,
+        "p50_ms": 25.77,
+        "p95_ms": 173.77,
+        "max_ms": 941.52
+      },
+      "rerank": {
+        "count": 25,
+        "mean_ms": 0.08,
+        "p50_ms": 0.06,
+        "p95_ms": 0.13,
+        "max_ms": 0.17
+      },
+      "context_assembly": {
+        "count": 353,
+        "mean_ms": 18.34,
+        "p50_ms": 1.12,
+        "p95_ms": 86.46,
+        "max_ms": 940.54
+      },
+      "llm_call_1": {
+        "count": 353,
+        "mean_ms": 18472.69,
+        "p50_ms": 8090.14,
+        "p95_ms": 86553.5,
+        "max_ms": 286539.85
+      },
+      "llm_call_2": {
+        "count": 2,
+        "mean_ms": 5895.69,
+        "p50_ms": 4921.24,
+        "p95_ms": 6870.15,
+        "max_ms": 6870.15
+      },
+      "validation": {
+        "count": 335,
+        "mean_ms": 202.25,
+        "p50_ms": 122.21,
+        "p95_ms": 579.4,
+        "max_ms": 2913.11
+      },
+      "total": {
+        "count": 367,
+        "mean_ms": 18789.69,
+        "p50_ms": 8510.77,
+        "p95_ms": 86773.86,
+        "max_ms": 286853.6
+      }
+    }
+  },
+  "attempts_distribution": {
+    "1": 365,
+    "2": 2
+  },
+  "rejections_distribution": {
+    "other_rejection": 60,
+    "duplicate_question": 83,
+    "evidence_missing_target": 6,
+    "difficulty_mismatch": 16
+  },
+  "difficulty_analysis": {
+    "matrix": {
+      "Req_1": {
+        "Ass_1": 18,
+        "Ass_2": 1,
+        "Ass_3": 0,
+        "Ass_4": 0,
+        "Ass_5": 0
+      },
+      "Req_2": {
+        "Ass_1": 1,
+        "Ass_2": 23,
+        "Ass_3": 4,
+        "Ass_4": 0,
+        "Ass_5": 0
+      },
+      "Req_3": {
+        "Ass_1": 0,
+        "Ass_2": 2,
+        "Ass_3": 88,
+        "Ass_4": 6,
+        "Ass_5": 0
+      },
+      "Req_4": {
+        "Ass_1": 0,
+        "Ass_2": 0,
+        "Ass_3": 0,
+        "Ass_4": 37,
+        "Ass_5": 4
+      },
+      "Req_5": {
+        "Ass_1": 0,
+        "Ass_2": 0,
+        "Ass_3": 0,
+        "Ass_4": 8,
+        "Ass_5": 2
+      }
+    },
+    "match_percent_by_level": {
+      "Level_1": 94.74,
+      "Level_2": 82.14,
+      "Level_3": 91.67,
+      "Level_4": 90.24,
+      "Level_5": 20.0
+    },
+    "overall_match_percent": 86.6,
+    "question_length_words": {
+      "Level_1": {
+        "count": 19,
+        "mean_words": 41.5,
+        "p50_words": 37,
+        "min_words": 27,
+        "max_words": 63
+      },
+      "Level_2": {
+        "count": 28,
+        "mean_words": 41.6,
+        "p50_words": 41,
+        "min_words": 29,
+        "max_words": 62
+      },
+      "Level_3": {
+        "count": 96,
+        "mean_words": 33.0,
+        "p50_words": 36,
+        "min_words": 15,
+        "max_words": 72
+      },
+      "Level_4": {
+        "count": 41,
+        "mean_words": 32.7,
+        "p50_words": 18,
+        "min_words": 18,
+        "max_words": 66
+      },
+      "Level_5": {
+        "count": 10,
+        "mean_words": 60.1,
+        "p50_words": 57,
+        "min_words": 50,
+        "max_words": 77
+      }
+    }
+  },
+  "strategy_distribution": {
+    "CLAIM_VERIFICATION": 71,
+    "UNCOVERED_TOPIC": 82,
+    "RELATIONSHIP_VERIFICATION": 9,
+    "DIFFICULTY_ESCALATION": 4,
+    "GAP_FOLLOW_UP": 26,
+    "PARTIAL_CLARIFICATION": 2
+  },
+  "topics": {
+    "unique_topics_count": 48,
+    "junk_topics_count": 0,
+    "junk_topic_rate_pct": 0.0,
+    "avg_coverage_pct": 10.85,
+    "sample_junk_topics": []
+  },
+  "independent_pii_audit": {
+    "summary": {
+      "email_address": 81,
+      "linkedin": 17,
+      "10_plus_digits": 34,
+      "github_handle_or_url": 59
+    },
+    "details_by_table": {
+      "users": {
+        "email": {
+          "counts": {
+            "email_address": 14
+          },
+          "samples": {
+            "email_address": [
+              "ca***@***.com",
+              "ka***@***.com"
+            ]
+          }
+        }
+      },
+      "relationships": {
+        "evidence_text": {
+          "counts": {
+            "code_annotation_at_symbol": 2
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@Version",
+              "@Version"
+            ]
+          }
+        }
+      },
+      "resumes": {
+        "raw_text": {
+          "counts": {
+            "linkedin": 2,
+            "code_annotation_at_symbol": 2,
+            "10_plus_digits": 1
+          },
+          "samples": {
+            "linkedin": [
+              "linkedin.com/in/***",
+              "linkedin.com/in/***"
+            ],
+            "code_annotation_at_symbol": [
+              "@Version"
+            ],
+            "10_plus_digits": [
+              "202***90"
+            ]
+          }
+        }
+      },
+      "interview_answers": {
+        "candidate_answer": {
+          "counts": {
+            "code_annotation_at_symbol": 11
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@Transactional",
+              "@ControllerAdvi"
+            ]
+          }
+        },
+        "strengths": {
+          "counts": {
+            "code_annotation_at_symbol": 7
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@ControllerAdvi",
+              "@Async"
+            ]
+          }
+        },
+        "missing_concepts": {
+          "counts": {
+            "code_annotation_at_symbol": 8
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@interface",
+              "@EntityGraph"
+            ]
+          }
+        }
+      },
+      "interview_sessions": {
+        "session_state": {
+          "counts": {
+            "code_annotation_at_symbol": 24,
+            "10_plus_digits": 7,
+            "email_address": 42,
+            "linkedin": 7,
+            "github_handle_or_url": 10
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@layer",
+              "@interface"
+            ],
+            "10_plus_digits": [
+              "778***30",
+              "778***30"
+            ],
+            "email_address": [
+              "Pr***@***.Com",
+              "Pr***@***.Com"
+            ],
+            "linkedin": [
+              "linkedin.com/in/***",
+              "linkedin.com/in/***"
+            ],
+            "github_handle_or_url": [
+              "github.com/***",
+              "github.com/***"
+            ]
+          }
+        }
+      },
+      "interview_questions": {
+        "question_text": {
+          "counts": {
+            "code_annotation_at_symbol": 2
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@ConfigurationP"
+            ]
+          }
+        },
+        "evidence_text": {
+          "counts": {
+            "code_annotation_at_symbol": 2
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@Version"
+            ]
+          }
+        }
+      },
+      "resume_chunks": {
+        "chunk_text": {
+          "counts": {
+            "10_plus_digits": 1,
+            "code_annotation_at_symbol": 2
+          },
+          "samples": {
+            "10_plus_digits": [
+              "202***90"
+            ],
+            "code_annotation_at_symbol": [
+              "@Version"
+            ]
+          }
+        }
+      },
+      "resume_claims": {
+        "evidence_text": {
+          "counts": {
+            "code_annotation_at_symbol": 2
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@Version",
+              "@Version"
+            ]
+          }
+        }
+      },
+      "retrieval_traces": {
+        "retrieval_scores": {
+          "counts": {
+            "code_annotation_at_symbol": 4
+          },
+          "samples": {
+            "code_annotation_at_symbol": [
+              "@layer",
+              "@ConfigurationP"
+            ]
+          }
+        },
+        "selected_evidence": {
+          "counts": {
+            "github_handle_or_url": 12,
+            "linkedin": 4,
+            "code_annotation_at_symbol": 8
+          },
+          "samples": {
+            "github_handle_or_url": [
+              "github.com/***",
+              "github.com/***"
+            ],
+            "linkedin": [
+              "linkedin.com/in/***",
+              "linkedin.com/in/***"
+            ],
+            "code_annotation_at_symbol": [
+              "@Version",
+              "@Version"
+            ]
+          }
+        },
+        "final_context": {
+          "counts": {
+            "10_plus_digits": 25,
+            "email_address": 25,
+            "github_handle_or_url": 37,
+            "linkedin": 4,
+            "code_annotation_at_symbol": 8
+          },
+          "samples": {
+            "10_plus_digits": [
+              "778***30",
+              "778***30"
+            ],
+            "email_address": [
+              "Pr***@***.Com",
+              "Pr***@***.Com"
+            ],
+            "github_handle_or_url": [
+              "github.com/***",
+              "github.com/***"
+            ],
+            "linkedin": [
+              "linkedin.com/in/***",
+              "linkedin.com/in/***"
+            ],
+            "code_annotation_at_symbol": [
+              "@Version",
+              "@Version"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

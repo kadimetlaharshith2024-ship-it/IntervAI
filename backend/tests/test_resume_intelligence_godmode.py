@@ -162,7 +162,7 @@ GitHub Live Demo
             flags=re.IGNORECASE
         )
 
-        for title, hdr, lines in blocks:
+        for title, hdr, lines, _ in blocks:
             if hdr and title:
                 ents = extract_non_overlapping_entities(hdr, known_skills)
                 for canon, _, _ in ents:

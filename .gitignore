@@ -96,3 +96,9 @@ backend.zip
 .venv/
 .mypy_cache/
 .ruff_cache/
+
+# Generated logs, backups & runtime artifacts
+*.orig
+*.log
+backend/logs/
+backend/app/logs/*.jsonl

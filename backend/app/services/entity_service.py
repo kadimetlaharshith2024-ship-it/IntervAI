@@ -19,10 +19,14 @@ from app.core.canonicalizer import (
     CANONICAL_TAXONOMY,
     ALIAS_INDEX,
     canonicalize_entity,
+    compute_skill_tier,
+    normalize_skill_key,
+    resolve_skill_record,
     strip_formatting_artifacts,
     extract_non_overlapping_entities
 )
 from app.services.resume_service import segment_resume_sections
+from app.core.config import settings
 
 # Backward-compatible TECH_TAXONOMY mapping lower-case alias to category
 TECH_TAXONOMY: Dict[str, str] = {}
@@ -71,10 +75,8 @@ def is_contextually_valid_term(term: str, text: str, match_start: int, match_end
 
 def extract_entities_from_text(text: str) -> List[ExtractedEntity]:
     """
-    Scans text against authoritative taxonomy using a hybrid structure-aware strategy:
-    1. Category-structured skills section parsing with declared categories.
-    2. Contextually disambiguated full-text scanning across projects and experience.
-    3. Graceful preservation of un-aliased candidate technologies.
+    Extracts entities ONLY from the Technical Skills / Skills section.
+    Does NOT scan projects, experience, education, certifications, or other sections.
     """
     if not text:
         return []
@@ -85,7 +87,7 @@ def extract_entities_from_text(text: str) -> List[ExtractedEntity]:
     lower_text = clean_text.lower()
 
     # =========================================================================
-    # PHASE 1: STRUCTURE-AWARE PARSING OF TECHNICAL SKILLS SECTION
+    # ONLY parse the Technical Skills / Skills section
     # =========================================================================
     segmented = segment_resume_sections(clean_text)
     skills_text = segmented.get("skills", "")
@@ -141,35 +143,6 @@ def extract_entities_from_text(text: str) -> List[ExtractedEntity]:
                             confidence=0.96
                         )
 
-    # =========================================================================
-    # PHASE 2: FULL-TEXT SCANNING WITH NON-OVERLAPPING SPAN DISAMBIGUATION
-    # =========================================================================
-    non_overlapping = extract_non_overlapping_entities(clean_text, ALIAS_INDEX)
-    entity_counts: Dict[str, int] = {}
-    for canon, start_pos, end_pos in non_overlapping:
-        # Check contextual validity for ambiguous short terms (e.g. 'c', 'r', 'go')
-        low_alias = clean_text[start_pos:end_pos].lower().strip()
-        if low_alias in AMBIGUOUS_SHORT_TERMS and not is_contextually_valid_term(low_alias, clean_text, start_pos, end_pos):
-            continue
-        entity_counts[canon] = entity_counts.get(canon, 0) + 1
-
-    for canon, count in entity_counts.items():
-        if any(rm.lower() in canon.lower() for rm in ALL_REDACTION_MARKERS) or "redact" in canon.lower():
-            continue
-        canon_meta = CANONICAL_TAXONOMY.get(canon, {})
-        category = canon_meta.get("category", "General")
-
-        if canon in found_entities:
-            # Boost confidence for entities confirmed across multiple sections
-            found_entities[canon].confidence = 1.0
-        else:
-            conf = min(0.85 + (count * 0.05), 0.95)
-            found_entities[canon] = ExtractedEntity(
-                name=canon,
-                category=category,
-                confidence=round(conf, 2)
-            )
-
     return list(found_entities.values())
 
 def extract_and_store_resume_entities(resume_id, db: Session) -> List[ExtractedEntity]:
@@ -190,10 +163,22 @@ def extract_and_store_resume_entities(resume_id, db: Session) -> List[ExtractedE
     # Identify target skill records
     active_skill_ids = set()
     for entity in extracted:
-        skill = db.query(Skill).filter(Skill.name.ilike(entity.name)).first()
+        norm_key = normalize_skill_key(entity.name)
+        skill = resolve_skill_record(db, entity.name)
         if not skill:
-            skill = Skill(name=entity.name, category=entity.category)
+            tax_meta = CANONICAL_TAXONOMY.get(entity.name, {})
+            tax_tier = tax_meta.get("tier")
+            stored_category = tax_meta.get("tier_category") or entity.category
+            skill = Skill(
+                canonical_name=norm_key,
+                display_name=entity.name,
+                category=stored_category,
+                tier=compute_skill_tier(stored_category, tax_tier),
+            )
             db.add(skill)
+            db.flush()
+        elif not skill.display_name:
+            skill.display_name = entity.name
             db.flush()
         active_skill_ids.add(skill.id)
 

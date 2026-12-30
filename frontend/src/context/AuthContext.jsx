@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { TOKEN_STORAGE_KEY } from '../api/client';
-import { loginUser, registerUser, getCurrentUser } from '../api/auth';
+import { loginUser, registerUser, loginAdmin, registerAdmin, getCurrentUser } from '../api/auth';
 
 const AuthContext = createContext(null);
 
@@ -66,6 +66,22 @@ export function AuthProvider({ children }) {
     return createdUser;
   }, []);
 
+  const adminLogin = useCallback(async ({ email, password }) => {
+    const data = await loginAdmin({ email, password });
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
+    setToken(data.access_token);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
+  const adminRegister = useCallback(async ({ fullName, email, password }) => {
+    return registerAdmin({ fullName, email, password });
+  }, []);
+
+  const updateUser = useCallback((updatedUser) => {
+    setUser(updatedUser);
+  }, []);
+
   const logout = useCallback(() => {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken(null);
@@ -77,8 +93,12 @@ export function AuthProvider({ children }) {
     token,
     loading,
     isAuthenticated: !!user && !!token,
+    isAdmin: !!user && user.role === 'admin',
     login,
     register,
+    adminLogin,
+    adminRegister,
+    updateUser,
     logout,
   };
 

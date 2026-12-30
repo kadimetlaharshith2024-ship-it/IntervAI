@@ -30,6 +30,21 @@ class SessionQuestionAssociateRequest(BaseModel):
     question_id: UUID = Field(..., description="ID of the interview question to associate with this session")
 
 
+class SessionQuestionPlanItem(BaseModel):
+    """Pre-planned question in the 6-question interview structure."""
+    position: int = Field(..., ge=1, le=6, description="Question position (1-6)")
+    question_type: str = Field(..., description="'skills' for Q1-3, 'project' for Q4-6")
+    target_project: Optional[str] = Field(None, description="Project name for project-based questions")
+    target_entity: Optional[str] = Field(None, description="Target technology/entity")
+    category: str = Field(..., description="Question category")
+    difficulty: int = Field(default=3, ge=1, le=5)
+    source: Optional[str] = Field(None, description="Question source: 'bank', 'baseline', 'llm'")
+    source_question_id: Optional[UUID] = Field(None, description="ID of the source question in the question bank")
+    project_question_type: Optional[str] = Field(None, description="Specific project question type from the 27-type catalog")
+    question_family: Optional[str] = Field(None, description="Project question family for LRU rotation")
+    secondary_project: Optional[str] = Field(None, description="Second project name when family is cross_project")
+
+
 class SessionResponse(BaseModel):
     id: UUID
     resume_id: UUID
@@ -37,11 +52,15 @@ class SessionResponse(BaseModel):
     current_difficulty: int = Field(default=3, ge=1, le=5, description="Current difficulty level")
     overall_score: Optional[float] = None
     completed_questions: int = 0
-    total_questions: int = 0
+    answered_questions: int = 0
+    total_questions: int = 6
     category_scores: Dict[str, float] = Field(default_factory=dict)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     session_state: Optional[Dict[str, Any]] = Field(default_factory=dict)
+    # Pre-planned 6-question structure
+    question_plan: Optional[List[SessionQuestionPlanItem]] = Field(default=None, description="Fixed 6-question plan: Q1-3 skills, Q4-6 projects")
+    current_question: Optional["AskedQuestionState"] = Field(default=None, description="Current question to display (lowest slot_position without a submitted answer)")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -63,6 +82,8 @@ class SessionQuestionItem(BaseModel):
     grounding_status: Optional[str] = "PASSED"
     evidence_ids: List[str] = Field(default_factory=list)
     created_at: Optional[datetime] = None
+    # Project identifier for project-based questions (P1, P2, P3, etc.)
+    project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -103,6 +124,13 @@ class AskedQuestionState(BaseModel):
     grounding_status: Optional[str] = "PASSED"
     evidence_ids: List[str] = Field(default_factory=list)
     asked_at: Optional[datetime] = None
+    # Project identifier for project-based questions (P1, P2, P3, etc.)
+    project_identifier: Optional[str] = Field(default=None, description="Project identifier (P1, P2, P3...) for project-based questions")
+    # Position in the 6-question interview sequence (1-6)
+    slot_position: Optional[int] = Field(default=None, ge=1, le=6, description="Position in the 6-question interview sequence (1-6)")
+    slot_type: Optional[str] = Field(default=None, description="'skill' or 'project'")
+    source: Optional[str] = Field(default=None, description="'bank', 'baseline', or 'llm'")
+    topic: Optional[str] = Field(default=None, description="Skill topic for skill questions")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -119,6 +147,9 @@ class KnowledgeGapItem(BaseModel):
 
 class InterviewProgressState(BaseModel):
     completed_questions: int = 0
+    answered_questions: int = 0
+    skills_answered: int = 0
+    projects_answered: int = 0
     total_questions: int = 0
     progress_percentage: float = 0.0
     overall_score: Optional[float] = None
@@ -144,5 +175,7 @@ class InterviewStateResponse(BaseModel):
     knowledge_gaps: List[KnowledgeGapItem] = Field(default_factory=list)
     knowledge_state: Optional[Dict[str, Any]] = None
     session_metadata: Dict[str, Any] = Field(default_factory=dict)
+    # Current question to display (computed server-side as lowest slot_position without a submitted answer)
+    current_question: Optional[AskedQuestionState] = None
 
     model_config = ConfigDict(from_attributes=True)

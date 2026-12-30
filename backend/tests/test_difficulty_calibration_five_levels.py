@@ -339,6 +339,13 @@ class TestResumeGroundingAndIsolation:
 # ==============================================================================
 
 class TestEndToEndPipelineIntegration:
+    """Integration tests using the full RAG pipeline with mocked LLM."""
+
+    @pytest.fixture(autouse=True)
+    def setup_fake_llm(self, monkeypatch):
+        """Use fake LLM provider for deterministic question generation."""
+        from app.core.config import settings
+        monkeypatch.setattr(settings, "LLM_PROVIDER", "fake")
     """Verifies that RAG generation, question contract persistence, and adaptive selection operate seamlessly across all 5 levels."""
 
     def test_rag_pipeline_generates_and_persists_contract_metadata(self, db_session, candidate_resumes):
@@ -426,7 +433,7 @@ class TestEndToEndPipelineIntegration:
                 session_id=session.id
             )
             resp = pipeline.generate_grounded_question(resume_a.id, req, db_session)
-            assert resp.validation_status == "ACCEPTED", f"Failed for level {requested_lvl}: {resp.message} | Attempts: {getattr(resp, 'attempts_log', None)}"
+            assert resp.validation_status == "ACCEPTED", f"Failed for level {requested_lvl}: {resp.message} | Rejected: {getattr(resp, 'rejected_candidates', None)}"
             assert resp.question.difficulty == requested_lvl
             assert resp.assessed_difficulty is not None
             # Assessed difficulty should be within 1 level of requested level (calibrated)
@@ -479,6 +486,7 @@ class TestEndToEndPipelineIntegration:
             preferred_category="UnsupportedTopicXYZ"
         )
 
+        from fastapi import HTTPException
         from app.schemas.adaptive_selection import NextQuestionSelectionResult, AdaptiveStrategyType
 
         with patch.object(adaptive_selection_engine, "determine_next_question_target") as mock_target:
@@ -495,12 +503,14 @@ class TestEndToEndPipelineIntegration:
                 target_relationship=None,
                 follow_up_reason=None
             )
-            # Call adaptive selection service
-            resp = adaptive_selection_engine.select_and_generate_next_question(
-                session_id=session.id,
-                db=db_session,
-                request_override=req_override
-            )
+            # An empty question bank (0 active rows) must fail cleanly with 503 without corrupting state
+            with pytest.raises(HTTPException) as exc_info:
+                adaptive_selection_engine.select_and_generate_next_question(
+                    session_id=session.id,
+                    db=db_session,
+                    request_override=req_override
+                )
+        assert exc_info.value.status_code == 503
 
         # Session must NOT be completed or corrupted
         db_session.refresh(session)
@@ -513,3 +523,96 @@ class TestEndToEndPipelineIntegration:
         assert saved_q is not None
         assert saved_ans is not None
         assert saved_ans.overall_score == 85.0
+
+    def test_d2_widening_succeeds_on_small_nonempty_bank_without_503(
+        self, db_session: Session, candidate_resumes
+    ):
+        """Non-empty bank with no questions for the requested skill must widen via D2 and never raise 503."""
+        from app.models.question_bank import QuestionBankQuestion
+        from app.schemas.adaptive_selection import NextQuestionSelectionResult, AdaptiveStrategyType
+        from app.services.session_service import InterviewSessionService
+
+        resume_a = candidate_resumes["candidate_a"]
+
+        # Seed only 1 active bank question for a completely different skill at L1 (outside [2, 4] band)
+        seeded_skill = Skill(canonical_name="synth_alpha", display_name="SynthAlpha", category="Language")
+        db_session.add(seeded_skill)
+        db_session.flush()
+        seeded_q = QuestionBankQuestion(
+            id=uuid4(),
+            question_id="SYNTH_ALPHA_L1_001",
+            skill_id=seeded_skill.id,
+            skill="synth_alpha",
+            topic="Core Concepts",
+            difficulty_level=1,
+            question="What problem does SynthAlpha solve in backend services?",
+            is_active=True,
+        )
+        db_session.add(seeded_q)
+
+        session = InterviewSession(
+            id=uuid4(),
+            resume_id=resume_a.id,
+            user_id=uuid4(),
+            status="IN_PROGRESS",
+            current_difficulty=3,
+            total_questions=1,
+            completed_questions=1,
+            session_state={"knowledge_state": {"topics": {}}, "answers_count": 1},
+        )
+        db_session.add(session)
+        q1 = InterviewQuestion(
+            id=uuid4(),
+            resume_id=resume_a.id,
+            session_id=session.id,
+            question_text="Describe R-tree indexing.",
+            category="Technical",
+            difficulty=3,
+            assessed_difficulty=3,
+            rubric_version="v2.0-canonical-5level",
+        )
+        ans1 = InterviewAnswer(
+            id=uuid4(),
+            session_id=session.id,
+            question_id=q1.id,
+            candidate_answer="R-trees index spatial bounding boxes.",
+            overall_score=80.0,
+            status="EVALUATED",
+        )
+        db_session.add_all([q1, ans1])
+        db_session.commit()
+
+        # 1. Fixed-slot selector must widen outside band [2, 4] to synth_alpha L1
+        slot_pick = InterviewSessionService()._select_question_for_skill_slot(
+            db=db_session,
+            target_skill="MissingRequestedSkill",
+            target_difficulty=3,
+            selected_questions=[],
+            candidate_skills=["MissingRequestedSkill"],
+            band_low=2,
+            band_high=4,
+            max_level=4,
+        )
+        assert slot_pick is not None
+        assert slot_pick.skill == "synth_alpha"
+        assert slot_pick.difficulty_level == 1
+
+        # 2. Adaptive selection engine must also widen instead of raising 503
+        with patch.object(adaptive_selection_engine, "determine_next_question_target") as mock_target:
+            mock_target.return_value = NextQuestionSelectionResult(
+                strategy=AdaptiveStrategyType.UNCOVERED_TOPIC,
+                target_topic="MissingTopic",
+                target_project=None,
+                target_entity="MissingRequestedSkill",
+                category="Technical",
+                difficulty=3,
+                rationale="Test D2 non-empty bank widening",
+            )
+            resp = adaptive_selection_engine.select_and_generate_next_question(
+                session_id=session.id,
+                db=db_session,
+            )
+
+        assert resp.status == "GENERATED"
+        assert resp.target_entity == "synth_alpha"
+        assert resp.difficulty == 1

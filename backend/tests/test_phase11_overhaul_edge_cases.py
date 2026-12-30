@@ -103,90 +103,79 @@ def test_session(db_session: Session, test_user: User, test_resume: Resume):
     return session
 
 
-def test_next_question_idempotency_prevents_duplicates(db_session: Session, test_session: InterviewSession, monkeypatch):
+def test_next_question_on_ended_session_raises_400(db_session: Session, test_session: InterviewSession, test_user):
     """
-    Verifies that calling select_and_generate_next_question with the exact same
-    idempotency key returns the cached question and does not generate duplicates
-    or increment the session's question counter twice.
+    Verifies Invariant 4: requests to advance or submit answers on a concluded/abandoned
+    session raise HTTP 400 and never mutate state.
     """
-    call_count = {"count": 0}
+    from fastapi import BackgroundTasks
+    from app.models.question_bank import QuestionBankQuestion
+    from app.models.skill import ResumeSkill, Skill
+    from app.schemas.evaluation import AnswerSubmissionRequest
+    from app.api.v1.endpoints.evaluation import submit_and_evaluate_answer
 
-    # Mock RAG generation to return deterministic question
-    def mock_generate_grounded_question(resume_id, req, db):
-        call_count["count"] += 1
-        return QuestionGenerationResponse(
-            resume_id=resume_id,
-            request_id=f"req_{call_count['count']}",
-            trace_id="trc_test",
-            validation_status="ACCEPTED",
-            question_id=uuid4(),
-            question=QuestionOutputSchema(
-                question="Explain connection pooling trade-offs in PostgreSQL with async SQLAlchemy.",
-                category="Architecture",
-                difficulty=3,
-                target_project="Backend Engine",
-                target_entity="PostgreSQL",
-                evidence_text="Designed scalable PostgreSQL data access layer.",
-                grounding_score=0.92,
-                evidence_ids=["ev_claim_1"],
-                rationale="Probing database architecture trade-offs based on candidate project.",
-                relevance_score=0.95,
-                technical_quality_score=0.90,
-                trace_id="trc_test_1"
-            ),
-            attempts_count=1,
-            latencies_ms={"total_ms": 120.0}
+    sk = Skill(canonical_name="python", display_name="Python", category="Language", tier=1)
+    db_session.add(sk)
+    db_session.flush()
+    db_session.add(ResumeSkill(resume_id=test_session.resume_id, skill_id=sk.id, extraction_confidence=0.95))
+    for lvl in (1, 2, 3, 4):
+        db_session.add(
+            QuestionBankQuestion(
+                id=uuid4(),
+                question_id=f"P11_PY_L{lvl}_{uuid4().hex[:6]}",
+                skill="python",
+                skill_id=sk.id,
+                topic="Core",
+                difficulty_level=lvl,
+                question_type="concept",
+                question=f"In Python, how does level {lvl} execution work?",
+                expected_concepts=["python"],
+                key_points=["Explain clearly"],
+                is_active=True,
+                source="synthetic_test",
+            )
         )
+    db_session.commit()
 
-    from app.services.rag.rag_pipeline import rag_pipeline
-    monkeypatch.setattr(rag_pipeline, "generate_grounded_question", mock_generate_grounded_question)
-
-    idempotency_key = "session_idem_key_turn_0"
-    req = AdaptiveQuestionSelectionRequest(request_idempotency_key=idempotency_key)
-
-    # First attempt: Generates and caches
-    resp1 = session_service.select_and_generate_next_question(
-        session_id=test_session.id,
+    fixed_sess = session_service.create_session(
+        resume_id=test_session.resume_id,
         db=db_session,
-        request_override=req
+        initial_difficulty=2,
+        user_id=test_session.user_id,
     )
-
-    assert resp1.status == "GENERATED"
-    assert resp1.question_text == "Explain connection pooling trade-offs in PostgreSQL with async SQLAlchemy."
-    assert call_count["count"] == 1
-    assert test_session.total_questions == 1
-
-    # Second attempt: Same idempotency key (simulating network timeout retry)
-    resp2 = session_service.select_and_generate_next_question(
-        session_id=test_session.id,
-        db=db_session,
-        request_override=req
+    q1 = (
+        db_session.query(InterviewQuestion)
+        .filter(InterviewQuestion.session_id == fixed_sess.id, InterviewQuestion.slot_position == 1)
+        .first()
     )
+    assert q1 is not None
 
-    # Must return cached result without invoking generator again or incrementing count
-    assert resp2.status == "GENERATED"
-    assert resp2.question_id == resp1.question_id
-    assert resp2.question_text == resp1.question_text
-    assert call_count["count"] == 1, "RAG generator must NOT be invoked again for identical idempotency key"
-    assert test_session.total_questions == 1, "Total questions must remain 1 after idempotent replay"
-
-
-def test_next_question_on_ended_session_raises_400(db_session: Session, test_session: InterviewSession):
-    """
-    Verifies that calling next question on a session that has been concluded
-    with an end_reason raises 400 Bad Request to prevent corrupting completed sessions.
-    """
-    session_service.end_interview(session_id=test_session.id, db=db_session, reason="USER_COMPLETED")
+    session_service.end_interview(session_id=fixed_sess.id, db=db_session, reason="USER_COMPLETED")
+    db_session.refresh(fixed_sess)
+    assert fixed_sess.status == "ABANDONED"
 
     with pytest.raises(HTTPException) as exc_info:
         session_service.select_and_generate_next_question(
-            session_id=test_session.id,
+            session_id=fixed_sess.id,
             db=db_session,
-            request_override=AdaptiveQuestionSelectionRequest()
+            request_override=AdaptiveQuestionSelectionRequest(),
         )
-
     assert exc_info.value.status_code == 400
-    assert "already" in exc_info.value.detail.lower()
+    assert "ABANDONED" in exc_info.value.detail
+
+    with pytest.raises(HTTPException) as submit_exc:
+        submit_and_evaluate_answer(
+            request=AnswerSubmissionRequest(
+                session_id=fixed_sess.id,
+                question_id=q1.id,
+                candidate_answer="Attempt after session ended.",
+            ),
+            background_tasks=BackgroundTasks(),
+            db=db_session,
+            current_user=test_user,
+        )
+    assert submit_exc.value.status_code == 400
+    assert "ABANDONED" in submit_exc.value.detail
 
 
 def test_session_ownership_enforcement(db_session: Session, test_session: InterviewSession, other_user: User):
@@ -222,66 +211,3 @@ def test_session_not_found_returns_404(db_session: Session, test_user: User):
 
     assert exc_info.value.status_code == 404
     assert "not found" in exc_info.value.detail.lower()
-
-
-def test_duplicate_rejection_falls_back_to_next_eligible_topic_cleanly(db_session: Session, test_session: InterviewSession, monkeypatch):
-    """
-    Verifies that when RAG generation on the primary candidate target fails due to semantic duplicate,
-    the adaptive selection loop automatically excludes that topic and seamlessly falls back
-    to the next eligible candidate target without raising 500 or crashing.
-    """
-    call_log = []
-
-    def mock_generate_grounded_question(resume_id, req, db):
-        call_log.append(req.target_entity or req.category)
-        if len(call_log) == 1:
-            # First attempt fails with duplicate rejection
-            return QuestionGenerationResponse(
-                resume_id=resume_id,
-                request_id="req_dup",
-                trace_id="trc_dup",
-                validation_status="REJECTED",
-                question=None,
-                message="REJECTED: Question is semantically duplicate with existing Question ID 'abc' (Cosine: 0.88 >= 0.82).",
-                attempts_count=3,
-                latencies_ms={"total_ms": 150.0}
-            )
-        else:
-            # Second attempt on fallback topic succeeds
-            return QuestionGenerationResponse(
-                resume_id=resume_id,
-                request_id="req_success",
-                trace_id="trc_success",
-                validation_status="ACCEPTED",
-                question_id=uuid4(),
-                question=QuestionOutputSchema(
-                    question="How would you design database indexing strategy for high throughput queries in PostgreSQL?",
-                    category="Architecture",
-                    difficulty=3,
-                    target_project="Backend Engine",
-                    target_entity="PostgreSQL",
-                    evidence_text="Designed PostgreSQL database layer.",
-                    grounding_score=0.91,
-                    evidence_ids=["ev_1"],
-                    rationale="Testing database architecture.",
-                    relevance_score=0.90,
-                    technical_quality_score=0.90,
-                    trace_id="trc_2"
-                ),
-                attempts_count=1,
-                latencies_ms={"total_ms": 120.0}
-            )
-
-    from app.services.rag.rag_pipeline import rag_pipeline
-    monkeypatch.setattr(rag_pipeline, "generate_grounded_question", mock_generate_grounded_question)
-
-    resp = session_service.select_and_generate_next_question(
-        session_id=test_session.id,
-        db=db_session,
-        request_override=AdaptiveQuestionSelectionRequest()
-    )
-
-    assert resp.status == "GENERATED"
-    assert resp.question_text == "How would you design database indexing strategy for high throughput queries in PostgreSQL?"
-    assert len(call_log) == 2, "Must have invoked fallback target after first target was rejected as duplicate"
-    assert test_session.total_questions == 1

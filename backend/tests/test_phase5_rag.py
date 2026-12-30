@@ -2372,4 +2372,5 @@ def test_reranker_does_not_disqualify_personal_projects_chunk():
     score_rel = DynamicStructuralRelevanceReranker.calculate_interview_relevance_score(rel_item)
     assert score_rel == 0.0, f"Non-technical relationship item was not disqualified: {score_rel}"
 
-
+
+

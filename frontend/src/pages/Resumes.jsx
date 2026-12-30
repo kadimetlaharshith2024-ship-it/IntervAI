@@ -10,17 +10,24 @@ import {
   Loader2,
   CheckCircle2,
   RefreshCw,
-  Play
+  Play,
+  Trash2
 } from 'lucide-react';
-import { listResumes } from '../api/resumes';
+import { listResumes, deleteResume } from '../api/resumes';
 import ResumeUploadModal from '../components/ResumeUploadModal';
-import { Button, Badge, Card, SkeletonCard } from '../components/ui';
+import { Button, Badge, Card, SkeletonCard, Modal } from '../components/ui';
 
 export default function Resumes() {
   const [resumes, setResumes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+
+  // Deletion modal and loading state
+  const [resumeToDelete, setResumeToDelete] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const [successNotification, setSuccessNotification] = useState(null);
 
   const navigate = useNavigate();
 
@@ -34,6 +41,26 @@ export default function Resumes() {
       setError(err.message || 'Failed to load resumes. Please verify your connection.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!resumeToDelete) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteResume(resumeToDelete.id);
+      const deletedName = resumeToDelete.filename;
+      setResumeToDelete(null);
+      setSuccessNotification(`Resume "${deletedName}" and its interview history have been permanently deleted.`);
+      setTimeout(() => {
+        setSuccessNotification(null);
+      }, 5000);
+      await fetchResumes();
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete resume. Please try again.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -87,6 +114,23 @@ export default function Resumes() {
           </Button>
         </div>
       </div>
+
+      {/* Success Notification Banner */}
+      {successNotification && (
+        <div className="p-4 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3 shadow-xs animate-fadeIn">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+            <span>{successNotification}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessNotification(null)}
+            className="text-emerald-700 dark:text-emerald-300 hover:text-emerald-950 dark:hover:text-emerald-100 transition-colors font-bold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Error Banner */}
       {error && (
@@ -244,6 +288,20 @@ export default function Resumes() {
 
                     <div className="flex items-center gap-2">
                       <Button
+                        variant="ghost"
+                        size="xs"
+                        iconLeft={Trash2}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setResumeToDelete(resume);
+                        }}
+                        className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                        title="Delete resume"
+                      >
+                        Delete
+                      </Button>
+
+                      <Button
                         variant="secondary"
                         size="xs"
                         iconRight={ArrowRight}
@@ -268,6 +326,68 @@ export default function Resumes() {
           </div>
         </div>
       )}
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={!!resumeToDelete}
+        onClose={() => {
+          if (!isDeleting) {
+            setResumeToDelete(null);
+            setDeleteError(null);
+          }
+        }}
+        title="Delete Resume Document"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3.5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200/80 dark:border-rose-500/20 text-rose-800 dark:text-rose-300 text-xs leading-relaxed">
+            <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-rose-900 dark:text-rose-200">
+                Permanent Deletion Warning
+              </p>
+              <p className="mt-1">
+                Are you sure you want to delete <strong className="font-semibold text-slate-900 dark:text-white">"{resumeToDelete?.filename}"</strong>?
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            This action will permanently erase this resume, along with all parsed sections, extracted skills, entity relationship graph, RAG claims, and associated mock interview sessions. This action cannot be undone.
+          </p>
+
+          {deleteError && (
+            <div className="p-3 rounded-xl bg-rose-100 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{deleteError}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-[#1E2533]">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => {
+                setResumeToDelete(null);
+                setDeleteError(null);
+              }}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              variant="danger"
+              size="sm"
+              iconLeft={Trash2}
+              isLoading={isDeleting}
+              onClick={handleConfirmDelete}
+            >
+              Confirm Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Upload Modal */}
       <ResumeUploadModal

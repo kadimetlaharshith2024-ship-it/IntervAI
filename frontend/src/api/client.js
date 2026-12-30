@@ -39,10 +39,14 @@ apiClient.interceptors.response.use(
   (error) => {
     let errorMessage = 'An unexpected error occurred. Please try again.';
     let errorCategory = 'UNKNOWN';
+    let requestId = null;
+    let statusCode = null;
 
     // 1. HTTP Response received from FastAPI backend
     if (error.response) {
-      const { status, data } = error.response;
+      const { status, data, headers } = error.response;
+      statusCode = status;
+      requestId = headers?.['x-request-id'] || data?.request_id || null;
 
       if (data && data.detail) {
         if (typeof data.detail === 'string') {
@@ -98,11 +102,23 @@ apiClient.interceptors.response.use(
     }
 
     const enhancedError = new Error(errorMessage);
-    enhancedError.status = error.response ? error.response.status : null;
+    enhancedError.status = statusCode;
     enhancedError.category = errorCategory;
     enhancedError.data = error.response ? error.response.data : null;
     enhancedError.code = error.code;
     enhancedError.originalError = error;
+    enhancedError.requestId = requestId;
+
+    // Log error details to console for debugging
+    console.error('[API Error]', {
+      status: statusCode,
+      category: errorCategory,
+      message: errorMessage,
+      requestId: requestId,
+      url: error.config?.url,
+      method: error.config?.method,
+      data: error.response?.data
+    });
 
     return Promise.reject(enhancedError);
   }

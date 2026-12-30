@@ -1,6 +1,6 @@
 import time
 import json
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.services.llm.base import BaseLLMProvider, LLMGenerationResult
 
 class OpenAIProvider(BaseLLMProvider):
@@ -22,12 +22,15 @@ class OpenAIProvider(BaseLLMProvider):
         self,
         prompt: str,
         system_instruction: str,
-        temperature: float = 0.2
+        temperature: float = 0.2,
+        timeout: Optional[float] = None
     ) -> LLMGenerationResult:
         t0 = time.time()
+        client_timeout = timeout if timeout is not None else self.timeout
         response = self._client.chat.completions.create(
             model=self.model_name,
             temperature=temperature,
+            timeout=client_timeout,
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": system_instruction},

@@ -53,7 +53,7 @@ class TestTask4GapLogic:
             current_difficulty=3,
             session_state={}
         )
-        sk = Skill(name="Python", category="Language")
+        sk = Skill(canonical_name="Python", category="Language")
         db_session.add_all([res, sess, sk])
         db_session.flush()
 
@@ -116,8 +116,8 @@ class TestTask4GapLogic:
             current_difficulty=3,
             session_state={}
         )
-        sk_pg = Skill(name="PostgreSQL", category="Database")
-        sk_redis = Skill(name="Redis", category="Database")
+        sk_pg = Skill(canonical_name="PostgreSQL", category="Database")
+        sk_redis = Skill(canonical_name="Redis", category="Database")
         db_session.add_all([res, sess, sk_pg, sk_redis])
         db_session.flush()
 
@@ -204,9 +204,9 @@ class TestTask4GapLogic:
             current_difficulty=3,
             session_state={}
         )
-        sk_dk = Skill(name="Docker", category="DevOps")
-        sk_go = Skill(name="Go", category="Language")
-        sk_k8s = Skill(name="Kubernetes", category="DevOps")
+        sk_dk = Skill(canonical_name="Docker", category="DevOps")
+        sk_go = Skill(canonical_name="Go", category="Language")
+        sk_k8s = Skill(canonical_name="Kubernetes", category="DevOps")
         db_session.add_all([res, sess, sk_dk, sk_go, sk_k8s])
         db_session.flush()
 

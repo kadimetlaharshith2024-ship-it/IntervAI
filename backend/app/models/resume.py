@@ -21,3 +21,4 @@ class Resume(Base):
     relationships = relationship("Relationship", back_populates="resume", cascade="all, delete-orphan")
     interview_sessions = relationship("InterviewSession", back_populates="resume", cascade="all, delete-orphan")
     interview_questions = relationship("InterviewQuestion", back_populates="resume", cascade="all, delete-orphan")
+    projects = relationship("Project", back_populates="resume", cascade="all, delete-orphan")

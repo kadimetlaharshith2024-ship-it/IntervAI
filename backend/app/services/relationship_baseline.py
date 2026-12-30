@@ -48,7 +48,7 @@ def extract_baseline_relationships(resume_id, db: Session) -> List[RelationshipT
     if not resume:
         raise HTTPException(status_code=404, detail="Resume record not found.")
 
-    known_skills = {rs.skill.name.lower(): rs.skill.name for rs in resume.skills if rs.skill}
+    known_skills = {rs.skill.canonical_name.lower(): rs.skill.canonical_name for rs in resume.skills if rs.skill}
     segmented = segment_resume_sections(resume.raw_text)
 
     all_triplets: List[RelationshipTriplet] = []

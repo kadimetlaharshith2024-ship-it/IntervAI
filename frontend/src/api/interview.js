@@ -29,8 +29,10 @@ export async function startInterview({ resume_id, session_id, initial_difficulty
  * Retrieves full live interview state (asked questions, statuses, progress, gaps).
  * GET /api/v1/sessions/{session_id}/state
  */
-export async function getInterviewState(sessionId) {
-  const response = await apiClient.get(`/sessions/${sessionId}/state`);
+export async function getInterviewState(sessionId, options = {}) {
+  const response = await apiClient.get(`/sessions/${sessionId}/state`, {
+    signal: options.signal,
+  });
   return response.data;
 }
 
@@ -62,10 +64,10 @@ export async function getNextQuestion(sessionId, options = {}) {
 }
 
 /**
- * Submits a candidate answer for rubric evaluation.
+ * Submits a candidate answer. Stores the answer without scoring and returns the next question.
  * POST /api/v1/evaluation/submit
  */
-export async function submitAnswer({ question_id, session_id, candidate_answer }) {
+export async function submitAnswer({ question_id, session_id, candidate_answer }, options = {}) {
   const payload = {
     question_id,
     session_id: session_id || null,
@@ -73,7 +75,8 @@ export async function submitAnswer({ question_id, session_id, candidate_answer }
   };
 
   const response = await apiClient.post('/evaluation/submit', payload, {
-    timeout: 35000, // Multi-dimensional evaluation with fast LLM
+    timeout: 15000,
+    signal: options.signal,
   });
   return response.data;
 }
@@ -102,6 +105,15 @@ export async function getSessionScorecard(sessionId) {
 }
 
 /**
+ * Retries evaluation for failed or pending answers in a session.
+ * POST /api/v1/sessions/{session_id}/retry-evaluation
+ */
+export async function retrySessionEvaluation(sessionId) {
+  const response = await apiClient.post(`/sessions/${sessionId}/retry-evaluation`);
+  return response.data;
+}
+
+/**
  * Retrieves the full Candidate Knowledge State for the session.
  * GET /api/v1/sessions/{session_id}/knowledge-state
  */
@@ -118,3 +130,13 @@ export async function getSessionKnowledgeGaps(sessionId) {
   const response = await apiClient.get(`/sessions/${sessionId}/knowledge-state/gaps`);
   return response.data;
 }
+
+/**
+ * Polls the status of an in-flight question generation job.
+ * GET /api/v1/sessions/{session_id}/generation-job/{job_id}
+ */
+export async function getGenerationJobStatus(sessionId, jobId) {
+  const response = await apiClient.get(`/sessions/${sessionId}/generation-job/${jobId}`);
+  return response.data;
+}
+

@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from app.schemas.contradiction import ContradictionAnalysisResult
+from app.schemas.session import AskedQuestionState
 
 class AnswerSubmissionRequest(BaseModel):
     question_id: UUID = Field(..., description="ID of the interview question being answered")
@@ -58,6 +59,7 @@ class SessionProgressSchema(BaseModel):
 class EvaluationResponseSchema(BaseModel):
     answer_id: UUID
     question_id: UUID
+    slot_position: Optional[int] = None
     session_id: Optional[UUID] = None
     attempt_number: int = Field(default=1, ge=1, description="Sequential attempt number for this question")
     candidate_answer: Optional[str] = Field(None, description="The candidate's submitted answer text")
@@ -68,6 +70,9 @@ class EvaluationResponseSchema(BaseModel):
     feedback: Optional[FeedbackBreakdownSchema] = None
     evaluation_metadata: Optional[EvaluationMetadataSchema] = None
     session_progress: Optional[SessionProgressSchema] = None
+    next_question: Optional[AskedQuestionState] = None
+    answered_questions: Optional[int] = None
+    interview_complete: Optional[bool] = None
     error_message: Optional[str] = None
     created_at: datetime
 
@@ -80,6 +85,10 @@ class SessionScorecardSchema(BaseModel):
     overall_score: Optional[float] = None
     completed_questions: int = 0
     total_questions: int = 0
+    answered_count: int = 0
+    evaluated_count: int = 0
+    failed_count: int = 0
+    pending_count: int = 0
     category_scores: Dict[str, float] = Field(default_factory=dict)
     answers: List[EvaluationResponseSchema] = Field(default_factory=list)
     started_at: Optional[datetime] = None

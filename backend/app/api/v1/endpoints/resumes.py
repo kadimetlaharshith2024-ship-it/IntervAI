@@ -9,10 +9,10 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, get_current_user_optional, verify_resume_access
 from app.models.user import User
 from app.models.resume import Resume
-from app.schemas.resume import ResumeResponse
+from app.schemas.resume import ResumeResponse, ResumeDeleteResponse
 from app.schemas.session import SessionResponse
 from app.services.session_service import session_service
-from app.services.resume_service import process_and_store_resume, detect_sections
+from app.services.resume_service import process_and_store_resume, detect_sections, delete_resume
 
 router = APIRouter()
 
@@ -117,3 +117,22 @@ def create_session_for_resume(
     verify_resume_access(resume_id=resume_id, db=db, current_user=current_user)
     user_id = current_user.id if current_user else None
     return session_service.create_session(resume_id=resume_id, db=db, user_id=user_id)
+
+
+@router.delete("/{resume_id}", response_model=ResumeDeleteResponse, status_code=status.HTTP_200_OK)
+def delete_resume_endpoint(
+    resume_id: UUID,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """
+    Permanently deletes a resume and its associated interview telemetry, skills, and knowledge graph.
+    Enforces authorization: users can only delete their own resumes.
+    """
+    resume = verify_resume_access(resume_id=resume_id, db=db, current_user=current_user)
+    filename = resume.filename
+    delete_resume(resume_id=resume.id, db=db)
+    return ResumeDeleteResponse(
+        status="success",
+        message=f"Resume '{filename}' and all associated interview telemetry deleted successfully."
+    )

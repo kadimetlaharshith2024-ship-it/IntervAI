@@ -1,9 +1,10 @@
 import time
 import logging
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional, List, Any
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,18 @@ from app.schemas.evaluation import (
     SessionProgressSchema,
 )
 from app.services.evaluation import answer_evaluator, scorecard_aggregator
+from app.services.background_evaluation import (
+    dispatch_session_evaluation,
+    get_background_evaluation_pool,
+    submit_background_evaluation,
+    wait_for_session_evaluations,
+)
+from app.services.session_service import (
+    compute_current_question_and_counts,
+    group_answers_by_question,
+    load_project_identifier_map,
+    query_session_questions_ordered,
+)
 
 router = APIRouter()
 
@@ -99,13 +112,15 @@ def format_evaluation_response(answer: InterviewAnswer) -> EvaluationResponseSch
 )
 def submit_and_evaluate_answer(
     request: AnswerSubmissionRequest,
+    background_tasks: BackgroundTasks,
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: Session = Depends(get_db)
 ):
     """
-    Submits a candidate answer for an interview question, runs rubric-based
-    evaluation with prompt injection containment and structured output validation,
-    and returns the persisted evaluation.
+    Submits a candidate answer for an interview question.
+    Stores the answer immediately and returns without LLM evaluation.
+    All scoring is deferred to a single batch job that runs when the interview 
+    is completed (after Q6 or when POST /sessions/{id}/end is called).
     """
     if request.session_id:
         verify_session_access(session_id=request.session_id, db=db, current_user=current_user)
@@ -117,18 +132,101 @@ def submit_and_evaluate_answer(
     if question.session_id and (not request.session_id or question.session_id != request.session_id):
         verify_session_access(session_id=question.session_id, db=db, current_user=current_user)
 
-    t_eval_start = time.perf_counter()
-    answer = answer_evaluator.evaluate_answer(
-        db=db,
-        question_id=request.question_id,
-        candidate_answer=request.candidate_answer,
-        session_id=request.session_id
-    )
-    t_eval_ms = round((time.perf_counter() - t_eval_start) * 1000, 2)
-    logger.info(
-        f"[TIMING] submit_and_evaluate_answer: q_id={request.question_id} "
-        f"session={request.session_id} elapsed_ms={t_eval_ms} score={answer.overall_score}"
-    )
+    session_id = request.session_id or question.session_id
+
+    # Idempotent per (session, question): returning the existing answer prevents double-advance
+    existing_answer = None
+    if session_id is not None:
+        existing_answer = (
+            db.query(InterviewAnswer)
+            .filter(
+                InterviewAnswer.session_id == session_id,
+                InterviewAnswer.question_id == request.question_id,
+            )
+            .order_by(InterviewAnswer.created_at.asc(), InterviewAnswer.id.asc())
+            .first()
+        )
+
+    if existing_answer is not None:
+        answer = existing_answer
+        logger.info(
+            f"Duplicate submit ignored (idempotent): session={session_id} q={request.question_id} answer={answer.id}"
+        )
+    else:
+        if session_id is not None:
+            session_row = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+            if session_row is not None and session_row.status in (
+                "ENDED",
+                "COMPLETED",
+                "ABANDONED",
+                "EVALUATING",
+                "EVALUATION_FAILED",
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot submit answer: session is already {session_row.status}.",
+                )
+        answer = InterviewAnswer(
+            question_id=request.question_id,
+            session_id=session_id,
+            candidate_answer=request.candidate_answer,
+            status="PENDING",
+            attempt_number=1,
+        )
+        db.add(answer)
+        question.slot_status = "ANSWERED"
+        try:
+            db.commit()
+            db.refresh(answer)
+        except IntegrityError:
+            db.rollback()
+            existing_answer = (
+                db.query(InterviewAnswer)
+                .filter(
+                    InterviewAnswer.session_id == session_id,
+                    InterviewAnswer.question_id == request.question_id,
+                )
+                .first()
+            )
+            if existing_answer is None:
+                raise
+            answer = existing_answer
+        logger.info(f"Answer submitted: session={session_id} q={request.question_id} answer={answer.id}")
+
+    response = format_evaluation_response(answer)
+
+    if session_id is not None:
+        session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+        if session is not None:
+            questions = query_session_questions_ordered(db, session_id)
+            answers = (
+                db.query(InterviewAnswer)
+                .filter(InterviewAnswer.session_id == session_id)
+                .all()
+            )
+            answers_by_question = group_answers_by_question(answers)
+            project_id_map = load_project_identifier_map(db, session.resume_id)
+            next_question, answered_q, _, _ = compute_current_question_and_counts(
+                session=session,
+                questions=questions,
+                answers_by_question=answers_by_question,
+                project_id_map=project_id_map,
+            )
+            response.next_question = next_question
+            response.answered_questions = answered_q
+            response.interview_complete = len(questions) > 0 and answered_q >= len(questions)
+
+    return response
+
+
+def _format_routing_response(
+    answer: InterviewAnswer,
+    routing_result: Optional[Any],
+    routing_ms: float
+) -> EvaluationResponseSchema:
+    """Format evaluation response with routing metadata."""
+    from app.schemas.evaluation import EvaluationResponseSchema, EvaluationMetadataSchema
+    # For now, use the existing format but the answer will have EVALUATION_IN_PROGRESS status
     return format_evaluation_response(answer)
 
 
@@ -188,10 +286,38 @@ def get_session_scorecard(
     db: Session = Depends(get_db)
 ):
     """
-    Retrieves the aggregated session scorecard, category breakdowns, and answer evaluations.
+    Retrieves the session scorecard, category breakdowns, and per-answer evaluation statuses.
+    Non-blocking so the UI can display live evaluation progress (n of m).
     """
     verify_session_access(session_id=session_id, db=db, current_user=current_user)
-    session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.status not in ("EVALUATING", "EVALUATION_FAILED", "ABANDONED"):
+        session = scorecard_aggregator.calculate_session_scorecard(db=db, session_id=session_id)
+    return scorecard_aggregator.format_scorecard_response(session)
+
+
+@router.post("/session/{session_id}/retry", response_model=SessionScorecardSchema)
+def retry_session_evaluation(
+    session_id: UUID,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_db)
+):
+    """Retries failed or pending answer evaluations for a session."""
+    verify_session_access(session_id=session_id, db=db, current_user=current_user)
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.status == "COMPLETED":
+        return scorecard_aggregator.format_scorecard_response(session)
+    if session.status == "ABANDONED":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot evaluate an ABANDONED session with fewer than the minimum answered questions.",
+        )
+    dispatch_session_evaluation(session_id=session_id, db=db)
+    db.refresh(session)
     return scorecard_aggregator.format_scorecard_response(session)
 
 

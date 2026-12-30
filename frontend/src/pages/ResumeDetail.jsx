@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   FileText,
   ArrowLeft,
@@ -19,10 +19,12 @@ import {
   ChevronUp,
   Copy,
   Check,
-  Play
+  Play,
+  Trash2
 } from 'lucide-react';
 import {
   getResume,
+  deleteResume,
   getEntities,
   extractEntities,
   getRelationships,
@@ -30,7 +32,7 @@ import {
   getClaims,
   indexResume
 } from '../api/resumes';
-import { Button, Badge, Card, SkeletonCard } from '../components/ui';
+import { Button, Badge, Card, SkeletonCard, Modal } from '../components/ui';
 
 export default function ResumeDetail() {
   const { resumeId } = useParams();
@@ -58,6 +60,25 @@ export default function ResumeDetail() {
   // Raw text preview state
   const [isTextExpanded, setIsTextExpanded] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+
+  // Deletion modal and state
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+
+  const navigate = useNavigate();
+
+  const handleConfirmDelete = async () => {
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteResume(resumeId);
+      navigate('/resumes', { replace: true });
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete resume. Please try again.');
+      setIsDeleting(false);
+    }
+  };
 
   // Fetch all resume assets
   const fetchAllData = useCallback(async () => {
@@ -280,7 +301,21 @@ export default function ResumeDetail() {
           </div>
 
           {/* Quick Actions */}
-          <div className="flex items-center gap-2.5 self-start lg:self-auto">
+          <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
+            <Button
+              variant="outline"
+              size="sm"
+              iconLeft={Trash2}
+              onClick={() => {
+                setDeleteError(null);
+                setIsDeleteModalOpen(true);
+              }}
+              className="text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:border-rose-300 dark:hover:border-rose-500/40"
+              title="Permanently delete this resume"
+            >
+              Delete Resume
+            </Button>
+
             <Button
               variant="secondary"
               size="sm"
@@ -923,6 +958,68 @@ export default function ResumeDetail() {
           </Card>
         </div>
       )}
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          if (!isDeleting) {
+            setIsDeleteModalOpen(false);
+            setDeleteError(null);
+          }
+        }}
+        title="Delete Resume Document"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3.5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200/80 dark:border-rose-500/20 text-rose-800 dark:text-rose-300 text-xs leading-relaxed">
+            <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-rose-900 dark:text-rose-200">
+                Permanent Deletion Warning
+              </p>
+              <p className="mt-1">
+                Are you sure you want to delete <strong className="font-semibold text-slate-900 dark:text-white">"{resume?.filename}"</strong>?
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            This will permanently delete this resume document, its extracted skills, knowledge graph relationships, verified claims, and any associated mock interview sessions. This action cannot be undone.
+          </p>
+
+          {deleteError && (
+            <div className="p-3 rounded-xl bg-rose-100 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{deleteError}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-[#1E2533]">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => {
+                setIsDeleteModalOpen(false);
+                setDeleteError(null);
+              }}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              variant="danger"
+              size="sm"
+              iconLeft={Trash2}
+              isLoading={isDeleting}
+              onClick={handleConfirmDelete}
+            >
+              Confirm Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
