@@ -5,26 +5,38 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
+  Eye,
   Filter,
   Flame,
   History,
   LogOut,
+  Pencil,
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Trophy,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
+  deleteAdminShortlist,
   exportAdminShortlistCsv,
+  exportAdminShortlistPreviewCsv,
+  exportIncompleteStudentsCsv,
   getAdminOverview,
+  getAdminShortlistDetail,
   getAdminStudentDetail,
+  getMonthlyActivityTrend,
   listAdminShortlists,
   listAdminStudents,
+  listIncompleteStudents,
   previewAdminShortlist,
+  renameAdminShortlist,
   saveAdminShortlist,
 } from '../api/admin';
 import { Badge, Button, Card } from '../components/ui';
@@ -40,6 +52,35 @@ function buildMediaUrl(relativePath) {
     return relativePath;
   }
   return `${resolveBackendOrigin()}${relativePath}`;
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function buildMonthRanges(daysInMonth) {
+  const ranges = [
+    { start: 1, end: 5 },
+    { start: 6, end: 10 },
+    { start: 11, end: 15 },
+    { start: 16, end: 20 },
+    { start: 21, end: 25 },
+  ];
+  if (daysInMonth > 25) {
+    ranges.push({ start: 26, end: daysInMonth });
+  }
+  return ranges;
 }
 
 function formatCriteria(criteria = {}) {
@@ -67,6 +108,21 @@ export default function AdminDashboard() {
   // Selected student performance profile modal
   const [selectedStudentDetail, setSelectedStudentDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(null);
+
+  // Overview analytics state (calendar month-to-month trend)
+  const initialDate = new Date();
+  const [trendYear, setTrendYear] = useState(initialDate.getFullYear());
+  const [trendMonth, setTrendMonth] = useState(initialDate.getMonth() + 1);
+  const [monthlyTrend, setMonthlyTrend] = useState(null);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const [trendError, setTrendError] = useState(null);
+  const [hoveredTrendPoint, setHoveredTrendPoint] = useState(null);
+  const [incompleteModalOpen, setIncompleteModalOpen] = useState(false);
+  const [incompleteStudents, setIncompleteStudents] = useState([]);
+  const [incompleteLoading, setIncompleteLoading] = useState(false);
+  const [incompleteError, setIncompleteError] = useState(null);
+  const [exportingIncomplete, setExportingIncomplete] = useState(false);
 
   // Shortlisting checkbox toggles + values
   const [useAvgScore, setUseAvgScore] = useState(true);
@@ -82,8 +138,17 @@ export default function AdminDashboard() {
   const [shortlistTitle, setShortlistTitle] = useState('');
   const [shortlistResult, setShortlistResult] = useState(null);
   const [shortlistLoading, setShortlistLoading] = useState(false);
+  const [exportingPreview, setExportingPreview] = useState(false);
   const [shortlistNotice, setShortlistNotice] = useState(null);
   const [exportingId, setExportingId] = useState(null);
+
+  // Saved shortlist detail / rename / delete state
+  const [selectedShortlistDetail, setSelectedShortlistDetail] = useState(null);
+  const [shortlistDetailLoading, setShortlistDetailLoading] = useState(false);
+  const [shortlistDetailError, setShortlistDetailError] = useState(null);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [mutatingShortlistId, setMutatingShortlistId] = useState(null);
 
   const loadOverviewAndHistory = useCallback(async () => {
     setError(null);
@@ -110,21 +175,145 @@ export default function AdminDashboard() {
     }
   }, []);
 
+  const loadMonthlyTrend = useCallback(async (year, month) => {
+    setTrendLoading(true);
+    setTrendError(null);
+    try {
+      const data = await getMonthlyActivityTrend(year, month);
+      setMonthlyTrend(data);
+    } catch (err) {
+      setTrendError(
+        err.response?.data?.detail || err.message || 'Failed to load monthly trend.'
+      );
+    } finally {
+      setTrendLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadOverviewAndHistory();
     loadStudents('');
   }, [loadOverviewAndHistory, loadStudents]);
 
+  useEffect(() => {
+    setHoveredTrendPoint(null);
+    loadMonthlyTrend(trendYear, trendMonth);
+  }, [loadMonthlyTrend, trendYear, trendMonth]);
+
+  const handlePrevMonth = () => {
+    if (trendMonth === 1) {
+      setTrendYear((prev) => prev - 1);
+      setTrendMonth(12);
+    } else {
+      setTrendMonth((prev) => prev - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (trendMonth === 12) {
+      setTrendYear((prev) => prev + 1);
+      setTrendMonth(1);
+    } else {
+      setTrendMonth((prev) => prev + 1);
+    }
+  };
+
+  const closeStudentModal = useCallback(() => {
+    setSelectedStudentDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+  }, []);
+
+  const closeShortlistDetailModal = useCallback(() => {
+    setSelectedShortlistDetail(null);
+    setShortlistDetailError(null);
+    setShortlistDetailLoading(false);
+  }, []);
+
+  const closeIncompleteModal = useCallback(() => {
+    setIncompleteModalOpen(false);
+    setIncompleteError(null);
+    setIncompleteLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const anyModalOpen =
+      detailLoading ||
+      selectedStudentDetail ||
+      detailError ||
+      shortlistDetailLoading ||
+      selectedShortlistDetail ||
+      shortlistDetailError ||
+      incompleteModalOpen;
+    if (!anyModalOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      if (detailLoading || selectedStudentDetail || detailError) {
+        closeStudentModal();
+      } else if (shortlistDetailLoading || selectedShortlistDetail || shortlistDetailError) {
+        closeShortlistDetailModal();
+      } else if (incompleteModalOpen) {
+        closeIncompleteModal();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    detailLoading,
+    selectedStudentDetail,
+    detailError,
+    shortlistDetailLoading,
+    selectedShortlistDetail,
+    shortlistDetailError,
+    incompleteModalOpen,
+    closeStudentModal,
+    closeShortlistDetailModal,
+    closeIncompleteModal,
+  ]);
+
   const handleOpenStudent = async (studentId) => {
     setDetailLoading(true);
+    setDetailError(null);
     setSelectedStudentDetail(null);
     try {
       const detail = await getAdminStudentDetail(studentId);
       setSelectedStudentDetail(detail);
     } catch (err) {
-      setError(err.response?.data?.detail || err.message || 'Could not load student profile.');
+      setDetailError(err.response?.data?.detail || err.message || 'Could not load student profile.');
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const handleOpenIncompleteModal = async () => {
+    setIncompleteModalOpen(true);
+    setIncompleteLoading(true);
+    setIncompleteError(null);
+    try {
+      const res = await listIncompleteStudents();
+      setIncompleteStudents(res?.students || []);
+    } catch (err) {
+      setIncompleteError(
+        err.response?.data?.detail || err.message || 'Failed to load incomplete profiles.'
+      );
+    } finally {
+      setIncompleteLoading(false);
+    }
+  };
+
+  const handleExportIncomplete = async () => {
+    setExportingIncomplete(true);
+    setError(null);
+    try {
+      await exportIncompleteStudentsCsv();
+    } catch (err) {
+      setError(
+        err.response?.data?.detail || err.message || 'Failed to export incomplete profiles CSV.'
+      );
+    } finally {
+      setExportingIncomplete(false);
     }
   };
 
@@ -151,6 +340,19 @@ export default function AdminDashboard() {
       setError(err.response?.data?.detail || err.message || 'Filter preview failed.');
     } finally {
       setShortlistLoading(false);
+    }
+  };
+
+  const handleExportPreviewCsv = async () => {
+    setExportingPreview(true);
+    setError(null);
+    try {
+      const payload = buildShortlistPayload();
+      await exportAdminShortlistPreviewCsv(payload, shortlistTitle.trim() || 'shortlist_preview');
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Failed to export shortlist preview CSV.');
+    } finally {
+      setExportingPreview(false);
     }
   };
 
@@ -185,10 +387,73 @@ export default function AdminDashboard() {
     setError(null);
     try {
       await exportAdminShortlistCsv(item.id, item.title);
+      await loadOverviewAndHistory();
     } catch (err) {
       setError(err.response?.data?.detail || err.message || 'Failed to export CSV.');
     } finally {
       setExportingId(null);
+    }
+  };
+
+  const handleOpenShortlistDetail = async (shortlistId) => {
+    setShortlistDetailLoading(true);
+    setShortlistDetailError(null);
+    setSelectedShortlistDetail(null);
+    try {
+      const detail = await getAdminShortlistDetail(shortlistId);
+      setSelectedShortlistDetail(detail);
+    } catch (err) {
+      setShortlistDetailError(
+        err.response?.data?.detail || err.message || 'Failed to load shortlist details.'
+      );
+    } finally {
+      setShortlistDetailLoading(false);
+    }
+  };
+
+  const handleStartRename = (item) => {
+    setRenamingId(item.id);
+    setRenameValue(item.title);
+    setError(null);
+  };
+
+  const handleSaveRename = async (shortlistId) => {
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      setError('Shortlist Title cannot be empty.');
+      return;
+    }
+
+    setMutatingShortlistId(shortlistId);
+    setError(null);
+    try {
+      await renameAdminShortlist(shortlistId, trimmed);
+      setRenamingId(null);
+      setRenameValue('');
+      await loadOverviewAndHistory();
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Failed to rename shortlist.');
+    } finally {
+      setMutatingShortlistId(null);
+    }
+  };
+
+  const handleDeleteShortlist = async (item) => {
+    const confirmed = window.confirm(`Delete saved shortlist "${item.title}"?`);
+    if (!confirmed) return;
+
+    setMutatingShortlistId(item.id);
+    setError(null);
+    try {
+      await deleteAdminShortlist(item.id);
+      if (selectedShortlistDetail?.shortlisting?.id === item.id) {
+        closeShortlistDetailModal();
+      }
+      await loadOverviewAndHistory();
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Failed to delete shortlist.');
+    } finally {
+      setMutatingShortlistId(null);
     }
   };
 
@@ -261,112 +526,741 @@ export default function AdminDashboard() {
         )}
 
         {/* ========================= OVERVIEW TAB ========================= */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <Card className="p-4 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Total Users</span>
-                  <Users className="w-4 h-4 text-indigo-500" />
-                </div>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {loading ? '—' : overview?.total_users ?? 0}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Registered students</p>
-              </Card>
+        {activeTab === 'overview' && (() => {
+          const trendPoints = monthlyTrend?.points || [];
+          const daysInMonth =
+            monthlyTrend?.days_in_month ||
+            new Date(trendYear, trendMonth, 0).getDate();
+          const monthLabel =
+            monthlyTrend?.month_label ||
+            `${MONTH_NAMES[trendMonth - 1]} ${trendYear}`;
+          const availableYears = Array.from(
+            new Set([
+              ...(monthlyTrend?.available_years || []),
+              trendYear - 1,
+              trendYear,
+              new Date().getFullYear(),
+            ])
+          ).sort((a, b) => a - b);
+          const monthRanges = buildMonthRanges(daysInMonth);
 
-              <Card className="p-4 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Daily Users</span>
-                  <Activity className="w-4 h-4 text-emerald-500" />
-                </div>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {loading ? '—' : overview?.daily_users ?? 0}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Logged in or practiced today</p>
-              </Card>
+          const trendCounts = trendPoints.map((pt) => pt.interview_count || 0);
+          const rawMaxTrend = Math.max(0, ...trendCounts);
+          const yAxisMax = Math.max(4, Math.ceil(rawMaxTrend / 2) * 2);
+          const yTicks = [0, Math.round(yAxisMax / 2), yAxisMax];
+          const totalSessionsInMonth =
+            monthlyTrend?.total_student_days ??
+            trendCounts.reduce((sum, n) => sum + n, 0);
 
-              <Card className="p-4 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Active Users (7d)</span>
-                  <Sparkles className="w-4 h-4 text-cyan-500" />
-                </div>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {loading ? '—' : overview?.active_users ?? 0}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Active in last 7 days</p>
-              </Card>
+          let peakIndex = 0;
+          for (let i = 1; i < trendPoints.length; i += 1) {
+            if ((trendPoints[i].interview_count || 0) > (trendPoints[peakIndex].interview_count || 0)) {
+              peakIndex = i;
+            }
+          }
+          const peakPoint = trendPoints.length > 0 ? trendPoints[peakIndex] : null;
 
-              <Card className="p-4 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Average Score</span>
-                  <Award className="w-4 h-4 text-amber-500" />
-                </div>
-                <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {loading
-                    ? '—'
-                    : overview?.avg_score !== null && overview?.avg_score !== undefined
-                    ? `${overview.avg_score} / 100`
-                    : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {overview?.total_completed_interviews ?? 0} completed interviews
-                </p>
-              </Card>
-            </div>
+          // SVG coordinate layout (viewBox 660 x 235)
+          const chartW = 660;
+          const chartH = 235;
+          const padL = 44;
+          const padR = 20;
+          const padT = 28;
+          const padB = 42;
+          const plotW = chartW - padL - padR;
+          const plotH = chartH - padT - padB;
+          const pointCoords = trendPoints.map((pt, idx) => {
+            const x =
+              trendPoints.length > 1
+                ? padL + (idx / (trendPoints.length - 1)) * plotW
+                : padL + plotW / 2;
+            const value = pt.interview_count || 0;
+            const y = padT + plotH - (value / yAxisMax) * plotH;
+            return { x, y, value, point: pt, day: idx + 1 };
+          });
+          const linePath = pointCoords
+            .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+            .join(' ');
+          const areaPath =
+            pointCoords.length > 0
+              ? `${linePath} L ${pointCoords[pointCoords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${pointCoords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+              : '';
 
-            <Card className="p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Recent Shortlistings
-                </h2>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setActiveTab('history')}
-                >
-                  View All History
-                </Button>
+          const handleSvgMouseMove = (event) => {
+            if (pointCoords.length === 0) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (!rect.width) return;
+            const svgX = ((event.clientX - rect.left) / rect.width) * chartW;
+            const ratio = (svgX - padL) / plotW;
+            const rawIndex = Math.round(ratio * (pointCoords.length - 1));
+            const clampedIndex = Math.max(0, Math.min(pointCoords.length - 1, rawIndex));
+            setHoveredTrendPoint(pointCoords[clampedIndex].point);
+          };
+
+          const hoveredCoord = hoveredTrendPoint
+            ? pointCoords.find((c) => c.point.date === hoveredTrendPoint.date) || null
+            : null;
+          const scoreBuckets = overview?.score_distribution || [];
+          const scoredStudentCount = scoreBuckets.reduce(
+            (sum, b) => sum + (b.count || 0),
+            0
+          );
+          const maxBucketCount = Math.max(
+            1,
+            ...scoreBuckets.map((b) => b.count || 0)
+          );
+          const profileCompletion = overview?.profile_completion || {
+            completed_students: 0,
+            incomplete_students: 0,
+            completion_percentage: 0,
+          };
+          const placement = overview?.placement_readiness || {
+            total_students: overview?.total_users || 0,
+            placement_ready_students: 0,
+            placement_ready_percentage: 0,
+            criteria_description: '',
+          };
+          const knowledgeGaps = overview?.common_knowledge_gaps || [];
+          const bucketColors = [
+            'bg-rose-500',
+            'bg-orange-500',
+            'bg-amber-500',
+            'bg-indigo-500',
+            'bg-cyan-500',
+            'bg-emerald-500',
+          ];
+
+          return (
+            <div className="space-y-6">
+              {/* Top 4 KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Total Students</span>
+                    <Users className="w-4 h-4 text-indigo-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {loading ? '—' : overview?.total_users ?? 0}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Registered student accounts
+                  </p>
+                </Card>
+
+                <Card className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Active Students</span>
+                    <Activity className="w-4 h-4 text-emerald-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {loading ? '—' : overview?.active_users ?? 0}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Last 7 days ({overview?.daily_users ?? 0} active today)
+                  </p>
+                </Card>
+
+                <Card className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Average Interview Score</span>
+                    <Award className="w-4 h-4 text-amber-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {loading
+                      ? '—'
+                      : overview?.avg_score !== null && overview?.avg_score !== undefined
+                      ? `${overview.avg_score} / 100`
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Across scored student interviews
+                  </p>
+                </Card>
+
+                <Card className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Completed Interviews</span>
+                    <Sparkles className="w-4 h-4 text-cyan-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {loading ? '—' : overview?.total_completed_interviews ?? 0}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Evaluated student sessions
+                  </p>
+                </Card>
               </div>
 
-              {(overview?.recent_shortlistings || []).length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
-                  No shortlistings saved yet. Open the Shortlisting tab to filter and save students.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-200/80 dark:divide-[#1E2433]">
-                  {overview.recent_shortlistings.slice(0, 4).map((item) => (
-                    <div
-                      key={item.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                    >
-                      <div className="space-y-1">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                          {item.title}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {formatCriteria(item.criteria_json).map((tag) => (
-                            <Badge key={tag} variant="neutral" size="sm">
-                              {tag}
-                            </Badge>
+              {/* Row 2: Activity Trend + Score Distribution */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <Card className="p-5 space-y-4 lg:col-span-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    {/* Top-left month & year selector */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handlePrevMonth}
+                          aria-label="Previous month"
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-[#222838] bg-white dark:bg-[#141822] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A202E] cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <select
+                          aria-label="Select month"
+                          value={trendMonth}
+                          onChange={(e) => setTrendMonth(Number(e.target.value))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#222838] bg-white dark:bg-[#141822] text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                        >
+                          {MONTH_NAMES.map((name, idx) => (
+                            <option key={name} value={idx + 1}>
+                              {name}
+                            </option>
                           ))}
-                        </div>
+                        </select>
+                        <select
+                          aria-label="Select year"
+                          value={trendYear}
+                          onChange={(e) => setTrendYear(Number(e.target.value))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#222838] bg-white dark:bg-[#141822] text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                        >
+                          {availableYears.map((yr) => (
+                            <option key={yr} value={yr}>
+                              {yr}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={handleNextMonth}
+                          aria-label="Next month"
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-[#222838] bg-white dark:bg-[#141822] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A202E] cursor-pointer"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                          {item.matched_count} matched
-                        </p>
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Student Activity Trend — {monthLabel}
+                        </h2>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {new Date(item.created_at).toLocaleDateString()}
+                          No. of students who started an interview session ({daysInMonth} days)
                         </p>
                       </div>
                     </div>
-                  ))}
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {peakPoint && (peakPoint.interview_count || 0) > 0 && (
+                        <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold">
+                          Peak: {peakPoint.interview_count} ({String(peakPoint.date).slice(5)})
+                        </span>
+                      )}
+                      <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#1A202E] text-slate-700 dark:text-slate-300 font-semibold">
+                        Total: {totalSessionsInMonth}
+                      </span>
+                    </div>
+                  </div>
+
+                  {hoveredTrendPoint ? (
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-900 dark:text-indigo-100">
+                      <span className="font-bold">{hoveredTrendPoint.date}</span>
+                      <span>
+                        No. of students started session:{' '}
+                        <strong>{hoveredTrendPoint.interview_count || 0}</strong>
+                      </span>
+                      <span className="text-indigo-700/80 dark:text-indigo-300/80">
+                        ({hoveredTrendPoint.active_students || 0} total active)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#141822]/60 text-slate-500 dark:text-slate-400">
+                      Point anywhere on the graph to see the exact date and students who started a session.
+                    </div>
+                  )}
+
+                  {trendError ? (
+                    <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      {trendError}
+                    </div>
+                  ) : trendLoading && trendPoints.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-10 text-center">
+                      Loading {monthLabel} activity...
+                    </p>
+                  ) : trendPoints.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-10 text-center">
+                      No session activity data for {monthLabel}.
+                    </p>
+                  ) : (
+                    <div className="w-full overflow-x-auto">
+                      <svg
+                        viewBox={`0 0 ${chartW} ${chartH}`}
+                        className="w-full h-60 min-w-[440px] select-none cursor-crosshair"
+                        role="img"
+                        aria-label={`Monthly line graph for ${monthLabel} showing students starting an interview session`}
+                        onMouseMove={handleSvgMouseMove}
+                        onMouseLeave={() => setHoveredTrendPoint(null)}
+                      >
+                        <defs>
+                          <linearGradient id="sessionTrendFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#6366f1" stopOpacity="0.28" />
+                            <stop offset="100%" stopColor="#6366f1" stopOpacity="0.02" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* 5-day bucket vertical separators */}
+                        {monthRanges.slice(0, -1).map((range) => {
+                          const endIdx = range.end - 1;
+                          const boundaryCoord = pointCoords[endIdx];
+                          if (!boundaryCoord) return null;
+                          return (
+                            <line
+                              key={`sep-${range.end}`}
+                              x1={boundaryCoord.x}
+                              y1={padT}
+                              x2={boundaryCoord.x}
+                              y2={padT + plotH}
+                              stroke="currentColor"
+                              strokeDasharray="2 4"
+                              className="text-slate-200 dark:text-[#1E2433]"
+                            />
+                          );
+                        })}
+
+                        {/* Horizontal gridlines + Y-axis tick labels */}
+                        {yTicks.map((tick) => {
+                          const y = padT + plotH - (tick / yAxisMax) * plotH;
+                          return (
+                            <g key={tick}>
+                              <line
+                                x1={padL}
+                                y1={y}
+                                x2={chartW - padR}
+                                y2={y}
+                                stroke="currentColor"
+                                strokeDasharray={tick === 0 ? undefined : '4 4'}
+                                className={
+                                  tick === 0
+                                    ? 'text-slate-300 dark:text-[#2A3245]'
+                                    : 'text-slate-200 dark:text-[#1E2433]'
+                                }
+                              />
+                              <text
+                                x={padL - 8}
+                                y={y + 3.5}
+                                textAnchor="end"
+                                className="fill-slate-500 dark:fill-slate-400 text-[10px]"
+                              >
+                                {tick}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Y-axis label */}
+                        <text
+                          x={13}
+                          y={padT + plotH / 2}
+                          textAnchor="middle"
+                          transform={`rotate(-90 13 ${padT + plotH / 2})`}
+                          className="fill-slate-400 dark:fill-slate-500 text-[9px] font-medium"
+                        >
+                          Students
+                        </text>
+
+                        {/* Area fill + primary trend line */}
+                        <path d={areaPath} fill="url(#sessionTrendFill)" />
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke="#6366f1"
+                          strokeWidth="2.25"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+
+                        {/* 5-day interval range labels (5/5/5/5/5/5 or 5/5/5/5/5/6) */}
+                        {monthRanges.map((range) => {
+                          const startCoord = pointCoords[range.start - 1];
+                          const endCoord = pointCoords[range.end - 1];
+                          if (!startCoord || !endCoord) return null;
+                          const centerX = (startCoord.x + endCoord.x) / 2;
+                          return (
+                            <text
+                              key={`${range.start}-${range.end}`}
+                              x={centerX}
+                              y={chartH - 18}
+                              textAnchor="middle"
+                              className="fill-slate-500 dark:fill-slate-400 text-[10px] font-medium"
+                            >
+                              {range.start}–{range.end}
+                            </text>
+                          );
+                        })}
+                        <text
+                          x={padL + plotW / 2}
+                          y={chartH - 4}
+                          textAnchor="middle"
+                          className="fill-slate-400 dark:fill-slate-500 text-[9px]"
+                        >
+                          Day of {monthLabel}
+                        </text>
+
+                        {/* Highlight peak focal point */}
+                        {pointCoords[peakIndex] && pointCoords[peakIndex].value > 0 && (
+                          <g>
+                            <circle
+                              cx={pointCoords[peakIndex].x}
+                              cy={pointCoords[peakIndex].y}
+                              r="5"
+                              fill="#4f46e5"
+                              stroke="#ffffff"
+                              strokeWidth="2"
+                            />
+                            <text
+                              x={pointCoords[peakIndex].x}
+                              y={Math.max(12, pointCoords[peakIndex].y - 9)}
+                              textAnchor="middle"
+                              className="fill-indigo-600 dark:fill-indigo-300 text-[9px] font-bold"
+                            >
+                              Peak ({pointCoords[peakIndex].value})
+                            </text>
+                          </g>
+                        )}
+
+                        {/* Subtle data dots */}
+                        {pointCoords.map((coord) => (
+                          <circle
+                            key={coord.point.date}
+                            cx={coord.x}
+                            cy={coord.y}
+                            r="2.2"
+                            fill="#818cf8"
+                            opacity="0.7"
+                          />
+                        ))}
+
+                        {/* Active crosshair + floating coordinate tooltip */}
+                        {hoveredCoord && (() => {
+                          const tipW = 148;
+                          const tipH = 38;
+                          const tipX =
+                            hoveredCoord.x + tipW + 12 > chartW - padR
+                              ? hoveredCoord.x - tipW - 10
+                              : hoveredCoord.x + 10;
+                          const tipY = Math.max(
+                            padT,
+                            Math.min(padT + plotH - tipH, hoveredCoord.y - tipH / 2)
+                          );
+                          return (
+                            <g pointerEvents="none">
+                              <line
+                                x1={hoveredCoord.x}
+                                y1={padT}
+                                x2={hoveredCoord.x}
+                                y2={padT + plotH}
+                                stroke="#6366f1"
+                                strokeDasharray="3 3"
+                                strokeOpacity="0.75"
+                              />
+                              <circle
+                                cx={hoveredCoord.x}
+                                cy={hoveredCoord.y}
+                                r="5.5"
+                                fill="#6366f1"
+                                stroke="#ffffff"
+                                strokeWidth="2"
+                              />
+                              <rect
+                                x={tipX}
+                                y={tipY}
+                                width={tipW}
+                                height={tipH}
+                                rx="6"
+                                fill="#0f172a"
+                                opacity="0.92"
+                              />
+                              <text
+                                x={tipX + 8}
+                                y={tipY + 14}
+                                className="fill-slate-300 text-[9px] font-medium"
+                              >
+                                {hoveredCoord.point.date}
+                              </text>
+                              <text
+                                x={tipX + 8}
+                                y={tipY + 28}
+                                className="fill-white text-[10px] font-bold"
+                              >
+                                Started session: {hoveredCoord.value}
+                              </text>
+                            </g>
+                          );
+                        })()}
+                      </svg>
+                    </div>
+                  )}
+                </Card>
+
+                <Card className="p-5 space-y-4">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Interview Score Distribution
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {scoredStudentCount} {scoredStudentCount === 1 ? 'student' : 'students'} by average score
+                    </p>
+                  </div>
+
+                  {scoreBuckets.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                      No scored students yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {scoreBuckets.map((bucket, idx) => {
+                        const widthPct =
+                          bucket.count > 0
+                            ? Math.max(6, Math.round((bucket.count / maxBucketCount) * 100))
+                            : 0;
+                        return (
+                          <div key={bucket.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                {bucket.label}
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                <strong className="text-slate-900 dark:text-white">
+                                  {bucket.count}
+                                </strong>{' '}
+                                {bucket.count === 1 ? 'student' : 'students'} ({bucket.percentage}%)
+                              </span>
+                            </div>
+                            <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-[#1A202E] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  bucketColors[idx] || 'bg-indigo-500'
+                                }`}
+                                style={{ width: `${widthPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Card>
+              </div>
+
+              {/* Row 3: Profile Completion + Placement Readiness */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Card className="p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Profile Completion
+                      </h2>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {profileCompletion.completed_students} completed •{' '}
+                        {profileCompletion.incomplete_students} incomplete
+                      </p>
+                    </div>
+                    <span className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
+                      {profileCompletion.completion_percentage}%
+                    </span>
+                  </div>
+
+                  <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-[#1A202E] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, profileCompletion.completion_percentage || 0))}%`,
+                      }}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      iconLeft={Users}
+                      onClick={handleOpenIncompleteModal}
+                    >
+                      View Incomplete ({profileCompletion.incomplete_students})
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      iconLeft={Download}
+                      disabled={
+                        exportingIncomplete || profileCompletion.incomplete_students === 0
+                      }
+                      onClick={handleExportIncomplete}
+                    >
+                      {exportingIncomplete ? 'Exporting...' : 'Export Incomplete CSV'}
+                    </Button>
+                  </div>
+                </Card>
+
+                <Card className="p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Students vs Placement-Ready
+                      </h2>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {placement.criteria_description ||
+                          'Completed profile, 0 active backlogs, CGPA ≥ 7.0, ≥ 1 interview, Avg Score ≥ 70.'}
+                      </p>
+                    </div>
+                    <span className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                      {placement.placement_ready_percentage}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#141822]">
+                      <p className="text-slate-500 dark:text-slate-400">Total Students</p>
+                      <p className="text-lg font-bold text-slate-900 dark:text-white">
+                        {placement.total_students}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10">
+                      <p className="text-emerald-700 dark:text-emerald-300">Placement-Ready</p>
+                      <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                        {placement.placement_ready_students}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-[#1A202E] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, placement.placement_ready_percentage || 0))}%`,
+                      }}
+                    />
+                  </div>
+                </Card>
+              </div>
+
+              {/* Row 4: Common Knowledge Gaps */}
+              <Card className="p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Common Knowledge Gaps
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Open and in-progress concepts ranked by percentage of students (descending)
+                  </p>
                 </div>
-              )}
-            </Card>
-          </div>
-        )}
+
+                {knowledgeGaps.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                    No open knowledge gaps recorded across students yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {knowledgeGaps.map((gap) => (
+                      <div key={`${gap.subtopic_key}-${gap.skill_name || 'all'}`} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="truncate">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {gap.subtopic_display}
+                            </span>
+                            {gap.skill_name && (
+                              <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                {gap.skill_name}
+                              </span>
+                            )}
+                          </div>
+                          <span className="flex-shrink-0 text-slate-600 dark:text-slate-300">
+                            <strong>{gap.percentage}%</strong>{' '}
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              ({gap.student_count}{' '}
+                              {gap.student_count === 1 ? 'student' : 'students'})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-[#1A202E] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-indigo-500 transition-all"
+                            style={{ width: `${Math.min(100, Math.max(4, gap.percentage))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              {/* Recent Shortlistings */}
+              <Card className="p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Recent Shortlistings
+                  </h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActiveTab('history')}
+                  >
+                    View All History
+                  </Button>
+                </div>
+
+                {(overview?.recent_shortlistings || []).length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                    No shortlistings saved yet. Open the Shortlisting tab to filter and save students.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200/80 dark:divide-[#1E2433]">
+                    {overview.recent_shortlistings.slice(0, 4).map((item) => (
+                      <div
+                        key={item.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenShortlistDetail(item.id)}
+                            className="text-sm font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left cursor-pointer"
+                          >
+                            {item.title}
+                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            {formatCriteria(item.criteria_json).map((tag) => (
+                              <Badge key={tag} variant="neutral" size="sm">
+                                {tag}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 flex-shrink-0">
+                          <div className="text-right">
+                            <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                              {item.matched_count} matched
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {new Date(item.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            iconLeft={Eye}
+                            onClick={() => handleOpenShortlistDetail(item.id)}
+                          >
+                            View
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          );
+        })()}
 
         {/* ========================= STUDENT DETAILS TAB ========================= */}
         {activeTab === 'students' && (
@@ -628,15 +1522,24 @@ export default function AdminDashboard() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={shortlistLoading}
+                  disabled={shortlistLoading || exportingPreview}
                   onClick={handlePreviewShortlist}
                 >
                   {shortlistLoading ? 'Filtering...' : 'Filter Students'}
                 </Button>
                 <Button
+                  variant="outline"
+                  size="sm"
+                  iconLeft={Download}
+                  disabled={shortlistLoading || exportingPreview}
+                  onClick={handleExportPreviewCsv}
+                >
+                  {exportingPreview ? 'Exporting...' : 'Export CSV'}
+                </Button>
+                <Button
                   variant="primary"
                   size="sm"
-                  disabled={shortlistLoading}
+                  disabled={shortlistLoading || exportingPreview}
                   onClick={handleSaveShortlist}
                 >
                   Save Shortlist
@@ -720,52 +1623,350 @@ export default function AdminDashboard() {
               </p>
             ) : (
               <div className="divide-y divide-slate-200/80 dark:divide-[#1E2433]">
-                {shortlists.map((item) => (
-                  <div key={item.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1.5">
-                      <p className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
-                        {item.title}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {formatCriteria(item.criteria_json).map((tag) => (
-                          <Badge key={tag} variant="neutral" size="sm">
-                            {tag}
-                          </Badge>
-                        ))}
+                {shortlists.map((item) => {
+                  const isRenaming = renamingId === item.id;
+                  const isBusy = mutatingShortlistId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1.5 flex-1">
+                        {isRenaming ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={renameValue}
+                              onChange={(e) => setRenameValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveRename(item.id);
+                                if (e.key === 'Escape') {
+                                  setRenamingId(null);
+                                  setRenameValue('');
+                                }
+                              }}
+                              aria-label="New shortlist title"
+                              className="px-3 py-1.5 rounded-lg border border-indigo-400 bg-white dark:bg-[#0D1017] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleSaveRename(item.id)}
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setRenamingId(null);
+                                setRenameValue('');
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenShortlistDetail(item.id)}
+                            className="text-base sm:text-lg font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 leading-snug text-left cursor-pointer"
+                          >
+                            {item.title}
+                          </button>
+                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                          {formatCriteria(item.criteria_json).map((tag) => (
+                            <Badge key={tag} variant="neutral" size="sm">
+                              {tag}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                        <div className="text-right mr-1">
+                          <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                            {item.matched_count} students
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {new Date(item.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          iconLeft={Eye}
+                          disabled={isBusy}
+                          onClick={() => handleOpenShortlistDetail(item.id)}
+                        >
+                          View
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          iconLeft={Pencil}
+                          disabled={isBusy || isRenaming}
+                          onClick={() => handleStartRename(item)}
+                        >
+                          Rename
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          iconLeft={Download}
+                          disabled={exportingId === item.id || isBusy}
+                          onClick={() => handleExportCsv(item)}
+                        >
+                          {exportingId === item.id ? 'Exporting...' : 'Export CSV'}
+                        </Button>
+                        <button
+                          type="button"
+                          aria-label={`Delete shortlist ${item.title}`}
+                          disabled={isBusy}
+                          onClick={() => handleDeleteShortlist(item)}
+                          className="inline-flex items-center justify-center p-2 rounded-lg border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3 flex-shrink-0">
-                      <div className="text-right">
-                        <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                          {item.matched_count} students
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {new Date(item.created_at).toLocaleString()}
-                        </p>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        iconLeft={Download}
-                        disabled={exportingId === item.id}
-                        onClick={() => handleExportCsv(item)}
-                      >
-                        {exportingId === item.id ? 'Exporting...' : 'Export CSV'}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
         )}
       </main>
 
-      {/* Student Performance Profile Modal */}
-      {(detailLoading || selectedStudentDetail) && (
+      {/* Incomplete Profile Students Modal */}
+      {incompleteModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
-          onClick={() => setSelectedStudentDetail(null)}
+          onClick={closeIncompleteModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Incomplete profile students"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#11141C] border border-slate-200 dark:border-[#252C3D] shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-[#1E2433]">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Incomplete Profile Students
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {incompleteStudents.length} student{incompleteStudents.length === 1 ? '' : 's'} yet to complete onboarding
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconLeft={Download}
+                  disabled={exportingIncomplete || incompleteStudents.length === 0}
+                  onClick={handleExportIncomplete}
+                >
+                  {exportingIncomplete ? 'Exporting...' : 'Export CSV'}
+                </Button>
+                <button
+                  type="button"
+                  onClick={closeIncompleteModal}
+                  aria-label="Close incomplete profiles modal"
+                  className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#1A202E] text-slate-500 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {incompleteLoading ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
+                Loading incomplete profiles...
+              </p>
+            ) : incompleteError ? (
+              <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {incompleteError}
+              </div>
+            ) : incompleteStudents.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-6">
+                All students have completed their profiles.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100/80 dark:bg-[#141822] text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="px-3 py-2.5">Student</th>
+                      <th className="px-3 py-2.5">Reg Number</th>
+                      <th className="px-3 py-2.5">Joined</th>
+                      <th className="px-3 py-2.5">Last Login</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E2433]">
+                    {incompleteStudents.map((s) => (
+                      <tr key={s.id}>
+                        <td className="px-3 py-2.5">
+                          <p className="font-semibold text-slate-900 dark:text-white">{s.full_name}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">{s.email}</p>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono">{s.reg_number || '—'}</td>
+                        <td className="px-3 py-2.5">
+                          {s.created_at ? new Date(s.created_at).toLocaleDateString() : '—'}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {s.last_login_at ? new Date(s.last_login_at).toLocaleDateString() : 'Never'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Saved Shortlist Detail Modal */}
+      {(shortlistDetailLoading || selectedShortlistDetail || shortlistDetailError) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
+          onClick={closeShortlistDetailModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Shortlist matched students"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#11141C] border border-slate-200 dark:border-[#252C3D] shadow-2xl p-6 space-y-4"
+          >
+            {shortlistDetailLoading ? (
+              <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
+                Rechecking shortlist eligibility against current student data...
+              </p>
+            ) : shortlistDetailError ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Unable to load shortlist
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={closeShortlistDetailModal}
+                    aria-label="Close shortlist detail modal"
+                    className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#1A202E] text-slate-500 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {shortlistDetailError}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-[#1E2433]">
+                  <div className="space-y-1.5">
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                      {selectedShortlistDetail.shortlisting.title}
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {formatCriteria(selectedShortlistDetail.shortlisting.criteria_json).map((tag) => (
+                        <Badge key={tag} variant="indigo" size="sm">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      iconLeft={Download}
+                      disabled={exportingId === selectedShortlistDetail.shortlisting.id}
+                      onClick={() => handleExportCsv(selectedShortlistDetail.shortlisting)}
+                    >
+                      Export CSV
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={closeShortlistDetailModal}
+                      aria-label="Close shortlist detail modal"
+                      className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#1A202E] text-slate-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10">
+                    <p className="text-emerald-700 dark:text-emerald-300">Currently Eligible</p>
+                    <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                      {selectedShortlistDetail.eligible_students.length}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10">
+                    <p className="text-amber-700 dark:text-amber-300">No Longer Eligible</p>
+                    <p className="text-lg font-bold text-amber-700 dark:text-amber-300">
+                      {selectedShortlistDetail.ineligible_count}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#141822]">
+                    <p className="text-slate-600 dark:text-slate-400">Deleted Accounts</p>
+                    <p className="text-lg font-bold text-slate-900 dark:text-white">
+                      {selectedShortlistDetail.deleted_count}
+                    </p>
+                  </div>
+                </div>
+
+                {selectedShortlistDetail.eligible_students.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                    No students from this saved shortlist currently meet the criteria.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-100/80 dark:bg-[#141822] text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">
+                        <tr>
+                          <th className="px-3 py-2.5">Student</th>
+                          <th className="px-3 py-2.5">Reg Number</th>
+                          <th className="px-3 py-2.5">Avg Score</th>
+                          <th className="px-3 py-2.5">CGPA</th>
+                          <th className="px-3 py-2.5">Backlogs</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/80 dark:divide-[#1E2433]">
+                        {selectedShortlistDetail.eligible_students.map((s) => (
+                          <tr key={s.id}>
+                            <td className="px-3 py-2.5">
+                              <p className="font-semibold text-slate-900 dark:text-white">{s.full_name}</p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">{s.email}</p>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono">{s.reg_number || '—'}</td>
+                            <td className="px-3 py-2.5 font-semibold">{s.avg_score ?? '—'}</td>
+                            <td className="px-3 py-2.5">{s.cgpa ?? '—'}</td>
+                            <td className="px-3 py-2.5">{s.active_backlogs ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Student Performance Profile Modal */}
+      {(detailLoading || selectedStudentDetail || detailError) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
+          onClick={closeStudentModal}
           role="dialog"
           aria-modal="true"
         >
@@ -777,6 +1978,25 @@ export default function AdminDashboard() {
               <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
                 Loading student performance profile...
               </p>
+            ) : detailError ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Unable to load student profile
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={closeStudentModal}
+                    aria-label="Close student profile"
+                    className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#1A202E] text-slate-500 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {detailError}
+                </div>
+              </div>
             ) : (
               <>
                 <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-[#1E2433]">
@@ -793,7 +2013,7 @@ export default function AdminDashboard() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedStudentDetail(null)}
+                    onClick={closeStudentModal}
                     aria-label="Close student profile"
                     className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#1A202E] text-slate-500 flex items-center justify-center cursor-pointer"
                   >

@@ -14,6 +14,53 @@ class ShortlistSummary(BaseModel):
     created_at: datetime
 
 
+class ScoreDistributionBucket(BaseModel):
+    label: str
+    min_score: float
+    max_score: Optional[float] = None
+    count: int = 0
+    percentage: float = 0.0
+
+
+class ActivityTrendPoint(BaseModel):
+    date: date
+    active_students: int = 0
+    login_count: int = 0
+    learning_count: int = 0
+    interview_count: int = 0
+
+
+class MonthlyActivityTrendResponse(BaseModel):
+    year: int
+    month: int
+    month_label: str
+    days_in_month: int
+    total_student_days: int = 0
+    available_years: List[int] = Field(default_factory=list)
+    points: List[ActivityTrendPoint] = Field(default_factory=list)
+
+
+class ProfileCompletionSummary(BaseModel):
+    completed_students: int = 0
+    incomplete_students: int = 0
+    completion_percentage: float = 0.0
+
+
+class KnowledgeGapItem(BaseModel):
+    subtopic_key: str
+    subtopic_display: str
+    skill_name: Optional[str] = None
+    student_count: int = 0
+    percentage: float = 0.0
+
+
+class PlacementReadinessSummary(BaseModel):
+    total_students: int = 0
+    placement_ready_students: int = 0
+    placement_ready_percentage: float = 0.0
+    criteria_description: str = ""
+
+
 class AdminOverviewResponse(BaseModel):
     total_users: int = 0
     daily_users: int = 0
@@ -21,6 +68,12 @@ class AdminOverviewResponse(BaseModel):
     avg_score: Optional[float] = None
     total_completed_interviews: int = 0
     recent_shortlistings: List[ShortlistSummary] = Field(default_factory=list)
+    score_distribution: List[ScoreDistributionBucket] = Field(default_factory=list)
+    activity_trend_7d: List[ActivityTrendPoint] = Field(default_factory=list)
+    activity_trend_30d: List[ActivityTrendPoint] = Field(default_factory=list)
+    profile_completion: ProfileCompletionSummary = Field(default_factory=ProfileCompletionSummary)
+    common_knowledge_gaps: List[KnowledgeGapItem] = Field(default_factory=list)
+    placement_readiness: PlacementReadinessSummary = Field(default_factory=PlacementReadinessSummary)
 
 
 class AdminBadgeItem(BaseModel):
@@ -107,3 +160,19 @@ class ShortlistSaveResponse(BaseModel):
 
 class ShortlistHistoryResponse(BaseModel):
     shortlistings: List[ShortlistSummary] = Field(default_factory=list)
+
+
+class ShortlistRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+
+
+class ShortlistDetailResponse(BaseModel):
+    shortlisting: ShortlistSummary
+    eligible_students: List[AdminStudentSummary] = Field(default_factory=list)
+    ineligible_count: int = 0
+    deleted_count: int = 0
+
+
+class IncompleteStudentsResponse(BaseModel):
+    total_incomplete: int = 0
+    students: List[AdminStudentSummary] = Field(default_factory=list)
